@@ -28,5 +28,6 @@ import ImportGraphTest.Used
 import ImportGraphTest.Widget.GoToModule.Msg
 import ImportGraphTest.Widget.Collapsible
 import ImportGraphTest.Widget.Copy
+import ImportGraphTest.Widget.ApplyEdit
 import ImportGraphTest.WithSorry.Def
 import ImportGraphTest.WithSorry.Thm
