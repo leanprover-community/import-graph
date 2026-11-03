@@ -31,7 +31,7 @@ editor. To guard against this:
 * `Lsp.WorkspaceEdit.createFile` creates a file without overwriting it: `applyEditViaServer` does
   not send the edit if the file already exists, and if the file is created in the meantime, the
   editor refuses the whole edit.
-* `Lsp.WorkspaceEdit.needingConfirmation` asks the editor to show the user the edit before applying
+* `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
   it. (VS Code shows a preview of the change against the editor's current contents.) This is the
   only guard against a text edit to a file whose contents have changed, which the editor applies
   without complaint.
@@ -85,27 +85,48 @@ def createFile (uri : DocumentUri) (content : String) : WorkspaceEdit where
 /-- A workspace edit which inserts `text` at `pos` in the existing file at `uri`.
 
 Note that `pos` refers to the contents of the file in the editor at the time the edit is applied,
-which may differ from its contents on disk. Consider using `needingConfirmation`. -/
+which may differ from its contents on disk. Consider using `requireConfirmation`. -/
 def insertText (uri : DocumentUri) (pos : Position) (text : String) : WorkspaceEdit where
   documentChanges? := some #[
     .edit {
       textDocument := { uri, version? := none }
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
+/-- Moves the text edits in `edit.changes?` into `edit.documentChanges?`, as unversioned
+`TextDocumentEdit`s after the existing document changes.
+
+Clients which support `documentChanges` may ignore `changes` when both are present
+(vscode-languageclient does), and vscode-languageclient drops the annotations of edits in
+`changes`. -/
+def toDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
+  match edit.changes? with
+  | none => edit
+  | some changes =>
+    let documentChanges := changes.foldl (init := edit.documentChanges?.getD #[])
+      fun acc uri edits => acc.push <| .edit { textDocument := { uri, version? := none }, edits }
+    { edit with
+      changes? := none
+      documentChanges? := some documentChanges }
+
+/-- Annotates every change in `edit` with the change annotation `id`, which is given the `label`,
+`needsConfirmation` flag and `description?`. Overwrites any existing annotations of the changes.
+
+Moves `changes?` into `documentChanges?` if necessary first (see `toDocumentChanges`), since
+annotations of edits in `changes?` may be ignored. -/
 def annotateWith (id : String) (edit : WorkspaceEdit) (label : String)
     (needsConfirmation := false)
     (description? : Option String := none) : WorkspaceEdit :=
+  let edit := edit.toDocumentChanges
   { edit with
-    changes? := edit.changes?.map (·.map fun _ edit => edit.map ({ · with annotationId? := id }))
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
     changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id
       { label, needsConfirmation, description? } }
 
-/-- The annotation ID used by `needingConfirmation`. -/
+/-- The annotation ID used by `requireConfirmation`. -/
 def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 
 /-- Marks every change in `edit` as needing confirmation by the user before it is applied, with the
-given `label` and `description?`. Only affects changes in `documentChanges?`.
+given `label` and `description?`. See `annotateWith`.
 
 If the editor does not support change annotations, `applyEditViaServer` refuses to send the edit
 instead of applying it without confirmation. -/
@@ -164,6 +185,12 @@ def nonOverwritingCreates (edit : WorkspaceEdit) : Array DocumentUri :=
 
 end WorkspaceEdit
 
+/-- Serializes `p`, using `WorkspaceEdit.toJsonWithNullVersions` for `p.edit`.
+
+TODO: remove along with `WorkspaceEdit.toJsonWithNullVersions`. -/
+def ApplyWorkspaceEditParams.toJsonWithNullVersions (p : ApplyWorkspaceEditParams) : Json :=
+  (toJson p).setObjVal! "edit" p.edit.toJsonWithNullVersions
+
 end Lean.Lsp
 
 namespace ImportGraph.Widget
@@ -174,9 +201,9 @@ def existingFiles (uris : Array Lsp.DocumentUri) : IO (Array Lsp.DocumentUri) :=
 
 /-- The reason given for not applying an edit which would create the existing files `uris`. -/
 def alreadyExistReason (uris : Array Lsp.DocumentUri) : String :=
-  let names := uris.map fun uri => ((System.Uri.fileUriToPath? uri).bind (·.fileName)).getD uri
-  s!"{", ".intercalate names.toList} already exist{if names.size == 1 then "s" else ""}; \
-    nothing was changed."
+  let names := uris.map fun uri =>
+    s!"`{(System.Uri.fileUriToPath? uri).bind (·.fileName) |>.getD uri}`"
+  s!"{", ".intercalate names.toList} already exist{if names.size == 1 then "s" else ""}."
 
 /-- Guesses why the editor did not apply `edit`, for when the editor does not say. (VS Code never
 does.) Returns `none` if there is no good guess.
@@ -209,9 +236,8 @@ public def applyEditViaServer (p : Lsp.ApplyWorkspaceEditParams) :
   let existing ← existingFiles p.edit.nonOverwritingCreates
   unless existing.isEmpty do
     return ServerTask.pure <| .ok { applied := false, failureReason? := alreadyExistReason existing }
-  let params := (toJson p).setObjVal! "edit" p.edit.toJsonWithNullVersions
   let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
-    "workspace/applyEdit" params
+    "workspace/applyEdit" p.toJsonWithNullVersions
   RequestM.mapTaskCheap response fun
     | .success result => do
       if result.applied || result.failureReason?.isSome then return result
@@ -300,7 +326,7 @@ editor applied it. Once applied, the widget can no longer be clicked.
 * `reveal?` is a location to show in the editor once the edit has been applied.
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
-`Lsp.WorkspaceEdit.needingConfirmation` for constructing edits. -/
+`Lsp.WorkspaceEdit.requireConfirmation` for constructing edits. -/
 def applyEditLink (edit : Lsp.WorkspaceEdit) (display : String) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none) :
     CoreM MessageData := do

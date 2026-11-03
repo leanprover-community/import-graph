@@ -49,8 +49,50 @@ info: {"documentChanges":
   {"needsConfirmation": true, "label": "Create a.txt"}}}
 -/
 #guard_msgs in
-#eval ((WorkspaceEdit.createFile "file:///a.txt" "hello\n").needingConfirmation
+#eval ((WorkspaceEdit.createFile "file:///a.txt" "hello\n").requireConfirmation
   "Create a.txt").toJsonWithNullVersions
+
+/-! ## `changes?` -/
+
+/-- An edit which only has `changes?`. -/
+meta def changesOnly : WorkspaceEdit where
+  changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///b.txt"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "y" }] : Array TextEdit)
+
+-- Edits in `changes?` are moved into `documentChanges?`, so that they can be annotated.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": null, "uri": "file:///b.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "y",
+     "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changeAnnotations":
+ {"ImportGraph.needsConfirmation":
+  {"needsConfirmation": true, "label": "Insert y"}}}
+-/
+#guard_msgs in
+#eval (changesOnly.requireConfirmation "Insert y").toJsonWithNullVersions
+
+-- `changes?` is moved after existing `documentChanges?` when both are present.
+/--
+info: {"documentChanges":
+ [{"uri": "file:///a.txt", "kind": "create"},
+  {"textDocument": {"version": null, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]},
+  {"textDocument": {"version": null, "uri": "file:///b.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "y"}]}]}
+-/
+#guard_msgs in
+#eval ({ changesOnly with documentChanges? := (WorkspaceEdit.createFile "file:///a.txt" "x").documentChanges? }
+  : WorkspaceEdit).toDocumentChanges.toJsonWithNullVersions
 
 /-! ## Client capabilities -/
 
@@ -64,7 +106,7 @@ meta def vscodeCaps : ClientCapabilities where
       changeAnnotationSupport? := some { groupsOnLabel? := true } } }
 
 meta def confirmedCreate : WorkspaceEdit :=
-  (WorkspaceEdit.createFile "file:///a.txt" "").needingConfirmation "Create a.txt"
+  (WorkspaceEdit.createFile "file:///a.txt" "").requireConfirmation "Create a.txt"
 
 /-- info: none -/
 #guard_msgs in #eval confirmedCreate.unsupportedReason? vscodeCaps
@@ -93,7 +135,7 @@ meta def thisFile : IO DocumentUri := do
 
 -- An existing file takes precedence over confirmation.
 /-- info: some "ApplyEdit.lean already exists; nothing was changed." -/
-#guard_msgs in #eval do guessNotAppliedReason? ((WorkspaceEdit.createFile (← thisFile) "").needingConfirmation "")
+#guard_msgs in #eval do guessNotAppliedReason? ((WorkspaceEdit.createFile (← thisFile) "").requireConfirmation "")
 
 /-- info: some "The edit was cancelled." -/
 #guard_msgs in #eval guessNotAppliedReason? confirmedCreate
@@ -124,7 +166,7 @@ elab "#apply_edit_demo" : command => liftCoreM do
     ← applyEditLink (.createFile newTxt "created\n") "1. Create new.txt",
     ← applyEditLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
     ← applyEditLink insert "3. Insert into new.txt",
-    ← applyEditLink (insert.needingConfirmation "Insert into new.txt") "4. Insert into new.txt (confirm)",
+    ← applyEditLink (insert.requireConfirmation "Insert into new.txt") "4. Insert into new.txt (confirm)",
     ← applyEditLink (.createFile revealedTxt "revealed\n") "5. Create and open revealed.txt"
       (reveal? := some { uri := revealedTxt, range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩ }),
   ]
