@@ -155,7 +155,38 @@ build depth      0
   from import ImportGraphTest.ImportDiff.Mods.A
   to import ImportGraphTest.ImportDiff.Mods.B
 
+/--
+info: No changes to imported modules, but the availability of some modules increased.
+
+                 Δ  +   -   ∩
+modules imported 0  +0  -0  1
+
+public           0  +0  -0  0
+private          0  +0  -0  1
+public meta      0  +0  -0  0
+private meta     0  +0  -0  0
+import all       +1 +1  -0  0
+meta import all  0  +0  -0  0
+
+previous modules 0  +0  -0  1
+ir loaded        +1 +1  -0  0
+
+                 Δ  new old
+build depth      0
+-/
+#guard_msgs (substring := true) in
+#import_diff
+  from import ImportGraphTest.ImportDiff.Mods.A
+  to import all ImportGraphTest.ImportDiff.Mods.A
+
 /-! ## Messages and errors -/
+
+/--
+@ +1:16...33
+error: Cannot use `public` with `all`.
+-/
+#guard_msgs (positions := true) in
+#import_diff to public import all ImportGraphTest.ImportDiff.Mods.A
 
 /--
 @ +1:27...28
@@ -223,3 +254,9 @@ warning: `#import_diff` in the module system uses `+`/`-` or `from`/`to` syntax:
 -/
 #guard_msgs in
 #import_diff ImportGraphTest ImportGraph
+
+/-! ## Keywords
+
+The syntax of `#import_diff` should not make `all` a keyword in files which import it. -/
+
+example (all : Nat) : Nat := all

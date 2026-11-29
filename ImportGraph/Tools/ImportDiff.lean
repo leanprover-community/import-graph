@@ -33,10 +33,26 @@ open Lean
 
 namespace ImportGraph
 
+open Parser in
+/--
+Parses an import exactly like `Lean.Parser.Module.import`, producing the same syntax, except that
+`all` is a non-reserved keyword.
+
+Using `Lean.Parser.Module.import` directly in the syntax of `#import_diff` would add its tokens to
+the token table, which would make `all` a keyword (and so unusable as an identifier) in every file
+which imports this one.
+-/
+def importWithNonReservedAll : Parser :=
+  withAntiquot (mkAntiquot "import" ``Module.import) <| leadingNode ``Module.import maxPrec <|
+    atomic (optional Module.«public» >> optional Module.«meta» >> "import ") >>
+    optional (withAntiquot (mkAntiquot "all" ``Module.all (anonymous := false)) <|
+      leadingNode ``Module.all maxPrec (nonReservedSymbol "all")) >>
+    identWithPartialTrailingDot
+
 -- No docstring to not interfere with hovers.
 syntax diffAbsolute :=
-  (&"from" ppLine sepByIndentSemicolon(Parser.Module.import))?
-  &"to" ppLine sepByIndentSemicolon(Parser.Module.import)
+  (&"from" ppLine sepByIndentSemicolon(importWithNonReservedAll))?
+  &"to" ppLine sepByIndentSemicolon(importWithNonReservedAll)
 
 /-- Removes one of the current imports to this file. -/
 syntax importMinus := &"-"
@@ -46,8 +62,8 @@ syntax importPlus := &"+"
 /-- An import added to (`+`) or removed from (`-`) the imports of the current file to form the
 final import state. -/
 syntax diffCurrentItem :=
-  withPosition(importMinus (colGt Parser.Module.import)?)
-    <|> withPosition(importPlus colGt Parser.Module.import)
+  withPosition(importMinus (colGt importWithNonReservedAll)?)
+    <|> withPosition(importPlus colGt importWithNonReservedAll)
 
 -- No docstring to not interfere with hovers.
 syntax diffCurrent := sepByIndentSemicolon(diffCurrentItem)
