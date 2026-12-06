@@ -21,6 +21,7 @@ meta def neededDeclsFrom? (decl : Name) (mod : Name) (declNeeds : DeclNeeds)
   let decls ← need.fixedDecls.get? mod
   return decls.toList.map fun (c, set) => (c, set.toList)
 
+-- The needs of `parent._aux` depending on whether we compute the parent or child first.
 /--
 info: parent first: some ([(autoDeclLemma, [used in value])])
 ---
@@ -30,11 +31,11 @@ info: child first: some ([(autoDeclLemma, [used in value])])
 run_cmd do
   let env ← getEnv
   let parentName := `parent
-  let auxName := `parent._aux
+  let childName := `parent._aux
   let mod := `ImportGraphTest.Shake.AutoDecl.Command
   let parentFirst :=
-    calcDeclConstInfoNeeds parentName env (calcDeclConstInfoNeeds `parent env {})
+    calcDeclConstInfoNeeds childName env (calcDeclConstInfoNeeds parentName env {})
   let childFirst :=
-    calcDeclConstInfoNeeds auxName env (calcDeclConstInfoNeeds `parent._aux env {})
-  logInfo m!"parent first: {neededDeclsFrom? auxName mod parentFirst}"
-  logInfo m!"child first: {neededDeclsFrom? auxName mod childFirst}"
+    calcDeclConstInfoNeeds parentName env (calcDeclConstInfoNeeds childName env {})
+  logInfo m!"parent first: {neededDeclsFrom? childName mod parentFirst}"
+  logInfo m!"child first: {neededDeclsFrom? childName mod childFirst}"
