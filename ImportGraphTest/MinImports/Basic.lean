@@ -28,7 +28,7 @@ run_cmd
     ← `(command| def x := true),
     ← `(command| #min_imports)]
 
-@[expose] public def x' := Lean.SourceInfo.getLeading
+@[expose] public def xExposed := Lean.SourceInfo.getLeading
 
 /- Note that the same `#min_imports` request we eagerly processed above will, when processed at
 this point or later, take into account the new declaration. -/
