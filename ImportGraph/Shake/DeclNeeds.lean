@@ -608,7 +608,7 @@ def DeclNeed.toMessageData : DeclNeed → MessageData
     unless parentDecls.isEmpty do
       msgs := msgs.push m!"parentDecls := {parentDecls.map MessageData.ofConstName}"
     unless childDecls.isEmpty do
-      msgs := msgs.push m!"parentDecls := {childDecls.map MessageData.ofConstName}"
+      msgs := msgs.push m!"childDecls := {childDecls.map MessageData.ofConstName}"
     if msgs.isEmpty then return "{}" else
       return .bracket "{" ((m!"," ++ Format.line).joinSep msgs.toList) "}"
 
