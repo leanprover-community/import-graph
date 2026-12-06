@@ -873,6 +873,8 @@ partial def calcDeclConstInfoNeeds (decl : Name) (env : Environment)
   for (c, _) in declNeed.freeDecls do
     declNeeds := calcDeclConstInfoNeeds c env declNeeds isReExported
     if isDeclNeedsAutoDecl env c then
+      -- Insert regardless of whether this autodecl comes from *this* declaration, since
+      -- sometimes autodecls are reused due to caching.
       declNeeds := declNeeds.insertAutoDeclLink c decl
   return declNeeds
 
