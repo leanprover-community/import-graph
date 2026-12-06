@@ -868,7 +868,7 @@ partial def calcDeclConstInfoNeeds (decl : Name) (env : Environment)
   if env.isImportedConst decl || currentDecls.contains decl then return currentDecls
   -- TODO: should we be getting the reason, and do our own custom import? Maybe.
   -- We could also look up the reason later.
-  let some declNeed := calcDeclConstInfoNeed? decl env isReExported | return {}
+  let some declNeed := calcDeclConstInfoNeed? decl env isReExported | return currentDecls
   let mut declNeeds : DeclNeeds := currentDecls.insert decl declNeed
   for (c, _) in declNeed.freeDecls do
     declNeeds := calcDeclConstInfoNeeds c env declNeeds isReExported
