@@ -9,7 +9,7 @@ testRunner = "ImportGraphTest"
 [[require]]
 name = "Cli"
 scope = "leanprover"
-rev = "main"
+rev = "nightly-for/v4.38.0"
 
 [[lean_lib]]
 name = "ImportGraph"
