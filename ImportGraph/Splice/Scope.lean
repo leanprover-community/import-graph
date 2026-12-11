@@ -10,6 +10,7 @@ public meta import ImportGraph.Lean.Name
 public meta import ImportGraph.Splice.Scope.Modify
 public meta import ImportGraph.Splice.Scope.Capsule.Capture.Core
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax.Core
+public meta import ImportGraph.Splice.Scope.Capsule.SectionStack
 public meta import Lean.Elab.BuiltinCommand
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
@@ -376,92 +377,6 @@ section A
 
 #show_scopes
 
-
-inductive SectionStackElement where
-| section (n : Name)
-| namespace (n : Name)
-
-def SectionStackElement.toEndCommand [Monad m] [MonadQuotation m]
-    (s : SectionStackElement) (canonical := false) : m Command :=
-  match s with
-  | .section .anonymous => `(command| end)
-  | .section n | .namespace n => do `(command| end $(← mkIdentFromRef n canonical))
-
-def SectionStackElement.toCommand [Monad m] [MonadQuotation m]
-    (s : SectionStackElement) (canonical := false) : m Command :=
-  match s with
-  | .section .anonymous => `(command| section)
-  | .section n => do `(command| section $(← mkIdentFromRef n canonical))
-  | .namespace n => do `(command| namespace $(← mkIdentFromRef n canonical))
-
-def currentScopeIsSection? : List Scope → Option Bool
-  | [] | [_] => none
-  | a :: b :: _ => a.currNamespace == b.currNamespace
-
-def currentScopeIsAnonymousSection? : List Scope → Option Bool
-  | [] | [_] => none
-  | { header .. } :: _ => header.isEmpty
-
-/-- Just the atomic current scope, not accounting for multicomponent namespaces or sections. -/
-def SectionStackElement.atomicOfScopes? (scopes : List Scope) : Option SectionStackElement := do
-  let scope ← scopes.head?
-  let isSection ← currentScopeIsSection? scopes
-  let n := .mkSimple scope.header
-  return if isSection then .section n  else .namespace n
-
-@[expose] def SectionStack := Array SectionStackElement
-@[expose] def RevSectionStack := Array SectionStackElement
-
-nonrec def SectionStack.pushNext (stack : SectionStack) (s : SectionStackElement) : SectionStack :=
-  Id.run do
-  let some back := stack.back? | #[s]
-  match back, s with
-  | .section .anonymous, s
-  | s, .section .anonymous
-  | .section _, .namespace _
-  | .namespace _, .section _ => stack.push s
-  | .section n₁, .section n₂ => stack.pop.push <| .section (n₁ ++ n₂)
-  | .namespace n₁, .namespace n₂ => stack.pop.push <| .namespace (n₁ ++ n₂)
-
-nonrec def RevSectionStack.pushPrior (stack : RevSectionStack)
-    (s : SectionStackElement) : RevSectionStack :=
-  Id.run do
-  let some back := stack.back? | #[s]
-  match back, s with
-  | .section .anonymous, s
-  | s, .section .anonymous
-  | .section _, .namespace _
-  | .namespace _, .section _ => stack.push s
-  | .section n₁, .section n₂ => stack.pop.push <| .section (n₂ ++ n₁)
-  | .namespace n₁, .namespace n₂ => stack.pop.push <| .namespace (n₂ ++ n₁)
-
-def RevSectionStack.toEndCommands (s : RevSectionStack) [Monad m] [MonadQuotation m]
-    : m (Array Command) := s.mapM (·.toEndCommand)
-
-def revSectionStackWhile (p : Scope → Bool) (scopes : List Scope)
-    : Option RevSectionStack × Scope × List Scope := Id.run do
-  let mut revStack : RevSectionStack := #[]
-  let mut scopes := scopes
-  while let scope :: rest := scopes do
-    if !(p scope) then
-      return (some revStack, scope, rest)
-    let some el := SectionStackElement.atomicOfScopes? scopes
-      | return (none, scope, rest)
-    revStack := revStack.pushPrior el
-    scopes := rest
-  return (some revStack, default, [])
-
-def endAndEnterNsCmds (ns : Name) (scopes : List Scope) [Monad m] [MonadQuotation m]
-    [MonadError m] : m (Array Command × Option Command) := do
-  let nsPrefix := (scopes.head?.map (·.currNamespace) |>.getD .anonymous) ∩ ns
-  let nsSuffix := ns.replacePrefix nsPrefix .anonymous
-  let (revStack?, scope, _) := revSectionStackWhile (·.currNamespace == nsPrefix) scopes
-  let some revStack := revStack?
-    | throwError m!"Current scope is not endable, but has a namespace `{scope.currNamespace}`\
-      different from the shared prefix `{nsPrefix}`."
-  let nsCmd? ← if nsSuffix.isAnonymous then pure none else
-    SectionStackElement.namespace nsSuffix |>.toCommand
-  return (← revStack.toEndCommands, nsCmd?)
 
 def toEntranceRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
   | `(scopeStx| $[$sectionHeader section]?
