@@ -25,7 +25,7 @@ section universes
 def levelNamesToSyntax? {m} [Monad m] [MonadQuotation m] (levelNames : List Name) :
     m (Option (TSyntax ``Parser.Command.universe)) := do
   if levelNames.isEmpty then pure none else
-    some <$> `(Parser.Command.universe| universe $(levelNames.toArray.reverse.map mkIdent)*)
+    `(Parser.Command.universe| universe $(levelNames.toArray.reverse.map mkIdent)*)
 
 /-- Reads level names from `universe ...` syntax. The resulting list matches what would be produced
 in the `Scope` by elaboration (in isolation), with the last `universe` first in the list. -/

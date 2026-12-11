@@ -205,7 +205,7 @@ end variables
 --   | _ => throwUnsupportedSyntax
 
 /-- Reifies aspects of the current scope into a `scopeStx` scope specification. See `scopeStx`. -/
-def reifyScope : CommandElabM (TSyntax ``scopeStx) := do
+@[inline] def reifyScope : CommandElabM (TSyntax ``scopeStx) := do
   ((← getScope).capture (← getEnv).activeScopes).toSyntax
 
 /-- Runs `x` and also returns the messages it logged. If `keepNewMessages := true`, keeps the messages produced by `x` in the monad's message log. -/
@@ -246,7 +246,7 @@ def unreifyOpens (reifiedOpen : TSyntax ``reifiedOpenStx) : CommandElabM Unreify
     intendedOpens := intendedOpens.push (decl, intendedOpen)
     if (← getOpenDecls).contains intendedOpen then
       continue
-    let some declStx ← intendedOpen.toSurfaceSyntax? | throwUnsupportedSyntax -- TODO
+    let some declStx ← intendedOpen.toRawSyntax? | throwUnsupportedSyntax -- TODO
     let (openDecls, msgs) ← do
       try
         withNewMessages <| elabOpenDecl declStx

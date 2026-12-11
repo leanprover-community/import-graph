@@ -20,7 +20,7 @@ def Lean.Options.toSyntax? {m} [Monad m] [MonadQuotation m] (opts : Options) :
   for (key, val) in opts do
     let some val := val.toOptionValueSyntax? | continue
     kvs := kvs.push <|← `(reifiedOptionKeyValue| $(mkIdent key) $val)
-  if kvs.isEmpty then pure none else some <$> `(reifiedSetOptionsStx| set_options $kvs,*)
+  if kvs.isEmpty then pure none else `(reifiedSetOptionsStx| set_options $kvs,*)
 
 /-- Reads `Options` from reified `set_options ...` syntax. -/
 def Lean.Options.ofSyntax? : TSyntax ``reifiedSetOptionsStx → Option Options
