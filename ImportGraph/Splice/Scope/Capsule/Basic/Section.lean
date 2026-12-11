@@ -19,6 +19,7 @@ structure ScopeCapsule.Section where
   In the future, if `Scope` uses other `attrs`, it may be reasonable to relegate this to `attrs` as
   well. -/
   isExposed : Bool := false
+deriving BEq, Inhabited, Repr
 
 /-- Whether the section has been modified from the default section (i.e. whether it is `meta`,
 `public`, `@[expose]`d, or `noncomputable`). -/

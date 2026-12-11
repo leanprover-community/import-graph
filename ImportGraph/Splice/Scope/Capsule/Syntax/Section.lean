@@ -11,7 +11,7 @@ public section
 namespace ImportGraph.Splice
 
 /-- Reifies a captured section header as surface syntax (excluding the `section` token). -/
-def ScopeCapsule.Section.toSyntax {m} [Monad m] [MonadQuotation m] (s : ScopeCapsule.Section) :
+def ScopeCapsule.Section.toSyntax? {m} [Monad m] [MonadQuotation m] (s : ScopeCapsule.Section) :
     m (Option (TSyntax ``sectionHeader)) := do
   if s.isUnmodified then return none
   -- This is a hack to exploit antiquotations. `$[$foo%$tk]?` yields `foo` iff `tk.isSome`.

@@ -31,10 +31,11 @@ deriving BEq, Inhabited, Repr
 
 /-- Creates the `end ..` command that can end the given stack element. -/
 def SectionStackElement.toEndCommand [Monad m] [MonadQuotation m]
-    (s : SectionStackElement) (canonical := false) : m Command :=
+    (s : SectionStackElement) (canonical := false) : m (TSyntax ``Parser.Command.end) :=
   match s with
-  | .section none => `(command| end)
-  | .section (some n) | .namespace n => do `(command| end $(← mkIdentFromRef n canonical))
+  | .section none => `(Parser.Command.end| end)
+  | .section (some n) | .namespace n => do
+    `(Parser.Command.end| end $(← mkIdentFromRef n canonical))
 
 /--
 Create the (raw) corresponding command. Note that since `SectionStackElement`s only hold
@@ -130,7 +131,7 @@ def SectionStack.toCommands (s : SectionStack) [Monad m] [MonadQuotation m]
 need to be elaborated, since the first element of the `RevSectionStack` is the innermost scope,
 and therefore the one that should be `end`ed first. -/
 def RevSectionStack.toEndCommands (s : RevSectionStack) [Monad m] [MonadQuotation m]
-    : m (Array Command) := s.revStack.mapM (·.toEndCommand)
+    : m (Array (TSyntax ``Parser.Command.end)) := s.revStack.mapM (·.toEndCommand)
 
 /-- Gets the reversed section stack from a `List Scope`, assuming `List Scope` has the innermost
 scopes first (as it does in the command state).
@@ -159,7 +160,7 @@ array of `end` commands that must be elaborated in order to allow us to enter th
 and `nsCmd?` is the `namespace` command that attaches the (necessary) suffix of `ns` to enter the
 namespace `ns`. Note that if we are already in the target namespace we return `(#[], none)`. -/
 def endAndEnterNsCmds (ns : Name) (scopes : List Scope) [Monad m] [MonadQuotation m]
-    : m (Array Command × Option Command) := do
+    : m (Array (TSyntax ``Parser.Command.end) × Option Command) := do
   -- End scopes until the current namespace is a prefix of `ns`.
   let (revStack, scope, _) := revSectionStackWhile (!·.currNamespace.isPrefixOf ns) scopes
   let nsSuffix := ns \ scope.currNamespace -- suffix of `ns` after shared prefix

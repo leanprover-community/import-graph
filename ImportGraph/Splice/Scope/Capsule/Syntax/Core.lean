@@ -56,7 +56,7 @@ def extraActiveScopes (s : ScopeCapsule) : NameSet :=
 
 /-- Reifies a `ScopeCapsule` into a `scopeStx` scope specification. See `scopeStx`. -/
 def toSyntax {m} [Monad m] [MonadQuotation m] (s : ScopeCapsule) : m (TSyntax ``scopeStx) := do
-  let sectionHeader ← s.toSection.toSyntax
+  let sectionHeader ← s.toSection.toSyntax?
   let universes ← levelNamesToSyntax? s.levelNames
   let namespaceStx ← namespaceToSyntax? s.currNamespace
   let opens ← OpenDecl.listToCmdSyntax? s.openDecls
