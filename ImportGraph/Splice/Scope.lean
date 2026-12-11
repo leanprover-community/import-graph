@@ -7,6 +7,7 @@ module
 
 public meta import ImportGraph.Lean.Syntax
 public meta import ImportGraph.Lean.Name
+public meta import ImportGraph.Lean.Message
 public meta import ImportGraph.Lean.Scope
 public meta import ImportGraph.Splice.Scope.Modify
 public meta import ImportGraph.Splice.Scope.Capsule.Capture.Core
@@ -79,53 +80,37 @@ section header
 
 open Parser.Command
 
+structure UnreifySectionHeaderResult where
+  newSectionCmd? : Option (TSyntax ``Parser.Command.«section») := none
+  unwantedPreexistingMods : ScopeCapsule.Section := {}
 
+/--
+Merges the section modifiers in `ScopeCapsule.Section` with the current scope's modifiers, and produces and elaborates syntax for an (endable) section if the current one needs modification.
 
--- /-- Applies a `sectionHeader` syntax of the form `(@[expose])? (public)? (noncomputable)? (meta)?`
--- to the current scope, overwriting the values (rather than merging them). For instance, if `public`
--- is absent, the resulting scope now has `isPublic := false`, even if it was `true` before. -/
--- def unreifySectionHeader : TSyntax ``Parser.Command.sectionHeader → CommandElabM Unit
---   | `(Parser.Command.sectionHeader|
---       $[@[expose%$exposeTk]]? $[public%$pubTk]? $[noncomputable%$ncTk]? $[meta%$metaTk]?) => do
---       let isPublic := pubTk.isSome
---       let isMeta := metaTk.isSome
---       -- `sectionHeader` parses `expose` directly, not as an `attrInstance`.
---       let attrs : List (TSyntax ``Parser.Term.attrInstance) ←
---         if let some exposeTk := exposeTk then
---           pure [← withRef exposeTk `(Parser.Term.attrInstance| expose)] else pure []
---       let isNoncomputable := ncTk.isSome
---       modifyScope fun s => { s with isPublic, isMeta, isNoncomputable, attrs }
---   | _ => throwUnsupportedSyntax
+Any modifiers that are not specified by `tgtMods` are retained and recorded in
+`unwantedPreexistingMods`.
+-/
+def unreifySectionHeader (tgtMods : ScopeCapsule.Section)
+    (sectionName? : Option Ident := none)
+    : CommandElabM UnreifySectionHeaderResult := do
+  let currentMods := (← getScope).captureSections
+  if tgtMods == currentMods then
+    return {}
+  else
+    let new := tgtMods \ currentMods
+    let newSectionCmd? ←
+      if let some newSectionHeader ← new.toSyntax? then
+        let sectionName? := sectionName?.bind (fun id => if id.getId.isAnonymous then none else id)
+        let cmd ← `(«section»| $newSectionHeader:sectionHeader section $[$sectionName?]?)
+        elabCommand cmd
+        pure <| some cmd
+      else
+        pure none
+    return { newSectionCmd?, unwantedPreexistingMods := currentMods \ tgtMods }
 
 end header
 
 section openDecls
-
--- TODO: it's possible we should register namespaces if they don't exist.
--- /-- Turns reified syntax for a single `open` such as `@foo.bar` into an `OpenDecl`, activating
--- scopes as `open` would if `activateScopes := true` (the default). -/
--- def unreifyOpenDecl (openDecl : TSyntax ``reifiedOpenDecl) (activateScopes := true) :
---     CommandElabM OpenDecl :=
---   match openDecl with
---   | `(reifiedOpenDecl| @$id) => do
---     if activateScopes then activateScoped id.getId
---     return .simple id.getId []
---   | `(reifiedOpenDecl| (@$id hiding $hidden*)) => do
---     if activateScopes then activateScoped id.getId
---     return .simple id.getId <| (hidden.map (·.getId)).toList
---   | `(reifiedOpenDecl| ($id → @$decl)) =>
---     -- `open` never activates scopes in these cases. See `elabOpenDecl`.
---     return .explicit id.getId decl.getId
---   | _ => throwUnsupportedSyntax
-
--- /-- Turns reified syntax for `open @id ...` such as `open @foo.bar ...` into `OpenDecl`s
--- (activating scopes as appropriate) and modifies the current scope to use exactly those open
--- declarations (erasing whatever open declarations were present before). Note that the resulting
--- `openDecls` do not depend on the original `openDecls` or original scope in any way. -/
--- def unreifyOpenDecls (openDeclsStx : TSyntaxArray ``reifiedOpenDecl) : CommandElabM Unit := do
---   let openDecls ← openDeclsStx.foldlM (init := []) fun openDecls openDeclStx =>
---     return (← unreifyOpenDecl openDeclStx) :: openDecls
---   modifyScope fun s => { s with openDecls }
 
 section openScoped
 
@@ -209,22 +194,6 @@ end variables
 /-- Reifies aspects of the current scope into a `scopeStx` scope specification. See `scopeStx`. -/
 @[inline] def reifyScope : CommandElabM (TSyntax ``scopeStx) := do
   ((← getScope).capture (← getEnv).activeScopes).toSyntax
-
-/-- Runs `x` and also returns the messages it logged. If `keepNewMessages := true`, keeps the messages produced by `x` in the monad's message log. -/
-def withNewMessages (x : CommandElabM α) (keepNewMessages := true)
-    : CommandElabM (α × MessageLog) := do
-  let saved ← modifyGet fun s => (s.messages, { s with messages := {} })
-  try
-    let a ← x
-    return (a, (← get).messages)
-  finally
-    if keepNewMessages then
-      modify fun s => { s with messages := saved ++ s.messages }
-    else
-      modify fun s => { s with messages := saved }
-
-def Lean.MessageLog.isEmpty (log : MessageLog) : Bool :=
-  log.reported.isEmpty && log.unreported.isEmpty
 
 open Scope
 
@@ -336,8 +305,47 @@ section A
 
 #show_scopes
 
+/-
+There are two approaches, which really would be resolved if we had good indexing/reffing.
+Basically, we can unreify just the ScopeCapsule into surface syntax, or we can unreify the
+reified scope capsule syntax.
 
-def toMergeRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
+Because we can convert back and forth between scope capsule and scope capsule syntax, technically we can just convert to syntax and back.
+
+If we had good reffing or indexing with operations that respected it, maybe we could directly talk
+about `Venn`s instead of `unwantedPreexisting*`.
+
+
+
+-/
+
+structure UnreifyUniversesResult where
+  universeCmd : Option (TSyntax ``Parser.Command.universe)
+  unwantedPreexistingUniverses : List Name
+  /-- If the universes have a new relative order, `some newOrder`. -/
+  newOrder? : Option (List Name)
+
+structure UnreifyNamespaceResult where
+  endCmds : Array (TSyntax ``Parser.Command.end) := #[]
+  namespaceCmd? : Option Command := none -- TODO: we know it's a `namespace` command
+
+structure UnreifyVariableResult where
+  variableCmd? : Option (TSyntax ``Parser.Command.variable)
+  includeCmd? : Option (TSyntax ``Parser.Command.include)
+  omitCmd? : Option (TSyntax ``Parser.Command.omit)
+  unwantedPreexistingVariables : Array Syntax
+  -- TODO: unwanted preexisting includes/omits
+
+structure UnreifyScopeResult where
+  namespaceResult : UnreifyNamespaceResult := {}
+  sectionModsResult : Option UnreifySectionHeaderResult := none
+  universesResult : Option UnreifyUniversesResult := none
+  opensResult : Option UnreifyOpenResult := none
+  openScopedsResult : Option UnreifyOpenScopedResult := none
+  variableResult : Option UnreifyOpenScopedResult := none
+
+
+def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
   | `(scopeStx| $[$sectionHeader section]?
       $[$universes]?
       $[$namespaceStx]?
@@ -346,45 +354,41 @@ def toMergeRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArray 
       $[$setOptions]?
       $[$variables]?) => do
     let s ← get
-    let mut cmds := #[]
+    let mut result : UnreifyScopeResult := {}
     -- Must be first: pops scopes
+    -- TODO: abstract out
     if let some namespaceStx := namespaceStx then
       let `(command| namespace $ns) := namespaceStx | throwUnsupportedSyntax
       unless ns.getId.isAnonymous do
         -- Hypothetically we could also end until scopes, universes, vars are correct.
         -- Also hypothetically we could modify the declarations...
-        let (ends, ns?) ← endAndEnterNsCmds ns.getId.eraseMacroScopes (← getScopes)
-        ends.forM elabCommand
-        cmds := cmds ++ ends
-        if let some ns := ns? then
-          elabCommand ns
-          cmds := cmds.push ns
+        let (endCmds, namespaceCmd?) ← endAndEnterNsCmds ns.getId.eraseMacroScopes (← getScopes)
+        endCmds.forM elabCommand
+        if let some namespaceCmd := namespaceCmd? then
+          elabCommand namespaceCmd
+        result := { result with namespaceResult := { endCmds, namespaceCmd? }}
+    let tgtMods ← match sectionHeader with
+      | some header => ScopeCapsule.Section.ofSyntax? header |>.getDM throwUnsupportedSyntax
+      | none => pure {}
+    let sectionModsResult ← unreifySectionHeader tgtMods
+    result := { result with sectionModsResult }
     if let some us := universes then
       let `(command| universe $us*) := us | throwUnsupportedSyntax
       let currentUniverses := (← getScope).levelNames
-      -- TODO: fix + report
+      -- TODO: fix + report, abstract out
       let newUniversesAnyOrder := us.map (·.getId) |>.filter (!currentUniverses.contains ·)
         |>.map mkIdent
       let cmd ← `(command| universe $newUniversesAnyOrder*)
       elabCommand cmd
       cmds := cmds.push cmd
     if let some opens := opens then
-      let result ← unreifyOpens opens
+      let opensResult ← unreifyOpens opens
+      result := { result with opensResult }
+      -- cmds := cmds ++ (← opensResult.newOpenCmds.mapM fun cmd => `(command|$cmd:open))
       -- TODO: log result info
-    let mut sectionMods : ScopeCapsule.Section := {}
-    if let some sectionHeader := sectionHeader then
-      let some mods := ScopeCapsule.Section.ofSyntax? sectionHeader | throwUnsupportedSyntax
-      sectionMods := mods
-    let currentSectionMods := (← getScope).captureSections
-    -- `sectionMods \ currentSectionMods` is to be elaborated and `currentSectionMods \ sectionMods` is to be reported. This is a general pattern
-    let newSectionMods := sectionMods \ currentSectionMods
-    if let some newSectionHeader ← newSectionMods.toSyntax then
-      let newCmd ← `(command| $newSectionHeader:sectionHeader section)
-      elabCommand newCmd
-      cmds := cmds.push newCmd
-
-
-
+    if let some extraOpenScoped := extraOpenScoped then
+      let openScopedsResult ← unreifyOpenScopeds extraOpenScoped
+      result := { result with openScopedsResult }
     return cmds
   | _ => throwUnsupportedSyntax
 
