@@ -7,6 +7,7 @@ module
 
 public meta import ImportGraph.Lean.Syntax
 public meta import ImportGraph.Lean.Name
+public meta import ImportGraph.Lean.Scope
 public meta import ImportGraph.Splice.Scope.Modify
 public meta import ImportGraph.Splice.Scope.Capsule.Capture.Core
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax.Core
@@ -326,48 +327,6 @@ def unreifyOpenScopeds (reifiedOpenScoped : TSyntax ``reifiedOpenScopedStx)
     failedOpenScopeds
     newOpenScopedCmd := ← `(Parser.Command.open| open scoped $newOpenScopedArgs*) }
 
-/-- Displays an `OpenDecl` as it would appear after `open`, with hoverable names. -/
-def openDeclToMessageData : OpenDecl → MessageData
-  | .simple ns []     => m!"{ns}"
-  | .simple ns except => m!"{ns} hiding {except}"
-  | .explicit id decl => m!"{id} → {MessageData.ofConstName decl (fullNames := true)}"
-
-/-- Displays a `Scope` as a structure instance, omitting fields that hold their default values
-(other than `header`). Lists are shown as stored, i.e. most recent first, and names are shown
-verbatim (including macro scopes, e.g. in `varUIds`). `varDecls` is shown as the `variable` command
-that would declare its binders. -/
-instance : ToMessageData Scope where
-  toMessageData s := Id.run do
-    let mut fields : Array MessageData := #[m!"header := {repr s.header}"]
-    unless s.currNamespace.isAnonymous do
-      fields := fields.push m!"currNamespace := {s.currNamespace}"
-    unless s.openDecls.isEmpty do
-      fields := fields.push m!"openDecls := {s.openDecls.map openDeclToMessageData}"
-    unless s.levelNames.isEmpty do
-      fields := fields.push m!"levelNames := {s.levelNames}"
-    let mut opts : Array MessageData := #[]
-    for (k, v) in s.opts do
-      opts := opts.push m!"{k} := {format v}"
-    unless opts.isEmpty do
-      fields := fields.push m!"opts := {opts}"
-    unless s.varDecls.isEmpty do
-      -- Binders have no pretty printer of their own, so we print them as a `variable` command.
-      let cmd := mkNode ``Parser.Command.variable
-        #[mkAtom "variable", mkNullNode (s.varDecls.map (·.raw))]
-      fields := fields.push m!"varDecls := {cmd}"
-    unless s.varUIds.isEmpty do
-      fields := fields.push m!"varUIds := {s.varUIds}"
-    unless s.includedVars.isEmpty do
-      fields := fields.push m!"includedVars := {s.includedVars}"
-    unless s.omittedVars.isEmpty do
-      fields := fields.push m!"omittedVars := {s.omittedVars}"
-    if s.isNoncomputable then fields := fields.push m!"isNoncomputable := true"
-    if s.isPublic then fields := fields.push m!"isPublic := true"
-    if s.isMeta then fields := fields.push m!"isMeta := true"
-    unless s.attrs.isEmpty do
-      fields := fields.push m!"attrs := {s.attrs}"
-    return .bracket "{ " (.joinSep fields.toList (m!"," ++ Format.line)) " }"
-
 elab "#show_scopes" : command => do
   logInfo m!"{← getScopes}"
 
@@ -378,7 +337,7 @@ section A
 #show_scopes
 
 
-def toEntranceRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
+def toMergeRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
   | `(scopeStx| $[$sectionHeader section]?
       $[$universes]?
       $[$namespaceStx]?
@@ -387,7 +346,6 @@ def toEntranceRawSurfaceSyntax : TSyntax ``scopeStx → CommandElabM (TSyntaxArr
       $[$setOptions]?
       $[$variables]?) => do
     let s ← get
-    resetScopes
     let mut cmds := #[]
     -- Must be first: pops scopes
     if let some namespaceStx := namespaceStx then
