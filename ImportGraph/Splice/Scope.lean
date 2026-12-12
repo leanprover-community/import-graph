@@ -320,21 +320,57 @@ about `Venn`s instead of `unwantedPreexisting*`.
 -/
 
 structure UnreifyUniversesResult where
-  universeCmd : Option (TSyntax ``Parser.Command.universe)
+  universeCmd? : Option (TSyntax ``Parser.Command.universe)
   unwantedPreexistingUniverses : List Name
   /-- If the universes have a new relative order, `some newOrder`. -/
   newOrder? : Option (List Name)
 
+def unreifyUniverses (tgtLevelNames : List Name)
+    : CommandElabM UnreifyUniversesResult := do
+  let currentUniverses := (← getScope).levelNames
+  -- TODO: fix + report
+  let newUniverses := tgtLevelNames.filter (!currentUniverses.contains ·)
+  let universeCmd? ←
+    if newUniverses.isEmpty then pure none else
+      let cmd ←
+        `(Parser.Command.universe| universe $(← newUniverses.toArray.reverse.mapM mkIdentFromRef)*)
+      elabCommand cmd
+      pure <| some cmd
+  -- TODO: `none` when there are no new universes; compute the unwanted preexisting universes and
+  -- the new relative order.
+  let newOrder? := if tgtLevelNames.isEmpty then none else
+    let newOrder := (newUniverses ++ currentUniverses).filter tgtLevelNames.contains
+    if newOrder == tgtLevelNames then none else some newOrder
+  return {
+    universeCmd?
+    newOrder?
+    unwantedPreexistingUniverses := currentUniverses.filter (!tgtLevelNames.contains ·) }
+
 structure UnreifyNamespaceResult where
   endCmds : Array (TSyntax ``Parser.Command.end) := #[]
   namespaceCmd? : Option Command := none -- TODO: we know it's a `namespace` command
+
+def unreifyNamespace (ns : Name)
+    : CommandElabM UnreifyNamespaceResult := do
+  if ns.isAnonymous then return {}
+  -- Hypothetically we could also end until scopes, universes, vars are correct.
+  -- Also hypothetically we could modify the declarations...
+  let (endCmds, namespaceCmd?) ← endAndEnterNsCmds ns (← getScopes)
+  endCmds.forM elabCommand
+  if let some namespaceCmd := namespaceCmd? then
+    elabCommand namespaceCmd
+  return { endCmds, namespaceCmd? }
 
 structure UnreifyVariableResult where
   variableCmd? : Option (TSyntax ``Parser.Command.variable)
   includeCmd? : Option (TSyntax ``Parser.Command.include)
   omitCmd? : Option (TSyntax ``Parser.Command.omit)
   unwantedPreexistingVariables : Array Syntax
+  newOrder? : Array ScopeCapsule.Var
   -- TODO: unwanted preexisting includes/omits
+
+def unreifyVariables (vars : Array ScopeCapsule.Var) : CommandElabM UnreifyVariableResult := do
+
 
 structure UnreifyScopeResult where
   namespaceResult : UnreifyNamespaceResult := {}
@@ -343,7 +379,6 @@ structure UnreifyScopeResult where
   opensResult : Option UnreifyOpenResult := none
   openScopedsResult : Option UnreifyOpenScopedResult := none
   variableResult : Option UnreifyOpenScopedResult := none
-
 
 def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
   | `(scopeStx| $[$sectionHeader section]?
@@ -356,31 +391,17 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command
     let s ← get
     let mut result : UnreifyScopeResult := {}
     -- Must be first: pops scopes
-    -- TODO: abstract out
     if let some namespaceStx := namespaceStx then
-      let `(command| namespace $ns) := namespaceStx | throwUnsupportedSyntax
-      unless ns.getId.isAnonymous do
-        -- Hypothetically we could also end until scopes, universes, vars are correct.
-        -- Also hypothetically we could modify the declarations...
-        let (endCmds, namespaceCmd?) ← endAndEnterNsCmds ns.getId.eraseMacroScopes (← getScopes)
-        endCmds.forM elabCommand
-        if let some namespaceCmd := namespaceCmd? then
-          elabCommand namespaceCmd
-        result := { result with namespaceResult := { endCmds, namespaceCmd? }}
+      let namespaceResult ← unreifyNamespace namespaceStx
+      result := { result with namespaceResult }
     let tgtMods ← match sectionHeader with
       | some header => ScopeCapsule.Section.ofSyntax? header |>.getDM throwUnsupportedSyntax
       | none => pure {}
     let sectionModsResult ← unreifySectionHeader tgtMods
     result := { result with sectionModsResult }
     if let some us := universes then
-      let `(command| universe $us*) := us | throwUnsupportedSyntax
-      let currentUniverses := (← getScope).levelNames
-      -- TODO: fix + report, abstract out
-      let newUniversesAnyOrder := us.map (·.getId) |>.filter (!currentUniverses.contains ·)
-        |>.map mkIdent
-      let cmd ← `(command| universe $newUniversesAnyOrder*)
-      elabCommand cmd
-      cmds := cmds.push cmd
+      let universesResult ← unreifyUniverses us
+      result := { result with universesResult }
     if let some opens := opens then
       let opensResult ← unreifyOpens opens
       result := { result with opensResult }
