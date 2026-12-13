@@ -18,7 +18,8 @@ open Parser.Term in
 `isOmitted` fields set to `false` by default. -/
 def ofBracketedBinder (srcDecl : TSyntax ``bracketedBinder) : Array Var :=
   match srcDecl with
-  | `(bracketedBinderF|($ids* $[: $ty?]? $(annotation?)?)) => mapIdents .default ids ty? annotation?
+  | `(bracketedBinderF|($ids* $[: $ty?]? $[$annotation?]?)) =>
+    mapIdents .default ids ty? annotation?
   | `(bracketedBinderF|{$ids* $[: $ty?]?}) => mapIdents .implicit ids ty? none
   | `(bracketedBinderF|⦃$ids* $[: $ty?]?⦄) => mapIdents .strictImplicit ids ty? none
   | `(bracketedBinderF|[$id : $ty]) =>

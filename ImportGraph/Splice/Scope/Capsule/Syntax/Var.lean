@@ -14,22 +14,104 @@ namespace ImportGraph.Splice.ScopeCapsule.Var
 
 open ImportGraph.Splice Scope ScopeCapsule
 
+open Parser Term in
+/-- Modify the binder idents in `bracketedBinder`s which are **not** instance-implicit binders.
+Returns `none` if `binder` is an instance-implicit binder.
+
+(Instance implicit binders can only have no identifiers or one identifier, and so don't fit
+the type signature well.) -/
+@[inline] def modifyBinderIdents? (binder : TSyntax ``Parser.Term.bracketedBinder)
+    -- We don't use `binderIdent` since it's not created in antiquotations.
+    (f : TSyntaxArray [`ident, ``hole] → TSyntaxArray [`ident, ``hole])
+    : Option (TSyntax ``Parser.Term.bracketedBinder) :=
+  match binder.raw.getKind with
+  | ``explicitBinder | ``implicitBinder | ``strictImplicitBinder =>
+    -- In all three, argument 1 is the `many1 binderIdent` node.
+    some ⟨binder.raw.modifyArg 1 (·.modifyArgs (f <| ·.map TSyntax.mk))⟩
+  | _ => none
+
+open Parser Term in
+/-- Adds a binder ident to the idents in the given bracketed binder. Does not handle
+instance-implicit binders whatsoever, and returns `none` if `binder` is instance-implicit. -/
+@[inline] def pushBinderIdent? (binder : TSyntax ``Parser.Term.bracketedBinder)
+    (id : TSyntax [`ident, ``hole])
+    : Option (TSyntax ``Parser.Term.bracketedBinder) :=
+  modifyBinderIdents? binder (·.push id)
+
+open Parser.Term in
+/-- If a variable can be coalesced into the given binder, coalesce it, otherwise return `none`.
+Note that this does not ensure that shadowing is avoided. -/
+@[inline] def coalesce? (binder : TSyntax ``bracketedBinder) (v : Var)
+    : Option (TSyntax ``bracketedBinder) := do
+  match binder with
+  | `(bracketedBinderF|($_* $[: $ty?]? $[$annotation?]?)) =>
+    guard <| v.binderInfo.isExplicit && ty? == v.type? && annotation? == v.annotation?
+    let (_, id) ← v.id?
+    pushBinderIdent? binder id
+  | `(bracketedBinderF|{$_* $[: $ty?]?}) =>
+    guard <| v.binderInfo.isImplicit && ty? == v.type?
+    let (_, id) ← v.id?
+    pushBinderIdent? binder id
+  | `(bracketedBinderF|⦃$_* $[: $ty?]?⦄) =>
+    guard <| v.binderInfo.isStrictImplicit && ty? == v.type?
+    let (_, id) ← v.id?
+    pushBinderIdent? binder id
+  | _ => none
+
+/-- Puts the variable in a single binder. (Note that the `v.srcDecl` may contain multiple
+variables, so this is nontrivial. Uses the `srcDecl` if in fact it only introduces one variable.)
+Returns `none` if the syntax is malformed. -/
+def toBinder? [Monad m] [MonadQuotation m] (v : Var)
+    : m (Option (TSyntax ``Parser.Term.bracketedBinder)) := do
+  if v.numVars = 1 then return v.srcDecl else
+  match v.binderInfo with
+  | .default =>
+    let some (_, id) := v.id? | return none
+    -- For some reason, Lean complains about an already-used pattern variable
+    -- if `$[$v.annotation]?` is used. Presumably this is a bug.
+    if let some annotation := v.annotation? then
+      `(Parser.Term.bracketedBinderF|($id $[: $v.type?]? $annotation))
+    else `(Parser.Term.bracketedBinderF|($id $[: $v.type?]?))
+  | .implicit =>
+    let some (_, id) := v.id? | return none
+    `(Parser.Term.bracketedBinderF|{$id $[: $v.type?]?})
+  | .strictImplicit =>
+    let some (_, id) := v.id? | return none
+    `(Parser.Term.bracketedBinderF|⦃$id $[: $v.type?]?⦄)
+  | .instImplicit =>
+    let some type := v.type? | return none
+    if let some (_, id) := v.id? then
+      let `($id:ident) := id | return none
+      `(Parser.Term.bracketedBinderF|[$id:ident : $type])
+    else `(Parser.Term.bracketedBinderF|[$type])
+
 -- Note that this cannot (in general) be made more efficient by relying on `numVars`, as the
 -- variables may have been modified.
-/-- Collects the binders from `vars`, deduplicating as appropriate. -/
-def toBinders (vars : Array Var) : Array (TSyntax ``Parser.Term.bracketedBinder) := Id.run do
+/-- Collects the binders from `vars`, deduplicating as appropriate. Does not assume anything about the validity of `numVars` or the presence of other variables from the same `srcDecl` in `vars`.
+Returns `none` (only) if the syntax is malformed; may return an empty array. -/
+def toBinders (vars : Array Var) [Monad m] [MonadQuotation m]
+    : m (Option <| Array (TSyntax ``Parser.Term.bracketedBinder)) := do
   let mut varDecls : Array (TSyntax ``Parser.Term.bracketedBinder) := #[]
   for var in vars do
-    unless varDecls.contains var.srcDecl do
-      varDecls := varDecls.push var.srcDecl
+    -- Try to coalesce
+    if let some mostRecentBinder := varDecls.back? then
+      if let some coalesced := var.coalesce? mostRecentBinder then
+        varDecls := varDecls.pop.push coalesced
+        continue
+    -- else, just push a new binder
+    if let some binder ← var.toBinder? then
+      varDecls := varDecls.push binder
+    else return none -- Syntax is malformed.
   return varDecls
 
-/-- Reifies the binders of `vars` into `variable ...` syntax if there are any.
+/-- Reifies the binders of `vars` into `variable ...` syntax if there are any, else returns `none`.
 Removes any trailing whitespace from variables. -/
 def toVariableSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
-    m (Option (TSyntax ``Parser.Command.variable)) :=
-  if vars.isEmpty then return none else
-  let binders := toBinders vars |>.map (·.unsetTrailing)
+    m (Option (TSyntax ``Parser.Command.variable)) := do
+  if vars.isEmpty then
+    return none
+  let some binders ← toBinders vars | return none
+  let binders := binders.map (·.unsetTrailing)
   `(Parser.Command.variable| variable $binders*)
 
 /-- Reifies the `include`d variables among `vars` into `include ...` syntax if there are any. -/

@@ -42,6 +42,8 @@ structure ScopeCapsule extends ScopeCapsule.Section where
   `varDecl` from the `Scope` may produce several variables, and hence several `varUIds` in the
   `Scope`. Each variable produced corresponds to a `Var`. -/
   vars : Array ScopeCapsule.Var := #[]
+  -- TODO: we may need a separate include/omit store, or another flag in `Var`, to account for
+  -- newly-included vars.
 
 -- TODO: move to Diff.
 
@@ -117,7 +119,7 @@ def ScopeCapsule.inter (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
   openDecls := s₁.openDecls.inter s₂.openDecls
   activeScopes := s₁.activeScopes ∩ s₂.activeScopes
   userOpts := s₁.userOpts ∩ s₂.userOpts
-  vars := s₁.vars.inter s₂.vars
+  vars := s₁.vars.inter s₂.vars -- TODO: this does not handle `include`/`omit` correctly.
 
 instance : Inter ScopeCapsule := ⟨(·.inter)⟩
 
@@ -129,6 +131,6 @@ def ScopeCapsule.sdiff (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
   openDecls := s₁.openDecls.sdiff s₂.openDecls
   activeScopes := s₁.activeScopes \ s₂.activeScopes
   userOpts := s₁.userOpts \ s₂.userOpts
-  vars := s₁.vars.sdiff s₂.vars
+  vars := s₁.vars.sdiff s₂.vars -- TODO: this does not handle `include`/`omit` correctly.
 
 instance : SDiff ScopeCapsule := ⟨(·.sdiff)⟩

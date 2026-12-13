@@ -7,11 +7,15 @@ open Lean Meta Elab Command
 
 public section
 
-namespace ImportGraph.Splice
+/- TODO: we might need include/omit to be handled separately. -/
 
+namespace ImportGraph.Splice.ScopeCapsule
+
+-- TODO: it's possible that refactoring to `VarBinder` and simply acknowledging that there may be
+-- multiple variables is better than putting each variable in a separate `Var`.
 /-- A single section variable, including a breakdown of its source syntax and its `include`d/
 `omit`ted status, so that we can more easily associate declarations with their statuses. -/
-structure ScopeCapsule.Var where
+structure Var where
   /-- The `variable` binder this came from, which may declare more than just this variable (e.g.
   `{a b c : Nat}`). -/
   srcDecl : TSyntax ``Parser.Term.bracketedBinder
@@ -29,5 +33,26 @@ structure ScopeCapsule.Var where
   isIncluded := false
   /-- Whether the variable is among the `omit`ted variables. -/
   isOmitted := false
-deriving Inhabited, Repr, BEq
--- Note: `Syntax.instBEq` uses `structEq`, ignoring whitespace, as desired.
+deriving Inhabited, Repr
+
+/-- Whether the variable declarations represent the same variable in the abstract (by syntax),
+ignoring the binder they came from (which may contain other variables) and include/omit. -/
+@[inline] def Var.intrinsicEq (v₁ v₂ : Var) (checkId := true) (checkBinderInfo := true)
+    (checkAnnotations := true) : Bool :=
+  v₁.type? == v₂.type?
+    && (!checkId || v₁.id?.map (·.2) == v₂.id?.map (·.2))
+    && (!checkBinderInfo || v₁.binderInfo == v₂.binderInfo)
+    && (!checkAnnotations || v₁.annotation? == v₁.annotation?)
+
+/-- Whether two variables are intrinsically equal and have the same scope behavior re: `include`/
+`omit`. See `Var.intrinsicEq` for more details. -/
+instance : BEq ScopeCapsule.Var where
+  beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
+
+@[inline] def Var.binderEq (v₁ v₂ : Var) :=
+  v₁.intrinsicEq v₂ (checkId := false)
+
+/-- Whether two variables could be coalesced into the same binder. -/
+@[inline] def Var.canBeCoalesced (v₁ v₂ : Var) :=
+  -- Cannot coalesce instance variables.
+  !(v₁.binderInfo matches .instImplicit) && v₁.binderEq v₂
