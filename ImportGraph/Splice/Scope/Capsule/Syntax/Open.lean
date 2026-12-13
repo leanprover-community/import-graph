@@ -88,18 +88,18 @@ def Lean.OpenDecl.findScopeSyntax? (scope : Name) : TSyntax ``reifiedOpenScopedS
 
 end scopes
 
-def Lean.OpenDecl.toRawSyntax? {m} [Monad m] [MonadQuotation m] :
-    OpenDecl → m (Option (TSyntax ``Parser.Command.openDecl))
-  | .simple ns [] => `(Parser.Command.openDecl| $(mkIdent ns):ident)
-  | .simple ns except =>
-    `(Parser.Command.openDecl| $(mkIdent ns):ident hiding $(except.toArray.map mkIdent)*)
-  | .explicit id declName => do
-    -- `open ns (x)` and `open ns renaming x → id` record `.explicit id ns.x`, so there must be a
-    -- namespace `ns` to open.
-    let .str ns x := declName | return none
-    if ns.isAnonymous then return none
-    let x := Name.mkSimple x
+-- The `open` syntax for `o`, writing its namespace as `nsId`. Whether this elaborates to `o`
+-- depends on how `nsId` resolves in the current scope.
+def Lean.OpenDecl.toRawSyntax {m} [Monad m] [MonadQuotation m] (o : OpenDecl) (nsId : Ident) :
+    m (TSyntax ``Parser.Command.openDecl) :=
+  match o with
+  | .simple _ [] => `(Parser.Command.openDecl| $nsId:ident)
+  | .simple _ except =>
+    `(Parser.Command.openDecl| $nsId:ident hiding $(except.toArray.map mkIdent)*)
+  | .explicit id declName =>
+    -- `open ns (x)` and `open ns renaming x → id` record `.explicit id ns.x`.
+    let x := declName.updatePrefix .anonymous
     if x == id then
-      `(Parser.Command.openDecl| $(mkIdent ns):ident ($(mkIdent x)))
+      `(Parser.Command.openDecl| $nsId:ident ($(mkIdent x)))
     else
-      `(Parser.Command.openDecl| $(mkIdent ns):ident renaming $(mkIdent x) → $(mkIdent id))
+      `(Parser.Command.openDecl| $nsId:ident renaming $(mkIdent x) → $(mkIdent id))

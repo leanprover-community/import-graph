@@ -117,19 +117,6 @@ section openScoped
 
 -- TODO: move
 
-/-- `current.minus without` yields a `NameSet` containing the elements of `current` not present in
-`without`. -/
-@[inline] private def _root_.Lean.NameSet.minus (current without : NameSet) : NameSet :=
-  if without.isEmpty then current else current.filter (!without.contains ·)
-
-/-- The active scopes in scoped env extensions that are *not* implied by the current namespace and
-open decls (as determined by the active scopes in a reference environment extension). These extra
-active scopes are typically produced by `open scoped`. -/
-def _root_.Lean.Elab.Command.extraActiveScopes : CommandElabM NameSet :=
-  return (← getEnv).extraActiveScopes (← getCurrNamespace) (← getOpenDecls)
-
-
-
 end openScoped
 
 end openDecls
@@ -198,102 +185,170 @@ end variables
 
 open Scope
 
+-- Runs `f` on the suffixes of `n`, shortest first, and returns the first `some`.
+-- E.g. for `a.b.c`, tries `c`, then `b.c`, then `a.b.c`.
+private def Lean.Name.findSomeSuffixM? {m} [Monad m] (n : Name) (f : Name → m (Option α)) :
+    m (Option α) := do
+  let mut suffix := Name.anonymous
+  for cmpt in n.componentsRev do
+    suffix := cmpt ++ suffix
+    if let some a ← f suffix then return some a
+  return none
+
+inductive UnreifyOpenDeclResult where
+  | opened (stx : TSyntax ``Parser.Command.openDecl) (newOpenDecls : List OpenDecl)
+  | alreadyOpen
+  | unknownNamespace (ns : Name)
+  -- No `open` syntax produces this `OpenDecl`.
+  | inexpressible
+  | elabFailed (stx : TSyntax ``Parser.Command.openDecl)
+    (msgs : Array (MessageSeverity × MessageData))
+  -- Even `_root_.ns` did not open exactly this `OpenDecl` plus allowed ones.
+  | unexpectedOpens (stx : TSyntax ``Parser.Command.openDecl) (newOpenDecls : List OpenDecl)
+
+-- Opening `o` may also open `OpenDecl`s satisfying `alsoAllowed`, or ones which are already open.
+def unreifyOpenDecl (o : OpenDecl) (alsoAllowed : OpenDecl → Bool := fun _ => false) :
+    CommandElabM UnreifyOpenDeclResult := do
+  let startingOpens ← getOpenDecls
+  if startingOpens.contains o then return .alreadyOpen
+  -- The namespace `open` must resolve to produce `o`. `open ns (x)` and `open ns renaming x → id`
+  -- record `.explicit id ns.x`, so there must be such an `ns`.
+  let ns ← match o with
+    | .simple ns _ => pure ns
+    | .explicit _ (.str ns _) => if ns.isAnonymous then return .inexpressible else pure ns
+    | .explicit .. => return .inexpressible
+  unless (← getEnv).isNamespace ns do
+    return .unknownNamespace ns
+  let s ← get
+  -- Leaves the state as it was unless the result is `.opened`.
+  let tryOpeningVia (nsCandidate : Name) : CommandElabM UnreifyOpenDeclResult := do
+    match ← elabOpenDeclStx (← o.toRawSyntax <|← mkIdentFromRef nsCandidate) with
+    | res@(.opened stx newOpenDecls) =>
+      let isAllowed := newOpenDecls.contains o &&
+        newOpenDecls.all fun d => d == o || alsoAllowed d || startingOpens.contains d
+      if isAllowed then
+        return res
+      else
+        set s; return .unexpectedOpens stx newOpenDecls
+    | res => return res
+  let opensSuccessfully? (nsCandidate : Name) := do
+    let res ← tryOpeningVia nsCandidate
+    return if res matches .opened .. then some res else none
+  if let some res ← ns.findSomeSuffixM? opensSuccessfully? then return res
+  -- `_root_.ns` resolves to exactly `ns`, so we report whatever happens with it.
+  tryOpeningVia (rootNamespace ++ ns)
+where
+  /-- Elaborates -/
+  elabOpenDeclStx (stx : TSyntax ``Parser.Command.openDecl) :
+      CommandElabM UnreifyOpenDeclResult := do
+    let s ← get
+    try
+      let numStartingOpens := (← getOpenDecls).length
+      let (openDecls, msgs) ← withNewMessages <| elabOpenDecl stx
+      unless msgs.isEmpty do
+        set s
+        return .elabFailed stx <|
+          msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
+      -- `elabOpenDecl` returns the full list of open declarations but doesn't set them.
+      modifyScope ({ · with openDecls })
+      return .opened stx (openDecls.take (openDecls.length - numStartingOpens))
+    catch ex =>
+      set s
+      return .elabFailed stx #[(.error, ex.toMessageData)]
+
 structure UnreifyOpenResult where
   newOpenCmds : Array (TSyntax ``Parser.Command.open) := #[]
+  -- In the order in which they were unreified (oldest first).
+  results : Array (OpenDecl × UnreifyOpenDeclResult) := #[]
   unwantedPreexistingOpens : List OpenDecl := []
-  unintendedNewOpens : Array (OpenDecl × List OpenDecl) := #[]
-  failedOpens : Array (OpenDecl × MessageData) := #[]
 
 /-- Unreify the reified `open` syntax. This is both effectful in the sense that it actually opens the scopes it successfully opens, and returns (unthrown and unlogged) errors and messages. -/
 def unreifyOpens (tgtOpenDecls : List OpenDecl) : CommandElabM UnreifyOpenResult := do
-  let mut failedOpens := #[]
-  let mut newOpenArgs := #[]
-  let mut newOpens : Array (OpenDecl × List OpenDecl) := #[]
   let startingOpens ← getOpenDecls
-  -- Open the oldest first.
-  for tgtOpen in tgtOpenDecls.reverse do
-    if (← getOpenDecls).contains tgtOpen then
-      continue
-    let some declStx ← tgtOpen.toRawSyntax? | do
-      failedOpens := failedOpens.push (tgtOpen, m!"cannot be written as `open` syntax")
-      continue
-    let s ← get
-    let (openDecls, msgs) ← do
-      try
-        withNewMessages <| elabOpenDecl declStx
-      catch ex =>
-        failedOpens := failedOpens.push (tgtOpen, ex.toMessageData)
-        set s
-        continue
-    unless msgs.isEmpty do
-      for msg in msgs.reportedPlusUnreported do
-        failedOpens := failedOpens.push (tgtOpen, msg.data)
-      set s
-      continue
-    newOpenArgs := newOpenArgs.push declStx
-    newOpens := newOpens.push (tgtOpen, openDecls)
-  -- Get the open declarations that were not intended and were not already open.
-  let unintendedNewOpens := newOpens.filterMap fun (tgtOpen, opens) =>
-    let opens := opens.filter fun o => !tgtOpenDecls.contains o && !startingOpens.contains o
-    if opens.isEmpty then none else some (tgtOpen, opens)
-  -- Collate consecutive `ident` open args into single `open $id:ident*` commands
-  -- TODO: should any others get this treatment?
-  let (newOpenCmds, ids) ←
-    newOpenArgs.foldlM (init := (#[], #[])) fun (cmds, ids) arg => do
-      if let `($id:ident) := arg then
-        pure (cmds, ids.push id)
-      else
-        let cmds ← if ids.isEmpty then pure cmds else
-          pure <| cmds.push <|← `(Parser.Command.open| open $ids*)
-        let cmds := cmds.push <|← `(Parser.Command.open| open $arg)
-        pure (cmds, #[])
-  let newOpenCmds ← if ids.isEmpty then pure newOpenCmds else
-    pure <| newOpenCmds.push <|← `(Parser.Command.open| open $ids*)
+  -- Open the oldest first. Opening one target may also open others, which are then already open.
+  let results ← tgtOpenDecls.toArray.reverse.mapM fun openDecl =>
+    return (openDecl, ← unreifyOpenDecl openDecl tgtOpenDecls.contains)
+  let mut newOpenCmds : Array (TSyntax ``Parser.Command.open) := #[]
+  for (_, arg) in results do
+    let .opened arg _ := arg | continue
+    -- Merge consecutive plain `open`s into one `open $ids*`, which elaborates the same way. Other
+    -- forms take only one namespace, so cannot be merged.
+    if let `(Parser.Command.openDecl| $nss:ident*) := arg then
+      if let some prev := newOpenCmds.back? then
+        if let `(Parser.Command.open| open $ids:ident*) := prev then
+          newOpenCmds := newOpenCmds.pop.push (← `(Parser.Command.open| open $(ids ++ nss)*))
+          continue
+    newOpenCmds := newOpenCmds.push (← `(Parser.Command.open| open $arg))
   return {
-    newOpenCmds, unintendedNewOpens, failedOpens
+    newOpenCmds, results
     unwantedPreexistingOpens := startingOpens.filter (!tgtOpenDecls.contains ·) }
+
+inductive UnreifyActiveScopeResult where
+  | activated (id : Ident) (newScopes : NameSet)
+  | alreadyActive
+  | unknownNamespace (ns : Name)
+  | elabFailed (id : Ident) (msgs : Array (MessageSeverity × MessageData))
+  -- Even `_root_.scope` did not activate exactly this scope plus allowed ones.
+  | unexpectedScopes (id : Ident) (newScopes : NameSet)
+
+-- Activating `scope` may also activate scopes satisfying `alsoAllowed`.
+def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => false) :
+    CommandElabM UnreifyActiveScopeResult := do
+  if (← getEnv).activeScopes.contains scope then return .alreadyActive
+  unless (← getEnv).isNamespace scope do
+    return .unknownNamespace scope
+  let s ← get
+  -- Leaves the state as it was unless the result is `.activated`.
+  let tryActivating (scopeCandidate : Name) : CommandElabM UnreifyActiveScopeResult := do
+    match ← elabOpenScoped (← mkIdentFromRef scopeCandidate) with
+    | .activated id newScopes =>
+      let isAllowed := newScopes.contains scope &&
+        newScopes.all fun n => n == scope || alsoAllowed n
+      if isAllowed then return .activated id newScopes
+      else
+        set s
+        return .unexpectedScopes id newScopes
+    | res => return res
+  let activatesSuccessfully? (scopeCandidate : Name) := do
+    let res ← tryActivating scopeCandidate
+    return if res matches .activated .. then some res else none
+  if let some res ← scope.findSomeSuffixM? activatesSuccessfully? then return res
+  -- `_root_.scope` resolves to exactly `scope`, so we report whatever happens with it.
+  tryActivating (rootNamespace ++ scope)
+where
+  elabOpenScoped (id : Ident) : CommandElabM UnreifyActiveScopeResult := do
+    let s ← get
+    try
+      let startingScopes := (← getEnv).activeScopes
+      let (_, msgs) ← withNewMessages <| elabOpenDecl <|←
+        `(Parser.Command.openDecl| scoped $id:ident)
+      unless msgs.isEmpty do
+        set s
+        return .elabFailed id <|
+          msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
+      return .activated id ((← getEnv).activeScopes \ startingScopes)
+    catch ex =>
+      set s
+      return .elabFailed id #[(.error, ex.toMessageData)]
 
 structure UnreifyOpenScopedResult where
   /-- A single `open scoped $id*`, if any scopes were newly opened. -/
   newOpenScopedCmd? : Option (TSyntax ``Parser.Command.open) := none
+  results : Array (Name × UnreifyActiveScopeResult) := #[]
   unwantedPreexistingOpenScopeds : NameSet := {}
-  unintendedNewOpenScopeds : Array (Name × NameSet) := #[]
-  failedOpenScopeds : Array (Name × MessageData) := #[]
 
 def unreifyOpenScopeds (tgtScopes : NameSet) : CommandElabM UnreifyOpenScopedResult := do
-  let startingOpenScopes := (← getEnv).activeScopes
   let startingExtraScopes := (← getEnv).extraActiveScopes (← getCurrNamespace) (← getOpenDecls)
-  let mut newOpenScopedArgs := #[]
-  let mut failedOpenScopeds := #[]
-  let mut newOpenScopes : Array (Name × NameSet) := #[]
-  for tgtScope in tgtScopes do
-    let currentOpenScopes := (← getEnv).activeScopes
-    if currentOpenScopes.contains tgtScope then
-      continue
-    let id := mkIdent tgtScope
-    let s ← get
-    let msgs ← do
-      try
-        (·.2) <$> (withNewMessages <| elabOpenDecl <|← `(Parser.Command.openDecl| scoped $id:ident))
-      catch ex =>
-        failedOpenScopeds := failedOpenScopeds.push (tgtScope, ex.toMessageData)
-        set s
-        continue
-    unless msgs.isEmpty do
-      for msg in msgs.reportedPlusUnreported do
-        failedOpenScopeds := failedOpenScopeds.push (tgtScope, msg.data)
-      set s
-      continue
-    newOpenScopes := newOpenScopes.push (tgtScope, (← getEnv).activeScopes \ currentOpenScopes)
-    newOpenScopedArgs := newOpenScopedArgs.push id
-  -- Get the open scopes that were not intended and were not already open.
-  let unintendedNewOpenScopeds := newOpenScopes.filterMap fun (tgtScope, opens) =>
-    let opens := opens.filter fun o => !tgtScopes.contains o && !startingOpenScopes.contains o
-    if opens.isEmpty then none else some (tgtScope, opens)
-  let newOpenScopedCmd? ← if newOpenScopedArgs.isEmpty then pure none else
-    some <$> `(Parser.Command.open| open scoped $newOpenScopedArgs*)
+  -- Activating one target may also activate others, which are then already active.
+  let results ← tgtScopes.toArray.mapM fun scope =>
+    (scope, ·) <$> unreifyActiveScope scope tgtScopes.contains
+  let ids := results.filterMap fun
+    | (_, .activated id _) => some id
+    | _ => none
+  let newOpenScopedCmd? ← if ids.isEmpty then pure none else
+    some <$> `(Parser.Command.open| open scoped $ids*)
   return {
-    newOpenScopedCmd?, unintendedNewOpenScopeds, failedOpenScopeds
+    newOpenScopedCmd?, results
     unwantedPreexistingOpenScopeds := startingExtraScopes \ tgtScopes }
 
 elab "#show_scopes" : command => do
@@ -498,8 +553,8 @@ def UnreifyScopeResult.commands (r : UnreifyScopeResult) : Array Command := Id.r
   return cmds
 
 -- TODO: unwanted preexisting parts are not in `stx`, so have no ref there.
-def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :
-    CommandElabM Unit := do
+def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :
+    CommandElabM (Array (Syntax × MessageSeverity × MessageData)) := do
   let `(scopeStx| $[$_ section]? $[universe $_*]? $[namespace $_]? $[$opens]? $[$openScoped]?
       $[$setOptions]? $[$_]?) := stx | throwUnsupportedSyntax
   let openRef (o : OpenDecl) : Syntax :=
@@ -508,16 +563,38 @@ def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx)
     ((openScoped.bind (Lean.OpenDecl.findScopeSyntax? scope)).map (·.raw)).getD stx
   let optRef (key : Name) : Syntax :=
     ((setOptions.bind (Lean.Options.findKeySyntax? key)).map (·.raw)).getD stx
-  for (o, msg) in r.opensResult.failedOpens do
-    logErrorAt (openRef o) msg
-  for (o, new) in r.opensResult.unintendedNewOpens do
-    logWarningAt (openRef o) m!"This also opened {new}"
-  for (scope, msg) in r.openScopedsResult.failedOpenScopeds do
-    logErrorAt (scopeRef scope) msg
-  for (scope, new) in r.openScopedsResult.unintendedNewOpenScopeds do
-    logWarningAt (scopeRef scope) m!"This also activated scopes {new.toList}"
+  let mut msgs := #[]
+  for (o, res) in r.opensResult.results do
+    let ref := openRef o
+    match res with
+    | .unknownNamespace ns =>
+      msgs := msgs.push (ref, .error, m!"Unknown namespace `{ns}`")
+    | .inexpressible =>
+      msgs := msgs.push (ref, .error, m!"Cannot be written as `open` syntax")
+    | .elabFailed _ elabMsgs =>
+      msgs := msgs ++ elabMsgs.map fun (severity, msg) => (ref, severity, msg)
+    | .unexpectedOpens stx new =>
+      msgs := msgs.push (ref, .warning, m!"`{stx}` also opens: {new}")
+    | .opened .. | .alreadyOpen => pure ()
+  for (scope, res) in r.openScopedsResult.results do
+    let ref := scopeRef scope
+    match res with
+    | .unknownNamespace ns =>
+      msgs := msgs.push (ref, .error, m!"Unknown namespace `{ns}`")
+    | .elabFailed _ elabMsgs =>
+      msgs := msgs ++ elabMsgs.map fun (severity, msg) => (ref, severity, msg)
+    | .unexpectedScopes id new =>
+      msgs := msgs.push (ref, .warning,
+        m!"`open scoped {id}` also activates: {new.toList}")
+    | .activated .. | .alreadyActive => pure ()
   for (key, _, msg) in r.setOptionResult.failedSetOptions do
-    logErrorAt (optRef key) msg
+    msgs := msgs.push (optRef key, .error, msg)
+  return msgs
+
+def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :
+    CommandElabM Unit := do
+  for (ref, severity, msg) in ← r.messages stx do
+    Lean.logAt ref msg severity
 
 open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
