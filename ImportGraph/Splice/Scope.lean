@@ -456,51 +456,62 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
     newOrder? := if newOrder.isEqv tgtVars (·.intrinsicEq ·) then none else some newOrder
     unwantedPreexistingVariables := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
 
+inductive UnreifyOptionResult where
+  -- `msgs` are the (non-error) messages, e.g. deprecation warnings, from setting the option.
+  | set (stx : TSyntax ``Parser.Command.set_option) (msgs : Array (MessageSeverity × MessageData))
+  | alreadySet
+  | inexpressible
+  | elabFailed (stx : TSyntax ``Parser.Command.set_option)
+    (msgs : Array (MessageSeverity × MessageData))
+
+def unreifyOption (key : Name) (val : DataValue) : CommandElabM UnreifyOptionResult := do
+  if (← getScope).opts.find? key == some val then return .alreadySet
+  let some valStx := val.toOptionValueSyntax? | return .inexpressible
+  let stx ← `(Parser.Command.set_option|
+    set_option $(← mkIdentFromRef key) $(valStx.toAntiquotable))
+  let s ← get
+  -- Just elaborate to get all the current validation, even though we could manipulate the
+  -- options directly. `elabCommand` logs exceptions rather than throwing them, so we inspect the
+  -- new messages.
+  let (_, msgs) ← withNewMessages <| elabCommand stx
+  let msgs := msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
+  if msgs.any (·.1 matches .error) then
+    set s
+    return .elabFailed stx msgs
+  -- Warnings do not prevent the option from being set. Keep the effects, but leave the messages to
+  -- be reported from the result.
+  modify ({ · with messages := s.messages })
+  return .set stx msgs
+
 structure UnreifySetOptionResult where
   setOptionCmds : Array (TSyntax ``Parser.Command.set_option) := #[]
+  results : Array ((Name × DataValue) × UnreifyOptionResult) := #[]
   unwantedPreexistingOpts : Options := {}
-  failedSetOptions : Array (Name × DataValue × MessageData) := #[]
 
 /--
 Sets each option in `tgtOpts` whose value in the current scope differs, producing and elaborating a
 `set_option` command for each. Failures (e.g. unknown options, or values which cannot be written
-as `set_option` syntax) are recorded in `failedSetOptions` rather than thrown or logged.
+as `set_option` syntax) are recorded in `results` rather than thrown or logged.
 
 User options in the current scope which are not in `tgtOpts` are retained and recorded in
 `unwantedPreexistingOpts`.
 -/
 def unreifySetOptions (tgtOpts : Options) : CommandElabM UnreifySetOptionResult := do
-  let currentOpts := (← getScope).opts
-  let mut setOptionCmds := #[]
-  let mut failedSetOptions := #[]
+  let startingOpts := (← getScope).opts
+  let mut results := #[]
   for (key, val) in tgtOpts do
-    if currentOpts.find? key == some val then continue
-    let some valStx := val.toOptionValueSyntax? | do
-      failedSetOptions := failedSetOptions.push
-        (key, val, m!"value `{val}` cannot be written as `set_option` syntax")
-      continue
-    let cmd ← `(Parser.Command.set_option| set_option $(← mkIdentFromRef key) $valStx)
-    let s ← get
-    -- Just elaborate to get all the current validation, even though we could manipulate the
-    -- options directly.
-    -- `elabCommand` logs exceptions rather than throwing them, so we inspect the new messages.
-    -- Warnings (e.g. deprecation) do not prevent the option from being set, so we keep them.
-    let (_, msgs) ← withNewMessages <| elabCommand cmd
-    if msgs.hasErrors then
-      for msg in msgs.reportedPlusUnreported do
-        if msg.severity matches .error then
-          failedSetOptions := failedSetOptions.push (key, val, msg.data)
-      set s
-      continue
-    setOptionCmds := setOptionCmds.push cmd
+    results := results.push ((key, val), ← unreifyOption key val)
+  let setOptionCmds := results.filterMap fun
+    | (_, .set stx _) => some stx
+    | _ => none
   let unwantedPreexistingOpts : Options := Id.run do
     let mut opts := {}
-    for (key, val) in currentOpts.toUserOptions do
+    for (key, val) in startingOpts.toUserOptions do
       -- `contains` is enough since we will have overwritten it
       unless tgtOpts.contains key do
         opts := opts.insert key val
     return opts
-  return { setOptionCmds, unwantedPreexistingOpts, failedSetOptions }
+  return { setOptionCmds, results, unwantedPreexistingOpts }
 
 structure UnreifyScopeResult where
   namespaceResult : UnreifyNamespaceResult
@@ -587,8 +598,14 @@ def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeS
       msgs := msgs.push (ref, .warning,
         m!"`open scoped {id}` also activates: {new.toList}")
     | .activated .. | .alreadyActive => pure ()
-  for (key, _, msg) in r.setOptionResult.failedSetOptions do
-    msgs := msgs.push (optRef key, .error, msg)
+  for ((key, val), res) in r.setOptionResult.results do
+    let ref := optRef key
+    match res with
+    | .inexpressible =>
+      msgs := msgs.push (ref, .error, m!"Value `{val}` cannot be written as `set_option` syntax")
+    | .elabFailed _ optMsgs | .set _ optMsgs =>
+      msgs := msgs ++ optMsgs.map fun (severity, msg) => (ref, severity, msg)
+    | .alreadySet => pure ()
   return msgs
 
 def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :

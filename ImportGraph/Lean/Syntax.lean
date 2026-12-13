@@ -110,7 +110,7 @@ def DataValue.toOptionValueSyntaxFrom? (ref : Syntax) (val : DataValue) (canonic
     : Option (TSyntax ``Parser.Command.optionValue) :=
   match val with
   | .ofNat n      => some ⟨Syntax.mkNumLit (toString n) (info := .fromRef ref canonical)⟩
-  | .ofBool true     => some ⟨mkAtomFrom ref "true" canonical⟩
+  | .ofBool b     => some ⟨mkAtomFrom ref (toString b) canonical⟩
   | .ofString str => some ⟨Syntax.mkStrLit str (info := .fromRef ref canonical)⟩
   | _ => none
 
@@ -129,7 +129,12 @@ def DataValue.ofOptionValueSyntax? (val : TSyntax ``Parser.Command.optionValue)
   else none
 
 instance : Coe (TSyntax [`str, `num]) (TSyntax ``Parser.Command.optionValue) := ⟨(⟨·.raw⟩)⟩
-instance : Coe (TSyntax ``Parser.Command.optionValue) (TSyntax [`str, `num]) := ⟨(⟨·.raw⟩)⟩
+
+-- For splicing into quotations only. Antiquotations in `optionValue` position accept only
+-- ``TSyntax [`str, `num]``, so a `true` or `false` value can only be spliced in by mistyping it. The
+-- result may not be a string or numeric literal, so it should not be used for anything else.
+def TSyntax.toAntiquotable (val : TSyntax ``Parser.Command.optionValue) : TSyntax [`str, `num] :=
+  ⟨val.raw⟩
 
 end option
 
