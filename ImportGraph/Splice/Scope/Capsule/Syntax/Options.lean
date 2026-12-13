@@ -29,3 +29,11 @@ def Lean.Options.ofSyntax? : TSyntax ``reifiedSetOptionsStx → Option Options
       let `(reifiedOptionKeyValue| $id $val) := keyVal | none
       return opts.insert id.getId.eraseMacroScopes (← DataValue.ofOptionValueSyntax? val)
   | _ => none
+
+/-- Inverse lookup for `ofSyntax?`, for recovering refs. -/
+def Lean.Options.findKeySyntax? (key : Name) : TSyntax ``reifiedSetOptionsStx → Option Ident
+  | `(reifiedSetOptionsStx| set_options $keyVals:reifiedOptionKeyValue,*) =>
+    keyVals.getElems.findSome? fun
+      | `(reifiedOptionKeyValue| $id $_) => if id.getId.eraseMacroScopes == key then id else none
+      | _ => none
+  | _ => none

@@ -59,6 +59,13 @@ def Lean.OpenDecl.ofCmdSyntax? : TSyntax ``reifiedOpenStx → Option (List OpenD
     return (← reifiedOpens.reverse.mapM OpenDecl.ofSyntax?).toList
   | _ => none
 
+/-- Inverse lookup for `ofCmdSyntax?`, for recovering refs. -/
+def Lean.OpenDecl.findSyntax? (o : OpenDecl) :
+    TSyntax ``reifiedOpenStx → Option (TSyntax ``reifiedOpenDecl)
+  | `(reifiedOpenStx| open $reifiedOpens*) =>
+    reifiedOpens.find? (OpenDecl.ofSyntax? · |>.isEqSome o)
+  | _ => none
+
 section scopes
 
 /-- Converts the extra active scopes into reified `open scoped` syntax. -/
@@ -71,6 +78,12 @@ def Lean.OpenDecl.toOpenScopeCmdSyntax? {m} [Monad m] [MonadQuotation m] (scopes
 def Lean.OpenDecl.ofScopeCmdSyntax? : TSyntax ``reifiedOpenScopedStx → Option (Array Name)
   | `(reifiedOpenScopedStx| open scoped $[@$openScopedDecls:ident]*) => do
     openScopedDecls.map (·.getId.eraseMacroScopes)
+  | _ => none
+
+-- Inverse lookup for `ofScopeCmdSyntax?`, for recovering refs.
+def Lean.OpenDecl.findScopeSyntax? (scope : Name) : TSyntax ``reifiedOpenScopedStx → Option Ident
+  | `(reifiedOpenScopedStx| open scoped $[@$openScopedDecls:ident]*) =>
+    openScopedDecls.find? (·.getId.eraseMacroScopes == scope)
   | _ => none
 
 end scopes
