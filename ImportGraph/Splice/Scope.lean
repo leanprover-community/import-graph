@@ -382,7 +382,7 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
   let currentVars := (← getScope).toVars
   let variableCmd? ← ScopeCapsule.Var.toVariableSyntax? <|
     tgtVars.filter fun v => !currentVars.any v.intrinsicEq
-  -- TODO: should we try/catch and store the errors?
+  -- TODO: elaborate one by one behind the scenes here, and catch/report errors
   variableCmd?.forM (elabCommand ·)
   -- Every target variable is now present; those not present with the right `include`/`omit` status
   -- (`==`) still need `include` or `omit`.
@@ -403,7 +403,47 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
     unwantedPreexistingVariables := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
 
 structure UnreifySetOptionResult where
-  opts :
+  setOptionCmds : Array (TSyntax ``Parser.Command.set_option) := #[]
+  unwantedPreexistingOpts : Options := {}
+  failedSetOptions : Array (Name × DataValue × MessageData) := #[]
+
+/--
+Sets each option in `tgtOpts` whose value in the current scope differs, producing and elaborating a
+`set_option` command for each. Failures (e.g. unknown options, or values which cannot be written
+as `set_option` syntax) are recorded in `failedSetOptions` rather than thrown or logged.
+
+User options in the current scope which are not in `tgtOpts` are retained and recorded in
+`unwantedPreexistingOpts`.
+-/
+def unreifySetOptions (tgtOpts : Options) : CommandElabM UnreifySetOptionResult := do
+  let currentOpts := (← getScope).opts
+  let mut setOptionCmds := #[]
+  let mut failedSetOptions := #[]
+  for (key, val) in tgtOpts do
+    if currentOpts.find? key == some val then continue
+    let some valStx := val.toOptionValueSyntax? | do
+      failedSetOptions := failedSetOptions.push
+        (key, val, m!"value `{val}` cannot be written as `set_option` syntax")
+      continue
+    let cmd ← `(Parser.Command.set_option| set_option $(← mkIdentFromRef key) $valStx)
+    let s ← get
+    try
+      -- Just elaborate to get all the current validation, even though we could manipulate the
+      -- options directly.
+      elabCommand cmd
+    catch ex =>
+      failedSetOptions := failedSetOptions.push (key, val, ex.toMessageData)
+      set s
+      continue
+    setOptionCmds := setOptionCmds.push cmd
+  let unwantedPreexistingOpts : Options := Id.run do
+    let mut opts := {}
+    for (key, val) in currentOpts.toUserOptions do
+      -- `contains` is enough since we will have overwritten it
+      unless tgtOpts.contains key do
+        opts := opts.insert key val
+    return opts
+  return { setOptionCmds, unwantedPreexistingOpts, failedSetOptions }
 
 structure UnreifyScopeResult where
   namespaceResult : UnreifyNamespaceResult := {}
@@ -422,7 +462,6 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM UnreifyScopeResult
       $[$extraOpenScoped]?
       $[$setOptions]?
       $[$variables]?) => do
-    let s ← get
     let mut result : UnreifyScopeResult := {}
     -- Must be first: pops scopes
     if let some ns := ns then
@@ -449,8 +488,8 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM UnreifyScopeResult
     -- Technically this might influence variable elaboration. Ideally we'd figure out which were
     -- active for which variables.
     if let some opts := setOptions then
-      let some vars := ScopeCapsule.Var.ofSyntax? vars | pure ()
-      let variableResult ← unreifySetOptions vars
+      let some opts := Lean.Options.ofSyntax? opts | pure ()
+      let setOptionResult ← unreifySetOptions opts
       result := { result with setOptionResult }
     if let some vars := variables then
       let some vars := ScopeCapsule.Var.ofSyntax? vars | pure ()
