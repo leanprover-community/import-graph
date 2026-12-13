@@ -17,6 +17,7 @@ public meta import Lean.Elab.BuiltinCommand
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
 public meta import Lean.Elab.Declaration
+public meta import ImportGraph.Util.Diff.Basic
 
 /-!
 # Scope manipulation tools
@@ -497,6 +498,28 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM UnreifyScopeResult
       result := { result with variableResult }
     return result
   | _ => throwUnsupportedSyntax
+
+open Diff in
+/-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
+`(a, { initial, final : UnreifyScopeResult })`, where `a` is the value produced by `x`, `initial`
+is the result of unreifying `scopeStx` and `final` is the result of restoring the initial scope. -/
+def withUnreifyingScope (x : CommandElabM α) (scopeStx : TSyntax ``scopeStx)
+    : CommandElabM (α × Transition UnreifyScopeResult) := do
+  let startingScope := (← getScope).capture (← getEnv).activeScopes
+  -- Initial unreification pre-`x`
+  let initial ← unreifyScopeStx scopeStx
+  let a ← x
+  -- restore starting scope
+  let final ← unreifyScopeStx (← startingScope.toSyntax)
+  return (a, { initial, final })
+
+open Diff in
+/-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
+`{ initial, final : UnreifyScopeResult }`, where `initial` is the result of unreifying `scopeStx`
+and `final` is the result of restoring the initial scope. -/
+@[inline] def withUnreifyingScope' (x : CommandElabM Unit) (scopeStx : TSyntax ``scopeStx)
+    : CommandElabM (Transition UnreifyScopeResult) := do
+  (·.2) <$> withUnreifyingScope x scopeStx
 
 public section
 
