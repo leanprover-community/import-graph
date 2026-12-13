@@ -42,7 +42,7 @@ ignoring the binder they came from (which may contain other variables) and inclu
   v₁.type? == v₂.type?
     && (!checkId || v₁.id?.map (·.2) == v₂.id?.map (·.2))
     && (!checkBinderInfo || v₁.binderInfo == v₂.binderInfo)
-    && (!checkAnnotations || v₁.annotation? == v₁.annotation?)
+    && (!checkAnnotations || v₁.annotation? == v₂.annotation?)
 
 /-- Whether two variables are intrinsically equal and have the same scope behavior re: `include`/
 `omit`. See `Var.intrinsicEq` for more details. -/

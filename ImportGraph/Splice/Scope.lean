@@ -362,15 +362,48 @@ def unreifyNamespace (ns : Name)
   return { endCmds, namespaceCmd? }
 
 structure UnreifyVariableResult where
-  variableCmd? : Option (TSyntax ``Parser.Command.variable)
-  includeCmd? : Option (TSyntax ``Parser.Command.include)
-  omitCmd? : Option (TSyntax ``Parser.Command.omit)
-  unwantedPreexistingVariables : Array Syntax
-  newOrder? : Array ScopeCapsule.Var
+  variableCmd? : Option (TSyntax ``Parser.Command.variable) := none
+  includeCmd? : Option (TSyntax ``Parser.Command.include) := none
+  omitCmd? : Option (TSyntax ``Parser.Command.omit) := none
+  unwantedPreexistingVariables : Array ScopeCapsule.Var := #[]
+  /-- If the variables have a new relative order, `some newOrder`. -/
+  newOrder? : Option (Array ScopeCapsule.Var) := none
   -- TODO: unwanted preexisting includes/omits
 
-def unreifyVariables (vars : Array ScopeCapsule.Var) : CommandElabM UnreifyVariableResult := do
+/--
+Adds the variables in `tgtVars` which are not already present in the current scope, then
+`include`s and `omit`s variables as `tgtVars` specifies. Produces and elaborates the corresponding
+`variable`, `include` and `omit` commands.
 
+Variables in the current scope that are not in `tgtVars` are retained and recorded in
+`unwantedPreexistingVariables`.
+-/
+def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVariableResult := do
+  let currentVars := (← getScope).toVars
+  let variableCmd? ← ScopeCapsule.Var.toVariableSyntax? <|
+    tgtVars.filter fun v => !currentVars.any v.intrinsicEq
+  -- TODO: should we try/catch and store the errors?
+  variableCmd?.forM (elabCommand ·)
+  -- Every target variable is now present; those not present with the right `include`/`omit` status
+  -- (`==`) still need `include` or `omit`.
+  -- TODO: when a name is shadowed, `include` resolves it to the first variable with that name, and
+  -- `omit` to all of them, so these may not act on the intended variable.
+  let vars := (← getScope).toVars
+  -- TODO: not sure about this `BEq` instance. Maybe spelling it out would be better.
+  -- And/or maybe partititioning up front might be better to avoid any weirdness
+  let unsettled := tgtVars.filter (!vars.contains ·)
+  let includeCmd? ← ScopeCapsule.Var.toRawIncludeSyntax? unsettled
+  includeCmd?.forM (elabCommand ·)
+  let omitCmd? ← ScopeCapsule.Var.toRawOmitSyntax? unsettled
+  omitCmd?.forM (elabCommand ·)
+  let newOrder := vars.filter fun v => tgtVars.any v.intrinsicEq
+  return {
+    variableCmd?, includeCmd?, omitCmd?
+    newOrder? := if newOrder.isEqv tgtVars (·.intrinsicEq ·) then none else some newOrder
+    unwantedPreexistingVariables := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
+
+structure UnreifySetOptionResult where
+  opts :
 
 structure UnreifyScopeResult where
   namespaceResult : UnreifyNamespaceResult := {}
@@ -378,12 +411,13 @@ structure UnreifyScopeResult where
   universesResult : Option UnreifyUniversesResult := none
   opensResult : Option UnreifyOpenResult := none
   openScopedsResult : Option UnreifyOpenScopedResult := none
-  variableResult : Option UnreifyOpenScopedResult := none
+  setOptionResult : Option UnreifySetOptionResult := none
+  variableResult : Option UnreifyVariableResult := none
 
-def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command)
+def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM UnreifyScopeResult
   | `(scopeStx| $[$sectionHeader section]?
-      $[$universes]?
-      $[$namespaceStx]?
+      $[universe $us*]?
+      $[namespace $ns]?
       $[$opens]?
       $[$extraOpenScoped]?
       $[$setOptions]?
@@ -391,16 +425,18 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command
     let s ← get
     let mut result : UnreifyScopeResult := {}
     -- Must be first: pops scopes
-    if let some namespaceStx := namespaceStx then
-      let namespaceResult ← unreifyNamespace namespaceStx
+    if let some ns := ns then
+      let namespaceResult ← unreifyNamespace ns.getId.eraseMacroScopes
       result := { result with namespaceResult }
     let tgtMods ← match sectionHeader with
       | some header => ScopeCapsule.Section.ofSyntax? header |>.getDM throwUnsupportedSyntax
+      -- No `sectionHeader` in the reified syntax  means that the section is the default section
+      -- (not unmodified)
       | none => pure {}
     let sectionModsResult ← unreifySectionHeader tgtMods
     result := { result with sectionModsResult }
-    if let some us := universes then
-      let universesResult ← unreifyUniverses us
+    if let some us := us then
+      let universesResult ← unreifyUniverses (us.map (·.getId)).toListRev
       result := { result with universesResult }
     if let some opens := opens then
       let opensResult ← unreifyOpens opens
@@ -410,7 +446,17 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM (TSyntaxArray `command
     if let some extraOpenScoped := extraOpenScoped then
       let openScopedsResult ← unreifyOpenScopeds extraOpenScoped
       result := { result with openScopedsResult }
-    return cmds
+    -- Technically this might influence variable elaboration. Ideally we'd figure out which were
+    -- active for which variables.
+    if let some opts := setOptions then
+      let some vars := ScopeCapsule.Var.ofSyntax? vars | pure ()
+      let variableResult ← unreifySetOptions vars
+      result := { result with setOptionResult }
+    if let some vars := variables then
+      let some vars := ScopeCapsule.Var.ofSyntax? vars | pure ()
+      let variableResult ← unreifyVariables vars
+      result := { result with variableResult }
+    return result
   | _ => throwUnsupportedSyntax
 
 public section
