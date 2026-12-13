@@ -161,7 +161,7 @@ def ofSyntax? : TSyntax ``reifiedVariableStx → Option (Array Var)
 
 -- TODO: move?
 
-/-- Produces surface `include` syntax from `Var`s. -/
+/-- Produces surface `include` syntax from any `Var`s that have `isIncluded := true`. -/
 def toRawIncludeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.include)) := do
   let ids := vars.filterMap fun var => do
@@ -173,7 +173,7 @@ def toRawIncludeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
   if ids.isEmpty then return none
   `(Parser.Command.include| include $ids*)
 
-/-- Produces surface `omit` syntax from `Var`s. -/
+/-- Produces surface `omit` syntax from any `Var`s that have `isOmitted := true`. -/
 def toRawOmitSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.omit)) := do
   let mut omittedBinder : TSyntaxArray [`ident, ``Parser.Term.instBinder] := #[]
