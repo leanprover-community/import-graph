@@ -600,7 +600,7 @@ open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
 `(a, { initial, final : UnreifyScopeResult })`, where `a` is the value produced by `x`, `initial`
 is the result of unreifying `scopeStx` and `final` is the result of restoring the initial scope. -/
-def withUnreifyingScope (x : CommandElabM α) (scopeStx : TSyntax ``scopeStx)
+def withUnreifyingScope (scopeStx : TSyntax ``scopeStx) (x : CommandElabM α)
     : CommandElabM (α × Transition UnreifyScopeResult) := do
   let startingScope := (← getScope).capture (← getEnv).activeScopes
   -- Initial unreification pre-`x`
@@ -614,9 +614,9 @@ open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
 `{ initial, final : UnreifyScopeResult }`, where `initial` is the result of unreifying `scopeStx`
 and `final` is the result of restoring the initial scope. -/
-@[inline] def withUnreifyingScope' (x : CommandElabM Unit) (scopeStx : TSyntax ``scopeStx)
+@[inline] def withUnreifyingScope'  (scopeStx : TSyntax ``scopeStx) (x : CommandElabM Unit)
     : CommandElabM (Transition UnreifyScopeResult) := do
-  (·.2) <$> withUnreifyingScope x scopeStx
+  (·.2) <$> withUnreifyingScope scopeStx x
 
 public section
 
