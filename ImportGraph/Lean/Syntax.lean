@@ -133,4 +133,20 @@ instance : Coe (TSyntax ``Parser.Command.optionValue) (TSyntax [`str, `num]) := 
 
 end option
 
+section command
+
+/-! Every node of each of these kinds is a command, so these coercions are sound. -/
+
+instance : Coe (TSyntax ``Parser.Command.«section») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«namespace») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«end») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«universe») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«open») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«set_option») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«variable») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«include») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«omit») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+
+end command
+
 end Lean

@@ -254,8 +254,8 @@ def unreifyOpens (reifiedOpen : TSyntax ``reifiedOpenStx) : CommandElabM Unreify
   return { unintendedNewOpens, failedOpens, newOpenCmds }
 
 structure UnreifyOpenScopedResult where
-  /-- We expect this to be a single `open scoped $id*` specifically. -/
-  newOpenScopedCmd : TSyntax ``Parser.Command.open
+  /-- A single `open scoped $id*`, if any scopes were newly opened. -/
+  newOpenScopedCmd? : Option (TSyntax ``Parser.Command.open)
   unintendedNewOpenScopeds : Array (Ident × NameSet)
   failedOpenScopeds : Array (Ident × MessageData)
 
@@ -292,10 +292,9 @@ def unreifyOpenScopeds (reifiedOpenScoped : TSyntax ``reifiedOpenScopedStx)
     let opens := opens.filter fun o =>
       !intendedOpenScopes.contains o && !startingOpenScopes.contains o
     if opens.isEmpty then none else some (id, opens)
-  return {
-    unintendedNewOpenScopeds
-    failedOpenScopeds
-    newOpenScopedCmd := ← `(Parser.Command.open| open scoped $newOpenScopedArgs*) }
+  let newOpenScopedCmd? ← if newOpenScopedArgs.isEmpty then pure none else
+    some <$> `(Parser.Command.open| open scoped $newOpenScopedArgs*)
+  return { newOpenScopedCmd?, unintendedNewOpenScopeds, failedOpenScopeds }
 
 elab "#show_scopes" : command => do
   logInfo m!"{← getScopes}"
@@ -448,7 +447,7 @@ def unreifySetOptions (tgtOpts : Options) : CommandElabM UnreifySetOptionResult 
 
 structure UnreifyScopeResult where
   namespaceResult : UnreifyNamespaceResult := {}
-  sectionModsResult : Option UnreifySectionHeaderResult := none
+  sectionModsResult : UnreifySectionHeaderResult := {}
   universesResult : Option UnreifyUniversesResult := none
   opensResult : Option UnreifyOpenResult := none
   openScopedsResult : Option UnreifyOpenScopedResult := none
@@ -498,6 +497,30 @@ def unreifyScopeStx : TSyntax ``scopeStx → CommandElabM UnreifyScopeResult
       result := { result with variableResult }
     return result
   | _ => throwUnsupportedSyntax
+
+/-- The commands produce -/
+def UnreifyScopeResult.commands (r : UnreifyScopeResult) : Array Command := Id.run do
+  let mut cmds : Array Command := r.namespaceResult.endCmds
+  if let some cmd := r.namespaceResult.namespaceCmd? then
+    cmds := cmds.push cmd
+  if let some cmd := r.sectionModsResult.newSectionCmd? then
+    cmds := cmds.push cmd
+  if let some { universeCmd? := some cmd, .. } := r.universesResult then
+    cmds := cmds.push cmd
+  if let some res := r.opensResult then
+    cmds := cmds ++ res.newOpenCmds
+  if let some { newOpenScopedCmd? := some cmd, .. } := r.openScopedsResult then
+    cmds := cmds.push cmd
+  if let some res := r.setOptionResult then
+    cmds := cmds ++ res.setOptionCmds
+  if let some res := r.variableResult then
+    if let some cmd := res.variableCmd? then
+      cmds := cmds.push cmd
+    if let some cmd := res.includeCmd? then
+      cmds := cmds.push cmd
+    if let some cmd := res.omitCmd? then
+      cmds := cmds.push cmd
+  return cmds
 
 open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
