@@ -126,18 +126,17 @@ elab_rules : command
       logInfoAt ref m!"The scope specification matches the surrounding scope, so it can be \
         removed:{suggs}"
       return
-    let startingScope ← getScopeCapsule
-    let { initial, final } ← withUnreifyingScope' tgt (elabCommand cmd)
+    let roundTrip ← withUnreifyingScope' tgt (elabCommand cmd)
     -- Restoring the surrounding scope has no syntax to point to, so its messages go on `tk`.
-    let msgs := initial.messages scopeStx ++ final.messages (← startingScope.toSyntax)
+    let msgs := roundTrip.entering.messages scopeStx ++ (← roundTrip.restoringMessages)
     for (msgRef, severity, data) in msgs do
       withRef tk <| Lean.logAt msgRef data severity
     let mut initialTexts := #[]
-    for unreifyCmd in initial.commands do
+    for unreifyCmd in roundTrip.enteringCommands do
       initialTexts :=
         initialTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
     let mut finalTexts := #[]
-    for unreifyCmd in final.commands do
+    for unreifyCmd in roundTrip.restoringCommands do
       finalTexts := finalTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
     let suggs ← liftCoreM <| Hint.mkSuggestionsMessage
       #[suggestion (initialTexts.push cmdText ++ finalTexts)

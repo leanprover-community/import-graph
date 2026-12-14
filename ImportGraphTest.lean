@@ -26,6 +26,7 @@ import ImportGraphTest.Shake.Algebra
 import ImportGraphTest.Shake.Workspace
 import ImportGraphTest.Splice.Scope.In
 import ImportGraphTest.Splice.Scope.Reify
+import ImportGraphTest.Splice.Scope.RoundTrip
 import ImportGraphTest.Splice.Scope.Unreify
 import ImportGraphTest.TableMessage
 import ImportGraphTest.ToTarget

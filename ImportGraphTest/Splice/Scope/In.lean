@@ -103,8 +103,10 @@ section
 /--
 info: Integrate this scope into the surrounding source:
   [apply] ⏎
+    section
     variable (n : Nat)
     theorem usesVariable...
+    end
 -/
 #guard_msgs in
 #scope
@@ -120,14 +122,12 @@ info: Foo.usesVariable (n : Nat) : n = n
 #guard_msgs in
 #check usesVariable
 
--- TODO: Unreifying cannot remove variables (or open declarations), so restoring the surrounding
--- scope leaves `n` in place, and the suggested commands do too.
+-- What the specified scope added is removed afterwards: here, by a `section` around it.
 /--
 info: Try this:
   [apply] #scope
     namespace Foo
     open @Lean
-    variable (n : Nat)
 -/
 #guard_msgs in
 #scope
