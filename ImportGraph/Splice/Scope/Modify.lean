@@ -33,6 +33,11 @@ def Lean.Environment.activeScopes (env : Environment) : NameSet :=
   | s :: _ => s.activeScopes
   | _ => {}
 
+-- The active scopes of each scope in the scope stack, innermost first (as in `getScopes`), as
+-- determined by a reference extension. See `Lean.Environment.activeScopes`.
+def Lean.Environment.activeScopesStack (env : Environment) : List NameSet :=
+  (referenceScopedExt.getState (asyncMode := .local) env |>.stateStack).map (·.activeScopes)
+
 -- Why a scope is active (or would be): implied by the namespace, implied by an open declaration, or
 -- neither (typically, activated by `open scoped`).
 inductive Scope.ActiveScopeOrigin where

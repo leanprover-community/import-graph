@@ -3,6 +3,8 @@ module
 public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Basic
 
+import ImportGraph.Splice.Scope.Capsule.Capture
+
 open Lean Elab Command
 
 public section
@@ -167,3 +169,71 @@ def endAndEnterNsCmds (ns : Name) (scopes : List Scope) [Monad m] [MonadQuotatio
   let nsCmd? ← if nsSuffix.isAnonymous then pure none else
     SectionStackElement.namespace nsSuffix |>.toCommand
   return (← revStack.toEndCommands, nsCmd?)
+
+-- The innermost `n` endable scopes of `scopes`, as a `RevSectionStack`.
+def revSectionStackTake (n : Nat) (scopes : List Scope) : RevSectionStack := Id.run do
+  let mut revStack : RevSectionStack := {}
+  let mut scopes := scopes
+  for _ in 0...n do
+    let some el := SectionStackElement.atomicOfScopes? scopes | break
+    revStack := revStack.pushPrior el
+    scopes := scopes.drop 1
+  return revStack
+
+-- How a scope was entered: by `namespace`, or by `section` with the given name (if any). The
+-- namespace part entered is recorded in the scope's difference (see `ScopeFrame`), not here.
+inductive ScopeFrame.Kind where
+  | namespace
+  | section (name? : Option Name)
+deriving BEq, Inhabited, Repr
+
+-- One scope of a scope stack: how it was entered, and what it added to the scope it was entered
+-- from (see `ScopeCapsule.sdiff`), which includes the namespace part it entered and its section
+-- modifiers. A `namespace` frame's `diff.currNamespace` is the (non-anonymous) namespace part it
+-- entered, and a `section` frame's is anonymous; `captureFrames` establishes this.
+structure ScopeFrame where
+  kind : ScopeFrame.Kind
+  diff : ScopeCapsule
+
+-- The number of `Scope`s the frame stands for (e.g. two for `namespace A.B`).
+def ScopeFrame.numScopes (frame : ScopeFrame) : Nat :=
+  match frame.kind with
+  | .namespace => frame.diff.currNamespace.getNumParts
+  | .section none => 1
+  | .section (some n) => n.getNumParts
+
+-- The innermost `n` endable scopes of `scopes` as frames, outermost first. `activeScopesStack`
+-- holds the active scopes of each scope, aligned with `scopes` (see
+-- `Environment.activeScopesStack`). Adjacent namespaces are merged when the outer one adds nothing
+-- beyond entering it, as when they were entered by a single `namespace A.B`.
+open ImportGraph.Splice in
+def captureFrames (n : Nat) (scopes : List Scope) (activeScopesStack : List NameSet) :
+    Array ScopeFrame := Id.run do
+  let mut capsules := List.zipWith (fun s a => s.capture a) scopes activeScopesStack
+  let mut scopes := scopes
+  -- Innermost first, with whether the frame adds nothing beyond entering a namespace.
+  let mut frames : Array (ScopeFrame × Bool) := #[]
+  for _ in 0...n do
+    let some isSection := currentScopeIsSection? scopes | break
+    let scope :: _ := scopes | break
+    let child :: parent :: _ := capsules | break
+    let diff := child \ parent
+    -- A section does not change the namespace, and a namespace changes it by one component.
+    let kind : ScopeFrame.Kind := if isSection then
+      .section (if scope.header.isEmpty then none else some (.mkSimple scope.header))
+    else .namespace
+    let onlyEntered := kind matches .namespace && diff.levelNames.isEmpty
+      && diff.openDecls.isEmpty && diff.toSection.isUnmodified && diff.userOpts == {}
+      && diff.vars.isEmpty && diff.activeScopes.toList.all (· == child.currNamespace)
+    frames := frames.push ({ kind, diff }, onlyEntered)
+    scopes := scopes.drop 1
+    capsules := capsules.drop 1
+  let mut merged : Array (ScopeFrame × Bool) := #[]
+  for (frame, onlyEntered) in frames.reverse do
+    if let some ({ kind := .namespace, diff }, true) := merged.back? then
+      if frame.kind matches .namespace then
+        merged := merged.pop.push ({ frame with diff := diff.extend frame.diff }, onlyEntered)
+        continue
+    merged := merged.push (frame, onlyEntered)
+  return merged.map (·.1)
+
