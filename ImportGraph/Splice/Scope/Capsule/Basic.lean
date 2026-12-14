@@ -69,6 +69,15 @@ def List.sdiffByPrefix [BEq α] : List α → List α → List α
   | l₁@(a :: as), b :: bs => if a == b then sdiffByPrefix as bs else l₁
   | l₁, _ => l₁
 
+-- The longest common suffix of two lists.
+def List.commonSuffix [BEq α] (l₁ l₂ : List α) : List α :=
+  (commonPrefix l₁.reverse l₂.reverse).reverse
+
+-- `l₁` without its longest common suffix with `l₂`. For lists which grow at the front, such as a
+-- scope's `levelNames` and `openDecls`, this is what `l₁` added to `l₂`.
+def List.sdiffBySuffix [BEq α] (l₁ l₂ : List α) : List α :=
+  l₁.take (l₁.length - (commonSuffix l₁ l₂).length)
+
 /-- The intersection of two lists as sets, preserving the order of the first one. Does not
 deduplicate. -/
 abbrev List.inter [BEq α] (l₁ l₂ : List α) : List α :=
@@ -113,24 +122,49 @@ open ImportGraph.Splice
 
 def ScopeCapsule.inter (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
   toSection := s₁.toSection ∩ s₂.toSection
+  -- `levelNames` and `openDecls` grow at the front, so what they share is a common suffix.
   -- Technically, we could try to look for the longest common sublist, but this is nontrivial.
-  levelNames := s₁.levelNames.commonPrefix s₂.levelNames
+  levelNames := s₁.levelNames.commonSuffix s₂.levelNames
   currNamespace := s₁.currNamespace ∩ s₂.currNamespace
-  openDecls := s₁.openDecls.inter s₂.openDecls
+  openDecls := s₁.openDecls.commonSuffix s₂.openDecls
   activeScopes := s₁.activeScopes ∩ s₂.activeScopes
   userOpts := s₁.userOpts ∩ s₂.userOpts
   vars := s₁.vars.inter s₂.vars -- TODO: this does not handle `include`/`omit` correctly.
 
 instance : Inter ScopeCapsule := ⟨(·.inter)⟩
 
+-- What `s₁` adds to `s₂`, when `s₁` extends `s₂` as a scope extends the scope it was entered from:
+-- the namespace suffix and section modifiers it entered with, the universes and open declarations
+-- it added at the front, the scopes it activated, the options it set or changed, and the variables
+-- it added at the end or whose `include`/`omit` status it changed. Then
+-- `s₂.extend (s₁ \ s₂) = s₁` (see `ScopeCapsule.extend`).
 def ScopeCapsule.sdiff (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
   toSection := s₁.toSection \ s₂.toSection
-  -- Technically we could look at ordered sublists, but that's nontrivial.
-  levelNames := s₁.levelNames.sdiffByPrefix s₂.levelNames
+  levelNames := s₁.levelNames.sdiffBySuffix s₂.levelNames
   currNamespace := s₁.currNamespace \ s₂.currNamespace
-  openDecls := s₁.openDecls.sdiff s₂.openDecls
+  openDecls := s₁.openDecls.sdiffBySuffix s₂.openDecls
   activeScopes := s₁.activeScopes \ s₂.activeScopes
   userOpts := s₁.userOpts \ s₂.userOpts
-  vars := s₁.vars.sdiff s₂.vars -- TODO: this does not handle `include`/`omit` correctly.
+  vars := Id.run do
+    -- Variables are only added at the end, but `include`/`omit` may change for earlier ones.
+    let mut vars := #[]
+    for h : i in 0...s₂.vars.size do
+      if let some v := s₁.vars[i]? then
+        unless v == s₂.vars[i] do vars := vars.push v
+    return vars ++ s₁.vars.extract s₂.vars.size
 
 instance : SDiff ScopeCapsule := ⟨(·.sdiff)⟩
+
+-- `s` extended by `d`, a difference as given by `ScopeCapsule.sdiff`.
+-- TODO: a new variable which is intrinsically equal to an earlier one (see `Var.intrinsicEq`) is
+-- taken to change that variable's `include`/`omit` status instead.
+def ScopeCapsule.extend (s d : ScopeCapsule) : ScopeCapsule where
+  toSection := s.toSection ∪ d.toSection
+  levelNames := d.levelNames ++ s.levelNames
+  currNamespace := s.currNamespace ++ d.currNamespace
+  openDecls := d.openDecls ++ s.openDecls
+  activeScopes := s.activeScopes ∪ d.activeScopes
+  userOpts := Options.mergeBy (fun _ _ new => new) s.userOpts d.userOpts
+  vars :=
+    s.vars.map (fun v => (d.vars.find? (·.intrinsicEq v)).getD v)
+      ++ d.vars.filter fun v => !s.vars.any (·.intrinsicEq v)
