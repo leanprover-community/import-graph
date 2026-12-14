@@ -90,11 +90,11 @@ def unreifyVars (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifiedVars 
   let vars := (← getScope).toVars
   -- TODO: not sure about this `BEq` instance. Maybe spelling it out would be better.
   -- And/or maybe partititioning up front might be better to avoid any weirdness
-  let unsettled := tgtVars.filter fun v => !vars.contains v && vars.any v.intrinsicEq
+  let needsIncludeOrOmit := tgtVars.filter fun v => !vars.contains v && vars.any v.intrinsicEq
   let (includeCmd?, includeMsgs) ←
-    elabObservingMessages? <|← ScopeCapsule.Var.toRawIncludeSyntax? unsettled
+    elabObservingMessages? <|← ScopeCapsule.Var.toRawIncludeSyntax? needsIncludeOrOmit
   let (omitCmd?, omitMsgs) ←
-    elabObservingMessages? <|← ScopeCapsule.Var.toRawOmitSyntax? unsettled
+    elabObservingMessages? <|← ScopeCapsule.Var.toRawOmitSyntax? needsIncludeOrOmit
   let newOrder := vars.filter fun v => tgtVars.any v.intrinsicEq
   return {
     variableCmd?, includeCmd?, omitCmd?, results, msgs := variableMsgs ++ includeMsgs ++ omitMsgs

@@ -131,8 +131,8 @@ def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
       $[$openScoped]? $[$setOptions]? $[$vars]?) := stx | return malformed
   let some tgt := ScopeCapsule.ofSyntax? stx | return malformed
   -- Each message is placed on the syntax it concerns if we find it, or else on `stx` (see the end).
-  -- Messages from steps which we do not (yet) associate with particular syntax are placed on that
-  -- step's part of `stx` (e.g. its `namespace ...`).
+  -- Messages from parts which we do not (yet) associate with particular syntax are placed on that
+  -- part's syntax in `stx` (e.g. its `namespace ...`).
   let mut msgs : Array (Option Syntax × MessageSeverity × MessageData) := #[]
   for msg in r.unreifiedNamespace.msgs do
     msgs := msgs.push (ns, msg.severity, msg.data)
