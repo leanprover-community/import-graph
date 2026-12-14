@@ -89,8 +89,8 @@ def Lean.OpenDecl.activate {m : Type → Type}
 
 section reset
 
-/-- Pops all but the base scope from the `stateStack`. Note that the base scope may still be
-modified. -/
+/-- Pops all but the base scope from the `stateStack`. Note that the base scope may still
+have been modified from the default scope. -/
 def Lean.ScopedEnvExtension.popAllScopes {α β σ} (ext : ScopedEnvExtension α β σ)
     (env : Environment) : Environment :=
   ext.ext.modifyState (asyncMode := .local) env fun s =>
