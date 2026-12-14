@@ -47,7 +47,7 @@ def ScopeCapsule.Section.unreify (tgtSection : ScopeCapsule.Section)
   let unwantedPreexistingSection := currentSection \ tgtSection
   let some newSectionHeader ← (tgtSection \ currentSection).toSyntax?
     | return { unwantedPreexistingSection }
-  let sectionName? := sectionName?.bind (fun id => if id.getId.isAnonymous then none else id)
+  let sectionName? := sectionName?.filter (!·.getId.isAnonymous)
   let cmd ← `(«section»| $newSectionHeader:sectionHeader section $[$sectionName?]?)
   let (kept, msgs) ← elabObservingMessages cmd
   return { sectionCmd? := if kept then some cmd else none, unwantedPreexistingSection, msgs }
