@@ -17,9 +17,11 @@ public section
 
 open ImportGraph ImportGraph.Splice Lean Elab Command
 
-namespace ImportGraph.Splice.Scope
+namespace ImportGraph.Splice
 
-inductive UnreifyOptionResult where
+namespace Scope
+
+inductive UnreifiedOption where
   -- `msgs` are the (non-error) messages, e.g. deprecation warnings, from setting the option.
   | set (stx : TSyntax ``Parser.Command.set_option) (msgs : Array Message)
   | alreadySet
@@ -27,7 +29,7 @@ inductive UnreifyOptionResult where
   | elabFailed (stx : TSyntax ``Parser.Command.set_option)
     (msgs : Array Message)
 
-def unreifyOption (key : Name) (val : DataValue) : CommandElabM UnreifyOptionResult := do
+def unreifyOption (key : Name) (val : DataValue) : CommandElabM UnreifiedOption := do
   if (← getScope).opts.find? key == some val then return .alreadySet
   let some valStx := val.toOptionValueSyntax? | return .inexpressible
   let stx ← `(Parser.Command.set_option|
@@ -37,34 +39,37 @@ def unreifyOption (key : Name) (val : DataValue) : CommandElabM UnreifyOptionRes
   let (kept, msgs) ← elabObservingMessages stx
   return if kept then .set stx msgs else .elabFailed stx msgs
 
-structure UnreifySetOptionResult where
+structure UnreifiedOptions where
   setOptionCmds : Array (TSyntax ``Parser.Command.set_option) := #[]
-  results : Array ((Name × DataValue) × UnreifyOptionResult) := #[]
-  unwantedPreexistingOpts : Options := {}
+  results : Array ((Name × DataValue) × UnreifiedOption) := #[]
+  unwantedPreexistingOptions : Options := {}
 
+end Scope
+
+open Scope in
 /--
-Sets each option in `tgtOpts` whose value in the current scope differs, producing and elaborating a
-`set_option` command for each. Failures (e.g. unknown options, or values which cannot be written
+Sets each option in `tgtOptions` whose value in the current scope differs, producing and elaborating
+a `set_option` command for each. Failures (e.g. unknown options, or values which cannot be written
 as `set_option` syntax) are recorded in `results` rather than thrown or logged.
 
-User options in the current scope which are not in `tgtOpts` are retained and recorded in
-`unwantedPreexistingOpts`.
+User options in the current scope which are not in `tgtOptions` are retained and recorded in
+`unwantedPreexistingOptions`.
 -/
-def unreifySetOptions (tgtOpts : Options) : CommandElabM UnreifySetOptionResult := do
+def Lean.Options.unreify (tgtOptions : Options) : CommandElabM UnreifiedOptions := do
   let startingOpts := (← getScope).opts
   let mut results := #[]
-  for (key, val) in tgtOpts do
+  for (key, val) in tgtOptions do
     results := results.push ((key, val), ← unreifyOption key val)
   let setOptionCmds := results.filterMap fun
     | (_, .set stx _) => some stx
     | _ => none
-  let unwantedPreexistingOpts : Options := Id.run do
+  let unwantedPreexistingOptions : Options := Id.run do
     let mut opts := {}
     for (key, val) in startingOpts.toUserOptions do
       -- `contains` is enough since we will have overwritten it
-      unless tgtOpts.contains key do
+      unless tgtOptions.contains key do
         opts := opts.insert key val
     return opts
-  return { setOptionCmds, results, unwantedPreexistingOpts }
+  return { setOptionCmds, results, unwantedPreexistingOptions }
 
-end ImportGraph.Splice.Scope
+end ImportGraph.Splice

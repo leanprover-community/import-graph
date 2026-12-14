@@ -22,7 +22,7 @@ namespace ImportGraph.Splice
 
 namespace Scope
 
-inductive UnreifyVarResult where
+inductive UnreifiedVar where
   -- `msgs` are the (non-error) messages from adding the variable.
   | added (stx : TSyntax ``Parser.Command.variable) (msgs : Array Message)
   | inexpressible
@@ -35,22 +35,22 @@ open Scope in
 -- Adds `v` to the current scope with its own `variable` command, ignoring its `include`/`omit`
 -- status.
 def ScopeCapsule.Var.unreify (v : ScopeCapsule.Var) :
-    CommandElabM UnreifyVarResult := do
+    CommandElabM UnreifiedVar := do
   let some stx ← ScopeCapsule.Var.toVariableSyntax? #[v] | return .inexpressible
   let (kept, msgs) ← elabObservingMessages stx
   return if kept then .added stx msgs else .elabFailed stx msgs
 
 namespace Scope
 
-structure UnreifyVariableResult where
+structure UnreifiedVars where
   variableCmd? : Option (TSyntax ``Parser.Command.variable) := none
   includeCmd? : Option (TSyntax ``Parser.Command.include) := none
   omitCmd? : Option (TSyntax ``Parser.Command.omit) := none
   -- One for each target variable not already present, in order.
-  results : Array (ScopeCapsule.Var × UnreifyVarResult) := #[]
+  results : Array (ScopeCapsule.Var × UnreifiedVar) := #[]
   -- Messages from `include`, `omit`, and (unexpected) failures of the combined `variable` command.
   msgs : Array Message := #[]
-  unwantedPreexistingVariables : Array ScopeCapsule.Var := #[]
+  unwantedPreexistingVars : Array ScopeCapsule.Var := #[]
   /-- If the variables have a new relative order, `some newOrder`. -/
   newOrder? : Option (Array ScopeCapsule.Var) := none
   -- TODO: unwanted preexisting includes/omits
@@ -61,9 +61,9 @@ Adds the variables in `tgtVars` which are not already present in the current sco
 `variable`, `include` and `omit` commands.
 
 Variables in the current scope that are not in `tgtVars` are retained and recorded in
-`unwantedPreexistingVariables`.
+`unwantedPreexistingVars`.
 -/
-def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVariableResult := do
+def unreifyVars (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifiedVars := do
   let currentVars := (← getScope).toVars
   let newVars := tgtVars.filter fun v => !currentVars.any v.intrinsicEq
   let s ← get
@@ -78,8 +78,8 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
   set s
   let (variableCmd?, variableMsgs) ← elabObservingMessages? <|←
     ScopeCapsule.Var.toVariableSyntax? addedVars
-  -- Each variable's messages are in `results` already, so we only keep these if the combined command
-  -- unexpectedly failed.
+  -- Each variable's messages are in `results` already, so we only keep these if the combined
+  -- command unexpectedly failed.
   let variableMsgs := if variableCmd?.isSome then #[] else variableMsgs
   -- The target variables which are present but do not have the right `include`/`omit` status (`==`)
   -- still need `include` or `omit`. Those which could not be added cannot be `include`d or
@@ -92,12 +92,13 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
   let unsettled := tgtVars.filter fun v => !vars.contains v && vars.any v.intrinsicEq
   let (includeCmd?, includeMsgs) ←
     elabObservingMessages? <|← ScopeCapsule.Var.toRawIncludeSyntax? unsettled
-  let (omitCmd?, omitMsgs) ← elabObservingMessages? <|← ScopeCapsule.Var.toRawOmitSyntax? unsettled
+  let (omitCmd?, omitMsgs) ←
+    elabObservingMessages? <|← ScopeCapsule.Var.toRawOmitSyntax? unsettled
   let newOrder := vars.filter fun v => tgtVars.any v.intrinsicEq
   return {
     variableCmd?, includeCmd?, omitCmd?, results, msgs := variableMsgs ++ includeMsgs ++ omitMsgs
     newOrder? := if newOrder.isEqv tgtVars (·.intrinsicEq ·) then none else some newOrder
-    unwantedPreexistingVariables := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
+    unwantedPreexistingVars := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
 
 end Scope
 

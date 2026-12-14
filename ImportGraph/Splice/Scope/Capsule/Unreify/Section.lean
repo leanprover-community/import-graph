@@ -18,36 +18,38 @@ public section
 
 open ImportGraph ImportGraph.Splice Lean Elab Command
 
-namespace ImportGraph.Splice.Scope
-
-section header
+namespace ImportGraph.Splice
 
 open Parser.Command
 
-structure UnreifySectionHeaderResult where
-  newSectionCmd? : Option (TSyntax ``Parser.Command.«section») := none
-  unwantedPreexistingMods : ScopeCapsule.Section := {}
+namespace Scope
+
+structure UnreifiedSection where
+  sectionCmd? : Option (TSyntax ``Parser.Command.«section») := none
+  unwantedPreexistingSection : ScopeCapsule.Section := {}
   msgs : Array Message := #[]
 
+end Scope
+
+open Scope in
 /--
 Merges the section modifiers in `ScopeCapsule.Section` with the current scope's modifiers, and produces and elaborates syntax for an (endable) section if the current one needs modification.
 
-Any modifiers that are not specified by `tgtMods` are retained and recorded in
-`unwantedPreexistingMods`.
+Any modifiers that are not specified by `tgtSection` are retained and recorded in
+`unwantedPreexistingSection`.
 -/
-def unreifySectionHeader (tgtMods : ScopeCapsule.Section)
+def ScopeCapsule.Section.unreify (tgtSection : ScopeCapsule.Section)
     (sectionName? : Option Ident := none)
-    : CommandElabM UnreifySectionHeaderResult := do
-  let currentMods ← getSectionScopeCapsule
-  if tgtMods == currentMods then
+    : CommandElabM UnreifiedSection := do
+  let currentSection ← getSectionScopeCapsule
+  if tgtSection == currentSection then
     return {}
-  let unwantedPreexistingMods := currentMods \ tgtMods
-  let some newSectionHeader ← (tgtMods \ currentMods).toSyntax? | return { unwantedPreexistingMods }
+  let unwantedPreexistingSection := currentSection \ tgtSection
+  let some newSectionHeader ← (tgtSection \ currentSection).toSyntax?
+    | return { unwantedPreexistingSection }
   let sectionName? := sectionName?.bind (fun id => if id.getId.isAnonymous then none else id)
   let cmd ← `(«section»| $newSectionHeader:sectionHeader section $[$sectionName?]?)
   let (kept, msgs) ← elabObservingMessages cmd
-  return { newSectionCmd? := if kept then some cmd else none, unwantedPreexistingMods, msgs }
+  return { sectionCmd? := if kept then some cmd else none, unwantedPreexistingSection, msgs }
 
-end header
-
-end ImportGraph.Splice.Scope
+end ImportGraph.Splice
