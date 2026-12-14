@@ -5,10 +5,11 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Unreify.Basic
+public import Lean.Elab.Command
 
 import ImportGraph.Lean.Syntax
-import ImportGraph.Splice.Scope.Capsule.Capture.Core
+import ImportGraph.Splice.Scope.Capsule.Capture
+import ImportGraph.Lean.Message
 
 /-! # Unreifying options -/
 

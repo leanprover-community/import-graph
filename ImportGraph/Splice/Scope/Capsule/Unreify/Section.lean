@@ -5,10 +5,12 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Unreify.Basic
+public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Basic.Section
 
 import ImportGraph.Splice.Scope.Capsule.Syntax.Section
+import ImportGraph.Lean.Message
+import ImportGraph.Splice.Scope.Capsule.Command
 
 /-! # Unreifying section modifiers -/
 

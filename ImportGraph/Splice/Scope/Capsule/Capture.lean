@@ -1,6 +1,6 @@
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Basic.Core
+public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Capture.Section
 public import ImportGraph.Splice.Scope.Capsule.Capture.Var
 

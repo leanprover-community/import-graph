@@ -9,13 +9,15 @@ public import ImportGraph.Splice.Scope.Capsule.Unreify.Section
 public import ImportGraph.Splice.Scope.Capsule.Unreify.Open
 public import ImportGraph.Splice.Scope.Capsule.Unreify.Options
 public import ImportGraph.Splice.Scope.Capsule.Unreify.Var
-public import ImportGraph.Splice.Scope.Capsule.Basic.Core
+public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public import ImportGraph.Util.Diff.Basic
 
+import ImportGraph.Lean.Message
+import ImportGraph.Splice.Scope.Capsule.Command
 import ImportGraph.Splice.Scope.Capsule.SectionStack
 import ImportGraph.Splice.Scope.Modify
-import ImportGraph.Splice.Scope.Capsule.Syntax.Core
+import ImportGraph.Splice.Scope.Capsule.Syntax
 
 /-! # Unreifying scope capsules -/
 

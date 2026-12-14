@@ -1,6 +1,6 @@
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Basic.Core
+public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Open
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Options
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Section

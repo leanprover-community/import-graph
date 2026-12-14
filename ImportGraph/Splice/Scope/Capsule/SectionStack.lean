@@ -1,7 +1,7 @@
 module
 
 public import Lean.Elab.Command
-public import ImportGraph.Splice.Scope.Capsule.Basic.Core
+public import ImportGraph.Splice.Scope.Capsule.Basic
 
 open Lean Elab Command
 

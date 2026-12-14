@@ -6,13 +6,13 @@ Authors: Thomas R. Murrills
 module
 
 public import Lean.Elab.Command
-public import ImportGraph.Splice.Scope.Capsule.Basic.Core
+public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Parser
 
 -- Public, since the `@[inline]` wrappers below use these.
 public import ImportGraph.Lean.Scope
-public import ImportGraph.Splice.Scope.Capsule.Capture.Core
-public import ImportGraph.Splice.Scope.Capsule.Syntax.Core
+public import ImportGraph.Splice.Scope.Capsule.Capture
+public import ImportGraph.Splice.Scope.Capsule.Syntax
 public import ImportGraph.Splice.Scope.Modify
 
 /-! # Scope capsules and the command state -/

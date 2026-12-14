@@ -5,10 +5,12 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Unreify.Basic
+public import Lean.Elab.Command
 public import Lean.Data.OpenDecl
 
 import ImportGraph.Splice.Scope.Capsule.Syntax.Open
+import ImportGraph.Lean.Message
+import ImportGraph.Splice.Scope.Capsule.Command
 
 /-! # Unreifying `open`s and `open scoped`s -/
 

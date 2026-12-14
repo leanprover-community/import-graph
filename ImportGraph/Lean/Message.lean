@@ -92,6 +92,14 @@ def elabObservingMessages (cmd : Syntax) (resetThreshold : MessageSeverity := .e
     CommandElabM (Bool × Array Message) :=
   observingMessages (elabCommand cmd) resetThreshold
 
+-- `elabObservingMessages` on an optional command, returning it if it was kept.
+def elabObservingMessages? {k} (cmd? : Option (TSyntax k))
+    (resetThreshold : MessageSeverity := .error) :
+    CommandElabM (Option (TSyntax k) × Array Message) := do
+  let some cmd := cmd? | return (none, #[])
+  let (kept, msgs) ← elabObservingMessages cmd resetThreshold
+  return (if kept then cmd? else none, msgs)
+
 /-- Checks both `reported` and `unreported` messages. -/
 def Lean.MessageLog.isEmpty (log : MessageLog) : Bool :=
   log.reported.isEmpty && log.unreported.isEmpty
