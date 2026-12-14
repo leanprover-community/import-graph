@@ -102,7 +102,7 @@ def ScopeCapsule.unreify (tgt : ScopeCapsule) : CommandElabM UnreifiedScope := d
 
 namespace Scope
 
-/-- The commands produce -/
+/-- The surface syntax commands produced by unreification. -/
 def UnreifiedScope.commands (r : UnreifiedScope) : Array Command := Id.run do
   let mut cmds : Array Command := r.unreifiedNamespace.endCmds
   if let some cmd := r.unreifiedNamespace.namespaceCmd? then
