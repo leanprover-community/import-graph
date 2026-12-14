@@ -105,7 +105,7 @@ Note also that this is intended to reify semantic and instantaneous aspects of a
 transportation purposes, and is *not* intended to reify the entire scope stack. This means that
 the effects of `section`s and local scopes are not accounted for here.
 -/
-syntax scopeStx := (Parser.Command.sectionHeader "section")?
+syntax scopeStx := (ppLine Parser.Command.sectionHeader "section")?
   (ppLine colGt Parser.Command.universe)?
   (ppLine colGt Parser.Command.namespace)?
   atomic((ppLine colGt reifiedOpenStx)?)

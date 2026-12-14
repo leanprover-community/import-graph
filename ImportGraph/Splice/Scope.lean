@@ -5,10 +5,10 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public meta import ImportGraph.Lean.Scope
 public meta import ImportGraph.Splice.Scope.Modify
 public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Unreify
+public meta import ImportGraph.Widget.Collapsible
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
 
@@ -25,35 +25,12 @@ visibility into the current scope structure. The reified scope specification is 
 to be easy to act on with metaprogramming automation. In this sense it is not trying to replace
 `#where`.
 
+## Implement
+
 ## TODO
 
 - `#scope? (<scope specification>)` for producing appropriate Lean commands to integrate the given
   full scope specification with the current scope
--/
-
-/- Note: some declarations are marked `private` despite already living in private sections. These
-should stay private or be carefully considered even if the API becomes public. -/
-
-
-/-!
-Here's the stuff we need:
-
-`Scope` ↦ `ScopeCapsule` ↔ ScopeCapsule.Syntax
-
-`ScopeCapsule` (and `List Scope`?) → `Syntax`
-
-Things we want to do using a given ScopeCapsule:
-- interaction with scope state:
-  - immediately set the scope to provide it
-    - revert to a starting scope state afterward?
-  - immediately merge with the scope?
-- interaction with syntax:
-  - produce syntax such that elaborating that syntax changes the scope state to one which has a scope capsule that relates in some way to our given scope capsule
-  - produce syntax which reverts to a previous scope (same task?)
-  - report discrepancies on reified scope capsule?
-
-
-
 -/
 
 public meta section
@@ -62,113 +39,15 @@ open ImportGraph Lean Meta Elab Command
 
 namespace ImportGraph.Splice
 
-open ImportGraph.Splice Lean
-
-/-! ## `ScopeCapsule` ↦ reified scope syntax -/
-
-
-
 namespace Scope
-
-
-section openDecls
-
-section openScoped
-
--- TODO: move
-
-end openScoped
-
-end openDecls
-
-section setOption
-
--- /-- Overwrites the current options with those given in the `set_options ...` syntax. Elaborates
--- the option values normally, populating the infotrees for hovers. -/
--- def unreifySetOptions : TSyntax ``reifiedSetOptionsStx → CommandElabM Unit
---   | `(reifiedSetOptionsStx| set_options $keyVals:reifiedOptionKeyValue,*) => do
---   for keyVal in keyVals.getElems do
---     let `(reifiedOptionKeyValue| $id $val) := keyVal | throwUnsupportedSyntax
---     -- Note that `elabSetOption` adds to the current options.
---     let (opts, _) ← Elab.elabSetOption id val
---     modifyScope fun s => { s with opts }
---   | _ => throwUnsupportedSyntax
-
-end setOption
-
-section variables
-
--- /-- Elaborates the `variable`, `include`, and `omit` syntax in the reified variable syntax. Does
--- *not* reset the scopes first. -/
--- def unreifyVariables : TSyntax ``reifiedVariableStx → CommandElabM Unit
---   | `(reifiedVariableStx| $vars $[$included]? $[$omitted]?) => do
---       elabVariable vars
---       -- Note: we assume these are disjoint, and order of elaboration is irrelevant.
---       included.forM (elabInclude ·)
---       omitted.forM (elabOmit ·)
---   | _ => throwUnsupportedSyntax
-
-end variables
-
-
-
--- TODO: restore via `ScopeCapsule.set` (see `Capsule/Modify.lean`). The parsing half is now
--- `ScopeCapsule.ofSyntax?`.
--- /-- Resets the scopes, then creates the scope described in the syntactic scope specification. By
--- default, this resets scoped environment extensions by reconstructing their initial state from
--- imported entries, but does *not* clear the exported entries. See `ScopedEnvExtension.ResetTo` for
--- other possibilities. -/
--- def unreifyScope (stx : TSyntax ``scopeStx)
---     (resetEnvExtensionsTo : ScopedEnvExtension.ResetTo := .initialState) :
---     CommandElabM Unit :=
---   match stx with
---   | `(scopeStx| $[$sectionHeader section]?
---       $[$universeStx:universe]?
---       $[$namespaceStx:namespace]?
---       $[open $openDecls:reifiedOpenDecl*]?
---       $[$openScoped:reifiedOpenScopedStx]?
---       $[$setOptions:reifiedSetOptionsStx]?
---       $[$vars]?) => do
---     resetScopes resetEnvExtensionsTo
---     sectionHeader.forM unreifySectionHeader
---     universeStx.forM (elabUniverse ·)
---     namespaceStx.forM (elabNamespace ·)
---     openDecls.forM unreifyOpenDecls
---     openScoped.forM unreifyOpenScoped
---     setOptions.forM unreifySetOptions
---     vars.forM unreifyVariables
---   | _ => throwUnsupportedSyntax
-
-open Scope
-
-elab "#show_scopes" : command => do
-  logInfo m!"{← getScopes}"
-
-namespace F.A
-
-section A
-
-#show_scopes
-
-/-
-There are two approaches, which really would be resolved if we had good indexing/reffing.
-Basically, we can unreify just the ScopeCapsule into surface syntax, or we can unreify the
-reified scope capsule syntax.
-
-Because we can convert back and forth between scope capsule and scope capsule syntax, technically we can just convert to syntax and back.
-
-If we had good reffing or indexing with operations that respected it, maybe we could directly talk
-about `Venn`s instead of `unwantedPreexisting*`.
-
-
-
--/
-
-public section
 
 /--
 `#scope` reifies the current scope into syntax so that it can be transported into another file,
-e.g. along with a following declaration that depends on this scope. (No use of `in` is needed.)
+e.g. along with a following declaration that depends on this scope.
+
+`#scope <scope specification> in cmd` elaborates `cmd` in the specified scope, restores the
+surrounding scope, and suggests ordinary commands which do the same. If the specification matches
+the surrounding scope, it suggests removing `#scope <scope specification> in`.
 
 Copy-pasting `#scope <scope specification>` into another file, then changing `#scope` to `#scope!`,
 will have the effect of resetting the scope to the given scope specification at that point. This
@@ -181,33 +60,97 @@ suggests an updated replacement.
 NOTE: `#scope` is currently in development. Soon, `#scope?` will provide more
 features for suggesting new ordinary scope syntax to merge the two scopes.
 -/
-syntax "#scope" (ppLine scopeStx)? (ppDedent(ppLine "in" ppLine command))? : command
+syntax (name := hashScope) "#scope" "?"? (scopeStx)? (ppDedent(ppLine "in" ppLine command))? : command
+
+-- `#scope?` as a single token, so that it is highlighted as a keyword. It means `#scope ?`.
+@[inherit_doc hashScope]
+syntax "#scope?" (scopeStx)? (ppDedent(ppLine "in" ppLine command))? : command
+
+macro_rules
+  | `(#scope?%$tk $[$scopeStx?]? $[in $cmd?]?) => `(#scope%$tk ?%$tk $[$scopeStx?]? $[in $cmd?]?)
 
 elab_rules : command
-| `(#scope%$tk $[in%$inTk $cmd]?) => do
+| `(#scope%$tk $[?%$qtk]? $[in%$inTk $cmd]?) => do
   let stx ← `(command| #scope%$tk $(← reifyScope))
-  -- Note: we use `getRef` to expand the range on which the code action works.
-  liftCoreM <| Tactic.TryThis.addSuggestion tk stx
-| `(#scope%$tk $scopeStx $[in%$inTk $cmd]?) => do
-  let scopeStx' ← withRef scopeStx reifyScope
-  unless scopeStx.raw.structEq scopeStx' do
-    let stx ← `(command| #scope%$tk $scopeStx')
-    let ref := mkNullNode #[tk, scopeStx]
-    liftCoreM <| Meta.Tactic.TryThis.addSuggestion ref (origSpan? := ref) stx
-      (diffGranularity := .word)
-
-with_scope
-  public meta section
-  namespace ImportGraph.Splice.Scope.F.A
-  open @ImportGraph @Lean @ImportGraph.Lean @Lean.Meta @ImportGraph.Lean.Elab @Lean.Elab
-    @Lean.Elab.Command @ImportGraph.Lean.Elab.Command @Lean.Meta.Command @ImportGraph.Splice
-    @ImportGraph.Splice.Lean @ImportGraph.Splice.Scope @ImportGraph.Lean.Elab.Command.Scope
-    @Lean.Elab.Command.Scope
-in
-example : True :=
-  trivial
-
-
+  -- The suggestion replaces `#scope`, `?` and `in`, but not `cmd`.
+  let span := mkNullNode (#[tk] ++ qtk.toArray ++ inTk.toArray)
+  match inTk, span.getRange? with
+  | some _, some range =>
+    -- `in` goes on its own line, at the indentation of the line on which `#scope` starts.
+    let (indent, column) := Tactic.TryThis.getIndentAndColumn (← getFileMap) range
+    let text ← liftCoreM <| ({ suggestion := stx } : Tactic.TryThis.Suggestion).pretty
+      (indent := indent) (column := column)
+    liftCoreM <| Tactic.TryThis.addSuggestion tk (origSpan? := span)
+      { suggestion := .string (text ++ "\n" ++ "".pushn ' ' indent ++ "in") }
+  | _, _ => liftCoreM <| Tactic.TryThis.addSuggestion tk (origSpan? := span) stx
+  if let some cmd := cmd then elabCommand cmd
+| `(#scope%$tk $[?%$qtk]? $scopeStx $[in%$inTk $cmd]?) => do
+  if let some qtk := qtk then
+    let scopeStx' ← withRef scopeStx reifyScope
+    if scopeStx.raw.structEq scopeStx' then
+      logInfoAt (mkNullNode #[tk, qtk]) m!"Reified scope matches surrounding scope."
+    else
+      let stx ← `(command| #scope%$tk $scopeStx')
+      let ref := mkNullNode #[tk, qtk, scopeStx]
+      liftCoreM <| Meta.Tactic.TryThis.addSuggestion ref (origSpan? := ref) stx
+        (diffGranularity := .word)
+  if let some cmd := cmd then
+    let some tgt := ScopeCapsule.ofSyntax? scopeStx | throwUnsupportedSyntax
+    let ref := mkNullNode (#[tk, scopeStx] ++ inTk.toArray)
+    -- The command as written, so that its whitespace and comments are kept.
+    let cmdText ← match cmd.raw.getSubstring? (withLeading := false) (withTrailing := false) with
+      | some text => pure text.toString
+      | none => pure <| toString (← liftCoreM <| PrettyPrinter.ppCommand cmd)
+    -- In the message, the command is abbreviated to (at most) the first 20 characters of its first
+    -- line, and commands are separated by one newline.
+    let cmdStart := ((cmdText.takeWhile (· != '\n')).take 20).copy
+    let cmdPreview := if cmdStart == cmdText then cmdText else cmdStart ++ "..."
+    -- The suggestion replaces the whole `#scope ... in cmd`.
+    let span ← getRef
+    let suggestion (texts previews : Array String) : Hint.Suggestion := {
+      suggestion := .string ("\n\n".intercalate texts.toList), span? := span
+      messageData? := indentD <| m!"\n".joinSep (previews.toList.map toMessageData) }
+    if (← tgt.toSyntax).raw.structEq (← reifyScope) then
+      elabCommand cmd
+      -- The suggestion deletes `#scope ... in` up to the start of `cmd`, so that the line break
+      -- before `cmd` goes too. The word-granularity diff shows the deleted text without that
+      -- trailing line break (`.all` would show it as an extra, struck-through line).
+      let removalSpan := match tk.getPos?, cmd.raw.getPos? with
+        | some start, some stop => Syntax.ofRange ⟨start, stop⟩
+        | _, _ => ref
+      let removal : Hint.Suggestion := {
+        suggestion := .string "", span? := removalSpan, diffGranularity := .word
+        toCodeActionTitle? := some fun _ => "Remove `#scope ... in`" }
+      let suggs ← liftCoreM <| Hint.mkSuggestionsMessage #[removal] ref
+        (codeActionPrefix? := none) (forceList := false)
+      logInfoAt ref m!"The scope specification matches the surrounding scope, so it can be \
+        removed:{suggs}"
+      return
+    let startingScope ← getScopeCapsule
+    let { initial, final } ← withUnreifyingScope' tgt (elabCommand cmd)
+    -- Restoring the surrounding scope has no syntax to point to, so its messages go on `tk`.
+    let msgs := initial.messages scopeStx ++ final.messages (← startingScope.toSyntax)
+    for (msgRef, severity, data) in msgs do
+      withRef tk <| Lean.logAt msgRef data severity
+    let mut initialTexts := #[]
+    for unreifyCmd in initial.commands do
+      initialTexts :=
+        initialTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
+    let mut finalTexts := #[]
+    for unreifyCmd in final.commands do
+      finalTexts := finalTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
+    let suggs ← liftCoreM <| Hint.mkSuggestionsMessage
+      #[suggestion (initialTexts.push cmdText ++ finalTexts)
+        (initialTexts.push cmdPreview ++ finalTexts)] ref
+      (codeActionPrefix? := none) (forceList := false)
+    let mut msg := m!"Integrate this scope into the surrounding source:{suggs}"
+    unless msgs.isEmpty do
+      let body := m!"\n".joinSep <| msgs.toList.map fun (_, severity, data) =>
+        m!"{severity}: {data}"
+      let collapsed ← liftCoreM <| Widget.collapsible (initiallyOpen := msgs.size ≤ 3)
+        m!"Messages produced while attempting integration ({msgs.size})" body
+      msg := msg ++ m!"\n\n{collapsed}"
+    logInfoAt ref msg
 
 /--
 `#scope!` resets the current scope to the scope specification given afterwards. This includes
@@ -228,29 +171,9 @@ elab_rules : command
     #[← `(command| #scope! new)]
   logWarning m!"Expected a scope specification generated by `#scope`.{h}"
 | `(#scope! new) => resetScopes
--- TODO: restore once `unreifyScope` is restored via `ScopeCapsule.set`.
--- | `(#scope! $scopeStx:scopeStx) => unreifyScope scopeStx
+-- TODO: `#scope! $scopeStx`: reset the scopes (see `resetScopes` for how scoped environment
+-- extensions are reset), then set the scope described by `scopeStx`.
 
-end
 end Scope
 
-end Splice
-end ImportGraph
-end
-
-variable (x : Nat)
-open scoped Std
-
-universe u v
-
-structure OpenDeclRef where
-  openDecl : OpenDecl
-  ref? : Option Syntax -- TODO: TSyntax depending on the kind of OpenDecl?
-
-open ImportGraph Lean Elab
-#scope
-
-  universe u v
-  open @ImportGraph @Lean @ImportGraph.Lean @Lean.Elab
-  open scoped @Std
-  variable (x : Nat)
+end ImportGraph.Splice

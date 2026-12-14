@@ -1,7 +1,6 @@
 module
 
 public import ImportGraph.Splice.Scope.Capsule.Basic
-public
 
 public section
 
