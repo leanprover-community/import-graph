@@ -33,21 +33,41 @@ def Lean.Environment.activeScopes (env : Environment) : NameSet :=
   | s :: _ => s.activeScopes
   | _ => {}
 
+-- Why a scope is active (or would be): implied by the namespace, implied by an open declaration, or
+-- neither (typically, activated by `open scoped`).
+inductive Scope.ActiveScopeOrigin where
+  | impliedByNamespace
+  | impliedByOpen (openDecl : OpenDecl)
+  | extra
+
+-- The scopes implied by the namespace and open declarations (see `Scope.impliedActiveScopes`), each
+-- with what implies it. A scope may appear more than once; those implied by the namespace come
+-- first.
+def Scope.impliedActiveScopeOrigins (currNamespace : Name) (openDecls : List OpenDecl) :
+    List (Name × Scope.ActiveScopeOrigin) :=
+  -- When `namespace ns` happened (or whatever sequence of `namespace`s), `addScopes` traversed all
+  -- prefixes of `ns`. So we expect those to be there.
+  -- Note that `addScope` in `elabNamespace` does not add to the open decls, so this is necessary.
+  let byNamespace := currNamespace.foldrPrefixes (init := []) fun n acc =>
+    if n.isAnonymous then acc else (n, .impliedByNamespace) :: acc
+  -- Note that each `open` that adds `.simple` activates the corresponding scopes.
+  let byOpens := openDecls.filterMap fun
+    | o@(.simple ns _) => if ns.isAnonymous then none else some (ns, .impliedByOpen o)
+    | _ => none
+  byNamespace ++ byOpens
+
 -- TODO: split off and import separately in `*.Syntax.Core`?
 /-- The scopes that have been opened due to the given `OpenDecl`s and the current namespace.
 
 This assumes that the namespace and `OpenDecl`s are coming from `namespace` and `open` commands as
 usual, which activate scopes during elaboration. If not, this may not be accurate. -/
 def Scope.impliedActiveScopes (currNamespace : Name) (openDecls : List OpenDecl) : NameSet :=
-  -- Note that each `open` that adds `.simple` activates the corresponding scopes.
-  let impliedScopes : NameSet := openDecls.foldl (init := {}) fun
-    | acc, .simple ns _ => if ns.isAnonymous then acc else acc.insert ns
-    | acc, _ => acc
-  -- When `namespace ns` happened (or whatever sequence of `namespace`s), `addScopes` traversed all
-  -- prefixes of `ns`. So we expect those to be there.
-  -- Note that `addScope` in `elabNamespace` does not add to the open decls, so this is necessary.
-  currNamespace.foldrPrefixes (init := impliedScopes) fun n acc =>
-    if n.isAnonymous then acc else acc.insert n
+  (Scope.impliedActiveScopeOrigins currNamespace openDecls).foldl (·.insert ·.1) {}
+
+-- What implies `scope`, given the namespace and open declarations, or `.extra` if nothing does.
+def Scope.activeScopeOrigin (currNamespace : Name) (openDecls : List OpenDecl) (scope : Name) :
+    Scope.ActiveScopeOrigin :=
+  ((Scope.impliedActiveScopeOrigins currNamespace openDecls).lookup scope).getD .extra
 
 /-- The active scopes that are *not* implied by the given namespace and open decls. These extra
 active scopes are typically produced by `open scoped`. -/

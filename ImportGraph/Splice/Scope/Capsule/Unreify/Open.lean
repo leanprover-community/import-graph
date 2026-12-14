@@ -159,26 +159,28 @@ where
     unless kept do return .elabFailed id msgs
     return .activated id ((← getActiveScopes) \ startingScopes) msgs
 
-structure UnreifiedExtraActiveScopes where
+structure UnreifiedActiveScopes where
   /-- A single `open scoped $id*`, if any scopes were newly opened. -/
   openScopedCmd? : Option (TSyntax ``Parser.Command.open) := none
+  -- One for each target scope.
   results : Array (Name × UnreifiedActiveScope) := #[]
-  unwantedPreexistingExtraActiveScopes : NameSet := {}
+  unwantedPreexistingActiveScopes : NameSet := {}
 
-def unreifyExtraActiveScopes (tgtExtraActiveScopes : NameSet) :
-    CommandElabM UnreifiedExtraActiveScopes := do
-  let startingExtraScopes ← getExtraActiveScopes
+-- Activates each scope in `tgtActiveScopes` which is not already active. This should come after
+-- the namespace and open declarations of the target have been unreified, since these activate the
+-- scopes they imply; usually only the extra ones (see `Lean.Environment.extraActiveScopes`) remain.
+def unreifyActiveScopes (tgtActiveScopes : NameSet) : CommandElabM UnreifiedActiveScopes := do
   -- Activating one target may also activate others, which are then already active.
-  let results ← tgtExtraActiveScopes.toArray.mapM fun scope =>
-    (scope, ·) <$> unreifyActiveScope scope tgtExtraActiveScopes.contains
+  let results ← tgtActiveScopes.toArray.mapM fun scope =>
+    return (scope, ← unreifyActiveScope scope tgtActiveScopes.contains)
   let ids := results.filterMap fun
     | (_, .activated id _ _) => some id
     | _ => none
   let openScopedCmd? ← if ids.isEmpty then pure none else
     some <$> `(Parser.Command.open| open scoped $ids*)
-  return {
-    openScopedCmd?, results
-    unwantedPreexistingExtraActiveScopes := startingExtraScopes \ tgtExtraActiveScopes }
+  -- Every scope activated while unreifying is a target, so the remaining ones were already active.
+  let unwantedPreexistingActiveScopes := (← getActiveScopes) \ tgtActiveScopes
+  return { openScopedCmd?, results, unwantedPreexistingActiveScopes }
 
 end Scope
 

@@ -78,7 +78,7 @@ structure UnreifiedScope where
   unreifiedSection : UnreifiedSection
   unreifiedUniverses : UnreifiedUniverses
   unreifiedOpenDecls : UnreifiedOpenDecls
-  unreifiedExtraActiveScopes : UnreifiedExtraActiveScopes
+  unreifiedActiveScopes : UnreifiedActiveScopes
   unreifiedOptions : UnreifiedOptions
   unreifiedVars : UnreifiedVars
 
@@ -91,7 +91,7 @@ def ScopeCapsule.unreify (tgt : ScopeCapsule) : CommandElabM UnreifiedScope := d
   let unreifiedSection ← tgt.toSection.unreify
   let unreifiedUniverses ← unreifyUniverses tgt.levelNames
   let unreifiedOpenDecls ← unreifyOpenDecls tgt.openDecls
-  let unreifiedExtraActiveScopes ← unreifyExtraActiveScopes tgt.extraActiveScopes
+  let unreifiedActiveScopes ← unreifyActiveScopes tgt.activeScopes
   -- TODO: log result info
   -- Technically this might influence variable elaboration. Ideally we'd figure out which were
   -- active for which variables.
@@ -99,7 +99,7 @@ def ScopeCapsule.unreify (tgt : ScopeCapsule) : CommandElabM UnreifiedScope := d
   let unreifiedVars ← unreifyVars tgt.vars
   return {
     unreifiedNamespace, unreifiedSection, unreifiedUniverses, unreifiedOpenDecls
-    unreifiedExtraActiveScopes, unreifiedOptions, unreifiedVars }
+    unreifiedActiveScopes, unreifiedOptions, unreifiedVars }
 
 namespace Scope
 
@@ -113,7 +113,7 @@ def UnreifiedScope.commands (r : UnreifiedScope) : Array Command := Id.run do
   if let some cmd := r.unreifiedUniverses.universeCmd? then
     cmds := cmds.push cmd
   cmds := cmds ++ r.unreifiedOpenDecls.openCmds
-  if let some cmd := r.unreifiedExtraActiveScopes.openScopedCmd? then
+  if let some cmd := r.unreifiedActiveScopes.openScopedCmd? then
     cmds := cmds.push cmd
   cmds := cmds ++ r.unreifiedOptions.setOptionCmds
   if let some cmd := r.unreifiedVars.variableCmd? then
@@ -129,6 +129,7 @@ def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
     CommandElabM (Array (Syntax × MessageSeverity × MessageData)) := do
   let `(scopeStx| $[$sectionHeader section]? $[universe $us*]? $[namespace $ns]? $[$opens]?
       $[$openScoped]? $[$setOptions]? $[$vars]?) := stx | throwUnsupportedSyntax
+  let some tgt := ScopeCapsule.ofSyntax? stx | throwUnsupportedSyntax
   -- Messages from steps which we do not (yet) associate with particular syntax are placed on the
   -- corresponding clause, or else on `stx`.
   let atClause (clause? : Option Syntax) (stepMsgs : Array Message) :=
@@ -155,16 +156,29 @@ def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
     | .unexpectedOpens stx new =>
       msgs := msgs.push (ref, .warning, m!"`{stx}` also opens: {new}")
     | .alreadyOpen => pure ()
-  for (scope, res) in r.unreifiedExtraActiveScopes.results do
-    let ref := scopeRef scope
+  -- Whether unreifying `o` failed (and so has been reported already).
+  let openFailed (o : OpenDecl) : Bool :=
+    match r.unreifiedOpenDecls.results.find? (·.1 == o) with
+    | some (_, .opened ..) | some (_, .alreadyOpen) | none => false
+    | some _ => true
+  for (scope, res) in r.unreifiedActiveScopes.results do
+    -- An implied scope is reported where the target implies it. If an open declaration implying it
+    -- failed, then failing to activate the scope is a consequence of that, so is not reported.
+    let (ref, isConsequence) : Syntax × Bool :=
+      match activeScopeOrigin tgt.currNamespace tgt.openDecls scope with
+      | .extra => (scopeRef scope, false)
+      | .impliedByOpen o => (openRef o, openFailed o)
+      | .impliedByNamespace => ((ns.map (·.raw)).getD stx, false)
     match res with
-    | .unknownNamespace ns =>
-      msgs := msgs.push (ref, .error, m!"Unknown namespace `{ns}`")
-    | .elabFailed _ elabMsgs | .activated _ _ elabMsgs =>
+    | .unknownNamespace n =>
+      unless isConsequence do msgs := msgs.push (ref, .error, m!"Unknown namespace `{n}`")
+    | .elabFailed _ elabMsgs =>
+      unless isConsequence do msgs := msgs ++ elabMsgs.map fun msg => (ref, msg.severity, msg.data)
+    | .activated _ _ elabMsgs =>
       msgs := msgs ++ elabMsgs.map fun msg => (ref, msg.severity, msg.data)
     | .unexpectedScopes id new =>
-      msgs := msgs.push (ref, .warning,
-        m!"`open scoped {id}` also activates: {new.toList}")
+      unless isConsequence do
+        msgs := msgs.push (ref, .warning, m!"`open scoped {id}` also activates: {new.toList}")
     | .alreadyActive => pure ()
   for ((key, val), res) in r.unreifiedOptions.results do
     let ref := optRef key
