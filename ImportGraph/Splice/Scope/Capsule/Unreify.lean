@@ -16,7 +16,6 @@ public import ImportGraph.Util.Diff.Basic
 import ImportGraph.Lean.Message
 import ImportGraph.Splice.Scope.Capsule.Command
 import ImportGraph.Splice.Scope.Capsule.SectionStack
-import ImportGraph.Splice.Scope.Modify
 import ImportGraph.Splice.Scope.Capsule.Syntax
 
 /-! # Unreifying scope capsules -/
@@ -126,10 +125,11 @@ def UnreifiedScope.commands (r : UnreifiedScope) : Array Command := Id.run do
 
 -- TODO: unwanted preexisting parts are not in `stx`, so have no ref there.
 def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
-    CommandElabM (Array (Syntax × MessageSeverity × MessageData)) := do
+    Array (Syntax × MessageSeverity × MessageData) := Id.run do
+  let malformed := #[(stx.raw, .error, m!"Malformed scope specification")]
   let `(scopeStx| $[$sectionHeader section]? $[universe $us*]? $[namespace $ns]? $[$opens]?
-      $[$openScoped]? $[$setOptions]? $[$vars]?) := stx | throwUnsupportedSyntax
-  let some tgt := ScopeCapsule.ofSyntax? stx | throwUnsupportedSyntax
+      $[$openScoped]? $[$setOptions]? $[$vars]?) := stx | return malformed
+  let some tgt := ScopeCapsule.ofSyntax? stx | return malformed
   -- Each message is placed on the syntax it concerns if we find it, or else on `stx` (see the end).
   -- Messages from steps which we do not (yet) associate with particular syntax are placed on that
   -- step's part of `stx` (e.g. its `namespace ...`).
@@ -140,65 +140,11 @@ def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
     msgs := msgs.push (sectionHeader, msg.severity, msg.data)
   for msg in r.unreifiedUniverses.msgs do
     msgs := msgs.push (us.map (mkNullNode ·), msg.severity, msg.data)
-  for (o, res) in r.unreifiedOpenDecls.results do
-    let ref? : Option Syntax := do o.findSyntax? (← opens)
-    match res with
-    | .unknownNamespace ns =>
-      msgs := msgs.push (ref?, .error, m!"Unknown namespace `{ns}`")
-    | .inexpressible =>
-      msgs := msgs.push (ref?, .error, m!"Cannot be written as `open` syntax")
-    | .elabFailed _ elabMsgs | .opened _ _ elabMsgs =>
-      for msg in elabMsgs do
-        msgs := msgs.push (ref?, msg.severity, msg.data)
-    | .unexpectedOpens stx new =>
-      msgs := msgs.push (ref?, .warning, m!"`{stx}` also opens: {new}")
-    | .alreadyOpen => pure ()
-  -- Whether unreifying `o` failed (and so has been reported already).
-  let openFailed (o : OpenDecl) :=
-    match r.unreifiedOpenDecls.results.find? (·.1 == o) with
-    | some (_, .opened ..) | some (_, .alreadyOpen) | none => false
-    | some _ => true
-  for (scope, res) in r.unreifiedActiveScopes.results do
-    -- An implied scope is reported where the target implies it. If an open declaration implying it
-    -- failed, then failing to activate the scope is a consequence of that, so is not reported.
-    let (ref?, isConsequence) : Option Syntax × Bool :=
-      match activeScopeOrigin tgt.currNamespace tgt.openDecls scope with
-      | .extra => (do Lean.OpenDecl.findScopeSyntax? scope (← openScoped), false)
-      | .impliedByOpen o => (do o.findSyntax? (← opens), openFailed o)
-      | .impliedByNamespace => (ns, false)
-    match res with
-    | .unknownNamespace n =>
-      unless isConsequence do msgs := msgs.push (ref?, .error, m!"Unknown namespace `{n}`")
-    | .elabFailed _ elabMsgs =>
-      unless isConsequence do
-        for msg in elabMsgs do msgs := msgs.push (ref?, msg.severity, msg.data)
-    | .activated _ _ elabMsgs =>
-      for msg in elabMsgs do msgs := msgs.push (ref?, msg.severity, msg.data)
-    | .unexpectedScopes id new =>
-      unless isConsequence do
-        msgs := msgs.push (ref?, .warning, m!"`open scoped {id}` also activates: {new.toList}")
-    | .alreadyActive => pure ()
-  for ((key, val), res) in r.unreifiedOptions.results do
-    let ref? : Option Syntax := do Lean.Options.findKeySyntax? key (← setOptions)
-    match res with
-    | .inexpressible =>
-      msgs := msgs.push (ref?, .error, m!"Value `{val}` cannot be written as `set_option` syntax")
-    | .elabFailed _ optMsgs | .set _ optMsgs =>
-      for msg in optMsgs do
-        msgs := msgs.push (ref?, msg.severity, msg.data)
-    | .alreadySet => pure ()
-  for (v, res) in r.unreifiedVars.results do
-    -- The variable's own identifier, else its binder.
-    let ref? : Option Syntax := match v.id? with
-      | some (_, id) => id
-      | none => v.srcDecl
-    match res with
-    | .inexpressible =>
-      msgs := msgs.push (ref?, .error, m!"Cannot be written as `variable` syntax")
-    | .elabFailed _ varMsgs | .added _ varMsgs =>
-      for msg in varMsgs do msgs := msgs.push (ref?, msg.severity, msg.data)
-  for msg in r.unreifiedVars.msgs do
-    msgs := msgs.push (vars, msg.severity, msg.data)
+  msgs := msgs ++ r.unreifiedOpenDecls.messages opens
+  msgs := msgs ++ r.unreifiedActiveScopes.messages tgt.currNamespace tgt.openDecls
+    r.unreifiedOpenDecls ns opens openScoped
+  msgs := msgs ++ r.unreifiedOptions.messages setOptions
+  msgs := msgs ++ r.unreifiedVars.messages vars
   return msgs.map fun (ref?, severity, data) => (ref?.getD stx, severity, data)
 
 open Diff in

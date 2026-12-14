@@ -7,6 +7,7 @@ module
 
 public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Basic.Var
+public import ImportGraph.Splice.Scope.Capsule.Parser
 
 import ImportGraph.Splice.Scope.Capsule.Capture.Var
 import ImportGraph.Splice.Scope.Capsule.Syntax.Var
@@ -99,6 +100,24 @@ def unreifyVars (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifiedVars 
     variableCmd?, includeCmd?, omitCmd?, results, msgs := variableMsgs ++ includeMsgs ++ omitMsgs
     newOrder? := if newOrder.isEqv tgtVars (·.intrinsicEq ·) then none else some newOrder
     unwantedPreexistingVars := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
+
+-- Messages about adding each variable, placed on its identifier (else its binder), followed by the
+-- remaining messages, placed on `vars?`.
+def UnreifiedVars.messages (r : UnreifiedVars) (vars? : Option (TSyntax ``reifiedVariableStx)) :
+    Array (Option Syntax × MessageSeverity × MessageData) := Id.run do
+  let mut msgs : Array (Option Syntax × MessageSeverity × MessageData) := #[]
+  for (v, res) in r.results do
+    let ref? : Option Syntax := match v.id? with
+      | some (_, id) => id
+      | none => v.srcDecl
+    match res with
+    | .inexpressible =>
+      msgs := msgs.push (ref?, .error, m!"Cannot be written as `variable` syntax")
+    | .elabFailed _ varMsgs | .added _ varMsgs =>
+      for msg in varMsgs do msgs := msgs.push (ref?, msg.severity, msg.data)
+  for msg in r.msgs do
+    msgs := msgs.push (vars?, msg.severity, msg.data)
+  return msgs
 
 end Scope
 

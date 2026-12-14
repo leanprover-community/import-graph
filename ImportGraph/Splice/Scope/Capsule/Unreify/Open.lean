@@ -7,10 +7,12 @@ module
 
 public import Lean.Elab.Command
 public import Lean.Data.OpenDecl
+public import ImportGraph.Splice.Scope.Capsule.Parser
 
 import ImportGraph.Splice.Scope.Capsule.Syntax.Open
 import ImportGraph.Lean.Message
 import ImportGraph.Splice.Scope.Capsule.Command
+import ImportGraph.Splice.Scope.Modify
 
 /-! # Unreifying `open`s and `open scoped`s -/
 
@@ -44,6 +46,11 @@ inductive UnreifiedOpenDecl where
     (msgs : Array Message)
   -- Even `_root_.ns` did not open exactly this `OpenDecl` plus allowed ones.
   | unexpectedOpens (stx : TSyntax ``Parser.Command.openDecl) (newOpenDecls : List OpenDecl)
+
+-- Whether the `OpenDecl` is open afterwards, as intended.
+def UnreifiedOpenDecl.isSuccess : UnreifiedOpenDecl → Bool
+  | .opened .. | .alreadyOpen => true
+  | .unknownNamespace .. | .inexpressible | .elabFailed .. | .unexpectedOpens .. => false
 
 end Scope
 
@@ -119,6 +126,29 @@ def unreifyOpenDecls (tgtOpenDecls : List OpenDecl) : CommandElabM UnreifiedOpen
     openCmds, results
     unwantedPreexistingOpenDecls := startingOpens.filter (!tgtOpenDecls.contains ·) }
 
+-- Whether unreifying the target `OpenDecl` `o` failed.
+def UnreifiedOpenDecls.failedToOpen (r : UnreifiedOpenDecls) (o : OpenDecl) : Bool :=
+  r.results.any fun (o', res) => o' == o && !res.isSuccess
+
+-- Messages about unreifying each open declaration, placed on its syntax in `opens?` if found.
+def UnreifiedOpenDecls.messages (r : UnreifiedOpenDecls)
+    (opens? : Option (TSyntax ``reifiedOpenStx)) :
+    Array (Option Syntax × MessageSeverity × MessageData) := Id.run do
+  let mut msgs : Array (Option Syntax × MessageSeverity × MessageData) := #[]
+  for (o, res) in r.results do
+    let ref? : Option Syntax := do o.findSyntax? (← opens?)
+    match res with
+    | .unknownNamespace ns =>
+      msgs := msgs.push (ref?, .error, m!"Unknown namespace `{ns}`")
+    | .inexpressible =>
+      msgs := msgs.push (ref?, .error, m!"Cannot be written as `open` syntax")
+    | .elabFailed _ elabMsgs | .opened _ _ elabMsgs =>
+      for msg in elabMsgs do msgs := msgs.push (ref?, msg.severity, msg.data)
+    | .unexpectedOpens stx new =>
+      msgs := msgs.push (ref?, .warning, m!"`{stx}` also opens: {new}")
+    | .alreadyOpen => pure ()
+  return msgs
+
 inductive UnreifiedActiveScope where
   -- `msgs` are the (non-error) messages from activating.
   | activated (id : Ident) (newScopes : NameSet) (msgs : Array Message)
@@ -127,6 +157,11 @@ inductive UnreifiedActiveScope where
   | elabFailed (id : Ident) (msgs : Array Message)
   -- Even `_root_.scope` did not activate exactly this scope plus allowed ones.
   | unexpectedScopes (id : Ident) (newScopes : NameSet)
+
+-- Whether the scope is active afterwards, as intended.
+def UnreifiedActiveScope.isSuccess : UnreifiedActiveScope → Bool
+  | .activated .. | .alreadyActive => true
+  | .unknownNamespace .. | .elabFailed .. | .unexpectedScopes .. => false
 
 -- Activating `scope` may also activate scopes satisfying `alsoAllowed`.
 def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => false) :
@@ -181,6 +216,39 @@ def unreifyActiveScopes (tgtActiveScopes : NameSet) : CommandElabM UnreifiedActi
   -- Every scope activated while unreifying is a target, so the remaining ones were already active.
   let unwantedPreexistingActiveScopes := (← getActiveScopes) \ tgtActiveScopes
   return { openScopedCmd?, results, unwantedPreexistingActiveScopes }
+
+-- Messages about activating each scope. An implied scope's messages are placed where the target
+-- (`tgtNamespace`, `tgtOpenDecls`) implies it, and an extra scope's on its syntax in `openScoped?`.
+-- If an open declaration implying a scope failed, then failing to activate the scope is a
+-- consequence of that, so is not reported. Assumes all arguments describe the same target.
+def UnreifiedActiveScopes.messages (r : UnreifiedActiveScopes) (tgtNamespace : Name)
+    (tgtOpenDecls : List OpenDecl) (unreifiedOpenDecls : UnreifiedOpenDecls) (ns? : Option Ident)
+    (opens? : Option (TSyntax ``reifiedOpenStx))
+    (openScoped? : Option (TSyntax ``reifiedOpenScopedStx)) :
+    Array (Option Syntax × MessageSeverity × MessageData) := Id.run do
+  let mut msgs : Array (Option Syntax × MessageSeverity × MessageData) := #[]
+  for (scope, res) in r.results do
+    let (ref?, isConsequence) : Option Syntax × Bool :=
+      match activeScopeOrigin tgtNamespace tgtOpenDecls scope with
+      | .extra => (do Lean.OpenDecl.findScopeSyntax? scope (← openScoped?), false)
+      | .impliedByOpen o => (do o.findSyntax? (← opens?), unreifiedOpenDecls.failedToOpen o)
+      | .impliedByNamespace => (ns?, false)
+    match res with
+    | .unknownNamespace n =>
+      unless isConsequence do
+        msgs := msgs.push (ref?, .error, m!"Unknown namespace `{n}`")
+    | .elabFailed _ elabMsgs =>
+      unless isConsequence do
+        for msg in elabMsgs do
+          msgs := msgs.push (ref?, msg.severity, msg.data)
+    | .activated _ _ elabMsgs =>
+      for msg in elabMsgs do
+        msgs := msgs.push (ref?, msg.severity, msg.data)
+    | .unexpectedScopes id new =>
+      unless isConsequence do
+        msgs := msgs.push (ref?, .warning, m!"`open scoped {id}` also activates: {new.toList}")
+    | .alreadyActive => pure ()
+  return msgs
 
 end Scope
 
