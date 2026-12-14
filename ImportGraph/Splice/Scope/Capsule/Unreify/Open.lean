@@ -177,7 +177,7 @@ def unreifyActiveScopes (tgtActiveScopes : NameSet) : CommandElabM UnreifiedActi
     | (_, .activated id _ _) => some id
     | _ => none
   let openScopedCmd? ← if ids.isEmpty then pure none else
-    some <$> `(Parser.Command.open| open scoped $ids*)
+    `(Parser.Command.open| open scoped $ids*)
   -- Every scope activated while unreifying is a target, so the remaining ones were already active.
   let unwantedPreexistingActiveScopes := (← getActiveScopes) \ tgtActiveScopes
   return { openScopedCmd?, results, unwantedPreexistingActiveScopes }

@@ -44,7 +44,7 @@ def unreifyUniverses (tgtUniverses : List Name)
   let (universeCmd?, msgs) ← elabObservingMessages? <|←
     if newUniverses.isEmpty then pure none else
       let ids ← newUniverses.toArray.reverse.mapM mkIdentFromRef
-      some <$> `(Parser.Command.universe| universe $ids*)
+      `(Parser.Command.universe| universe $ids*)
   -- TODO: `none` when there are no new universes; compute the unwanted preexisting universes and
   -- the new relative order.
   let newOrder? := if tgtUniverses.isEmpty then none else
