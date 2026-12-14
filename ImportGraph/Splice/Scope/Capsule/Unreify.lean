@@ -96,10 +96,6 @@ def unreifyScope (tgt : ScopeCapsule) : CommandElabM UnreifyScopeResult := do
     namespaceResult, sectionModsResult, universesResult, opensResult, openScopedsResult
     setOptionResult, variableResult }
 
-def unreifyScopeStx (stx : TSyntax ``scopeStx) : CommandElabM UnreifyScopeResult := do
-  let some tgt := ScopeCapsule.ofSyntax? stx | throwUnsupportedSyntax
-  unreifyScope tgt
-
 /-- The commands produce -/
 def UnreifyScopeResult.commands (r : UnreifyScopeResult) : Array Command := Id.run do
   let mut cmds : Array Command := r.namespaceResult.endCmds
@@ -191,12 +187,12 @@ def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx)
 open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
 `(a, { initial, final : UnreifyScopeResult })`, where `a` is the value produced by `x`, `initial`
-is the result of unreifying `scopeStx` and `final` is the result of restoring the initial scope. -/
-def withUnreifyingScope (scopeStx : TSyntax ``scopeStx) (x : CommandElabM α)
+is the result of unreifying `tgt` and `final` is the result of restoring the initial scope. -/
+def withUnreifyingScope (tgt : ScopeCapsule) (x : CommandElabM α)
     : CommandElabM (α × Transition UnreifyScopeResult) := do
   let startingScope ← getScopeCapsule
   -- Initial unreification pre-`x`
-  let initial ← unreifyScopeStx scopeStx
+  let initial ← unreifyScope tgt
   let a ← x
   -- restore starting scope
   let final ← unreifyScope startingScope
@@ -204,10 +200,10 @@ def withUnreifyingScope (scopeStx : TSyntax ``scopeStx) (x : CommandElabM α)
 
 open Diff in
 /-- Unreifies the scope, evaluates `x`, then restores the saved starting scope. Returns
-`{ initial, final : UnreifyScopeResult }`, where `initial` is the result of unreifying `scopeStx`
+`{ initial, final : UnreifyScopeResult }`, where `initial` is the result of unreifying `tgt`
 and `final` is the result of restoring the initial scope. -/
-@[inline] def withUnreifyingScope'  (scopeStx : TSyntax ``scopeStx) (x : CommandElabM Unit)
+@[inline] def withUnreifyingScope'  (tgt : ScopeCapsule) (x : CommandElabM Unit)
     : CommandElabM (Transition UnreifyScopeResult) := do
-  (·.2) <$> withUnreifyingScope scopeStx x
+  (·.2) <$> withUnreifyingScope tgt x
 
 end ImportGraph.Splice.Scope
