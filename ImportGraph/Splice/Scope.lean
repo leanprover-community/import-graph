@@ -77,6 +77,26 @@ open ImportGraph.Splice Lean
 
 namespace Scope
 
+-- Elaborates `cmd`, returning `some cmd` if it logged no errors, along with the messages it logged.
+-- Those messages are left out of the log, to be reported from the result. If there is an error,
+-- the state is restored. (`elabCommand` logs errors rather than throwing them.)
+private def elabCommandCollecting {k} (cmd : TSyntax k) :
+    CommandElabM (Option (TSyntax k) × Array (MessageSeverity × MessageData)) := do
+  let s ← get
+  let (_, msgs) ← withNewMessages <| elabCommand cmd
+  let msgs := msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
+  if msgs.any (·.1 matches .error) then
+    set s
+    return (none, msgs)
+  modify ({ · with messages := s.messages })
+  return (some cmd, msgs)
+
+private def elabCommandCollecting? {k} (cmd? : Option (TSyntax k)) :
+    CommandElabM (Option (TSyntax k) × Array (MessageSeverity × MessageData)) :=
+  match cmd? with
+  | some cmd => elabCommandCollecting cmd
+  | none => return (none, #[])
+
 section header
 
 open Parser.Command
@@ -84,6 +104,7 @@ open Parser.Command
 structure UnreifySectionHeaderResult where
   newSectionCmd? : Option (TSyntax ``Parser.Command.«section») := none
   unwantedPreexistingMods : ScopeCapsule.Section := {}
+  msgs : Array (MessageSeverity × MessageData) := #[]
 
 /--
 Merges the section modifiers in `ScopeCapsule.Section` with the current scope's modifiers, and produces and elaborates syntax for an (endable) section if the current one needs modification.
@@ -97,17 +118,12 @@ def unreifySectionHeader (tgtMods : ScopeCapsule.Section)
   let currentMods := (← getScope).captureSections
   if tgtMods == currentMods then
     return {}
-  else
-    let new := tgtMods \ currentMods
-    let newSectionCmd? ←
-      if let some newSectionHeader ← new.toSyntax? then
-        let sectionName? := sectionName?.bind (fun id => if id.getId.isAnonymous then none else id)
-        let cmd ← `(«section»| $newSectionHeader:sectionHeader section $[$sectionName?]?)
-        elabCommand cmd
-        pure <| some cmd
-      else
-        pure none
-    return { newSectionCmd?, unwantedPreexistingMods := currentMods \ tgtMods }
+  let unwantedPreexistingMods := currentMods \ tgtMods
+  let some newSectionHeader ← (tgtMods \ currentMods).toSyntax? | return { unwantedPreexistingMods }
+  let sectionName? := sectionName?.bind (fun id => if id.getId.isAnonymous then none else id)
+  let (newSectionCmd?, msgs) ← elabCommandCollecting <|←
+    `(«section»| $newSectionHeader:sectionHeader section $[$sectionName?]?)
+  return { newSectionCmd?, unwantedPreexistingMods, msgs }
 
 end header
 
@@ -196,7 +212,9 @@ private def Lean.Name.findSomeSuffixM? {m} [Monad m] (n : Name) (f : Name → m 
   return none
 
 inductive UnreifyOpenDeclResult where
+  -- `msgs` are the (non-error) messages, e.g. deprecation warnings, from opening.
   | opened (stx : TSyntax ``Parser.Command.openDecl) (newOpenDecls : List OpenDecl)
+    (msgs : Array (MessageSeverity × MessageData))
   | alreadyOpen
   | unknownNamespace (ns : Name)
   -- No `open` syntax produces this `OpenDecl`.
@@ -223,7 +241,7 @@ def unreifyOpenDecl (o : OpenDecl) (alsoAllowed : OpenDecl → Bool := fun _ => 
   -- Leaves the state as it was unless the result is `.opened`.
   let tryOpeningVia (nsCandidate : Name) : CommandElabM UnreifyOpenDeclResult := do
     match ← elabOpenDeclStx (← o.toRawSyntax <|← mkIdentFromRef nsCandidate) with
-    | res@(.opened stx newOpenDecls) =>
+    | res@(.opened stx newOpenDecls _) =>
       let isAllowed := newOpenDecls.contains o &&
         newOpenDecls.all fun d => d == o || alsoAllowed d || startingOpens.contains d
       if isAllowed then
@@ -241,20 +259,13 @@ where
   /-- Elaborates -/
   elabOpenDeclStx (stx : TSyntax ``Parser.Command.openDecl) :
       CommandElabM UnreifyOpenDeclResult := do
-    let s ← get
-    try
-      let numStartingOpens := (← getOpenDecls).length
-      let (openDecls, msgs) ← withNewMessages <| elabOpenDecl stx
-      unless msgs.isEmpty do
-        set s
-        return .elabFailed stx <|
-          msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
-      -- `elabOpenDecl` returns the full list of open declarations but doesn't set them.
-      modifyScope ({ · with openDecls })
-      return .opened stx (openDecls.take (openDecls.length - numStartingOpens))
-    catch ex =>
-      set s
-      return .elabFailed stx #[(.error, ex.toMessageData)]
+    let numStartingOpens := (← getOpenDecls).length
+    match ← elabCommandCollecting (← `(Parser.Command.open| open $stx)) with
+    | (none, msgs) => return .elabFailed stx msgs
+    | (some _, msgs) =>
+      -- `open` adds the new open declarations to the front.
+      let openDecls ← getOpenDecls
+      return .opened stx (openDecls.take (openDecls.length - numStartingOpens)) msgs
 
 structure UnreifyOpenResult where
   newOpenCmds : Array (TSyntax ``Parser.Command.open) := #[]
@@ -270,7 +281,7 @@ def unreifyOpens (tgtOpenDecls : List OpenDecl) : CommandElabM UnreifyOpenResult
     return (openDecl, ← unreifyOpenDecl openDecl tgtOpenDecls.contains)
   let mut newOpenCmds : Array (TSyntax ``Parser.Command.open) := #[]
   for (_, arg) in results do
-    let .opened arg _ := arg | continue
+    let .opened arg _ _ := arg | continue
     -- Merge consecutive plain `open`s into one `open $ids*`, which elaborates the same way. Other
     -- forms take only one namespace, so cannot be merged.
     if let `(Parser.Command.openDecl| $nss:ident*) := arg then
@@ -284,7 +295,8 @@ def unreifyOpens (tgtOpenDecls : List OpenDecl) : CommandElabM UnreifyOpenResult
     unwantedPreexistingOpens := startingOpens.filter (!tgtOpenDecls.contains ·) }
 
 inductive UnreifyActiveScopeResult where
-  | activated (id : Ident) (newScopes : NameSet)
+  -- `msgs` are the (non-error) messages from activating.
+  | activated (id : Ident) (newScopes : NameSet) (msgs : Array (MessageSeverity × MessageData))
   | alreadyActive
   | unknownNamespace (ns : Name)
   | elabFailed (id : Ident) (msgs : Array (MessageSeverity × MessageData))
@@ -301,10 +313,10 @@ def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => f
   -- Leaves the state as it was unless the result is `.activated`.
   let tryActivating (scopeCandidate : Name) : CommandElabM UnreifyActiveScopeResult := do
     match ← elabOpenScoped (← mkIdentFromRef scopeCandidate) with
-    | .activated id newScopes =>
+    | .activated id newScopes msgs =>
       let isAllowed := newScopes.contains scope &&
         newScopes.all fun n => n == scope || alsoAllowed n
-      if isAllowed then return .activated id newScopes
+      if isAllowed then return .activated id newScopes msgs
       else
         set s
         return .unexpectedScopes id newScopes
@@ -317,19 +329,10 @@ def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => f
   tryActivating (rootNamespace ++ scope)
 where
   elabOpenScoped (id : Ident) : CommandElabM UnreifyActiveScopeResult := do
-    let s ← get
-    try
-      let startingScopes := (← getEnv).activeScopes
-      let (_, msgs) ← withNewMessages <| elabOpenDecl <|←
-        `(Parser.Command.openDecl| scoped $id:ident)
-      unless msgs.isEmpty do
-        set s
-        return .elabFailed id <|
-          msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
-      return .activated id ((← getEnv).activeScopes \ startingScopes)
-    catch ex =>
-      set s
-      return .elabFailed id #[(.error, ex.toMessageData)]
+    let startingScopes := (← getEnv).activeScopes
+    match ← elabCommandCollecting (← `(Parser.Command.open| open scoped $id:ident)) with
+    | (none, msgs) => return .elabFailed id msgs
+    | (some _, msgs) => return .activated id ((← getEnv).activeScopes \ startingScopes) msgs
 
 structure UnreifyOpenScopedResult where
   /-- A single `open scoped $id*`, if any scopes were newly opened. -/
@@ -343,7 +346,7 @@ def unreifyOpenScopeds (tgtScopes : NameSet) : CommandElabM UnreifyOpenScopedRes
   let results ← tgtScopes.toArray.mapM fun scope =>
     (scope, ·) <$> unreifyActiveScope scope tgtScopes.contains
   let ids := results.filterMap fun
-    | (_, .activated id _) => some id
+    | (_, .activated id _ _) => some id
     | _ => none
   let newOpenScopedCmd? ← if ids.isEmpty then pure none else
     some <$> `(Parser.Command.open| open scoped $ids*)
@@ -379,46 +382,50 @@ structure UnreifyUniversesResult where
   unwantedPreexistingUniverses : List Name
   /-- If the universes have a new relative order, `some newOrder`. -/
   newOrder? : Option (List Name)
+  msgs : Array (MessageSeverity × MessageData) := #[]
 
 def unreifyUniverses (tgtLevelNames : List Name)
     : CommandElabM UnreifyUniversesResult := do
   let currentUniverses := (← getScope).levelNames
   -- TODO: fix + report
   let newUniverses := tgtLevelNames.filter (!currentUniverses.contains ·)
-  let universeCmd? ←
+  let (universeCmd?, msgs) ← elabCommandCollecting? <|←
     if newUniverses.isEmpty then pure none else
-      let cmd ←
+      some <$>
         `(Parser.Command.universe| universe $(← newUniverses.toArray.reverse.mapM mkIdentFromRef)*)
-      elabCommand cmd
-      pure <| some cmd
   -- TODO: `none` when there are no new universes; compute the unwanted preexisting universes and
   -- the new relative order.
   let newOrder? := if tgtLevelNames.isEmpty then none else
     let newOrder := (newUniverses ++ currentUniverses).filter tgtLevelNames.contains
     if newOrder == tgtLevelNames then none else some newOrder
   return {
-    universeCmd?
-    newOrder?
+    universeCmd?, newOrder?, msgs
     unwantedPreexistingUniverses := currentUniverses.filter (!tgtLevelNames.contains ·) }
 
 structure UnreifyNamespaceResult where
   endCmds : Array (TSyntax ``Parser.Command.end) := #[]
   namespaceCmd? : Option Command := none -- TODO: we know it's a `namespace` command
+  msgs : Array (MessageSeverity × MessageData) := #[]
 
 def unreifyNamespace (ns : Name)
     : CommandElabM UnreifyNamespaceResult := do
   -- Hypothetically we could also end until scopes, universes, vars are correct.
   -- Also hypothetically we could modify the declarations...
-  let (endCmds, namespaceCmd?) ← endAndEnterNsCmds ns (← getScopes)
-  endCmds.forM elabCommand
-  if let some namespaceCmd := namespaceCmd? then
-    elabCommand namespaceCmd
-  return { endCmds, namespaceCmd? }
+  let (plannedEndCmds, namespaceCmd?) ← endAndEnterNsCmds ns (← getScopes)
+  let mut endCmds := #[]
+  let mut msgs := #[]
+  for cmd in plannedEndCmds do
+    let (cmd?, cmdMsgs) ← elabCommandCollecting cmd
+    endCmds := endCmds ++ cmd?.toArray
+    msgs := msgs ++ cmdMsgs
+  let (namespaceCmd?, namespaceMsgs) ← elabCommandCollecting? namespaceCmd?
+  return { endCmds, namespaceCmd?, msgs := msgs ++ namespaceMsgs }
 
 structure UnreifyVariableResult where
   variableCmd? : Option (TSyntax ``Parser.Command.variable) := none
   includeCmd? : Option (TSyntax ``Parser.Command.include) := none
   omitCmd? : Option (TSyntax ``Parser.Command.omit) := none
+  msgs : Array (MessageSeverity × MessageData) := #[]
   unwantedPreexistingVariables : Array ScopeCapsule.Var := #[]
   /-- If the variables have a new relative order, `some newOrder`. -/
   newOrder? : Option (Array ScopeCapsule.Var) := none
@@ -434,10 +441,10 @@ Variables in the current scope that are not in `tgtVars` are retained and record
 -/
 def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVariableResult := do
   let currentVars := (← getScope).toVars
-  let variableCmd? ← ScopeCapsule.Var.toVariableSyntax? <|
+  -- TODO: elaborate one by one behind the scenes here, so that one bad binder does not prevent the
+  -- rest from being added
+  let (variableCmd?, variableMsgs) ← elabCommandCollecting? <|← ScopeCapsule.Var.toVariableSyntax? <|
     tgtVars.filter fun v => !currentVars.any v.intrinsicEq
-  -- TODO: elaborate one by one behind the scenes here, and catch/report errors
-  variableCmd?.forM (elabCommand ·)
   -- Every target variable is now present; those not present with the right `include`/`omit` status
   -- (`==`) still need `include` or `omit`.
   -- TODO: when a name is shadowed, `include` resolves it to the first variable with that name, and
@@ -446,13 +453,12 @@ def unreifyVariables (tgtVars : Array ScopeCapsule.Var) : CommandElabM UnreifyVa
   -- TODO: not sure about this `BEq` instance. Maybe spelling it out would be better.
   -- And/or maybe partititioning up front might be better to avoid any weirdness
   let unsettled := tgtVars.filter (!vars.contains ·)
-  let includeCmd? ← ScopeCapsule.Var.toRawIncludeSyntax? unsettled
-  includeCmd?.forM (elabCommand ·)
-  let omitCmd? ← ScopeCapsule.Var.toRawOmitSyntax? unsettled
-  omitCmd?.forM (elabCommand ·)
+  let (includeCmd?, includeMsgs) ←
+    elabCommandCollecting? <|← ScopeCapsule.Var.toRawIncludeSyntax? unsettled
+  let (omitCmd?, omitMsgs) ← elabCommandCollecting? <|← ScopeCapsule.Var.toRawOmitSyntax? unsettled
   let newOrder := vars.filter fun v => tgtVars.any v.intrinsicEq
   return {
-    variableCmd?, includeCmd?, omitCmd?
+    variableCmd?, includeCmd?, omitCmd?, msgs := variableMsgs ++ includeMsgs ++ omitMsgs
     newOrder? := if newOrder.isEqv tgtVars (·.intrinsicEq ·) then none else some newOrder
     unwantedPreexistingVariables := currentVars.filter fun v => !tgtVars.any v.intrinsicEq }
 
@@ -469,19 +475,11 @@ def unreifyOption (key : Name) (val : DataValue) : CommandElabM UnreifyOptionRes
   let some valStx := val.toOptionValueSyntax? | return .inexpressible
   let stx ← `(Parser.Command.set_option|
     set_option $(← mkIdentFromRef key) $(valStx.toAntiquotable))
-  let s ← get
   -- Just elaborate to get all the current validation, even though we could manipulate the
-  -- options directly. `elabCommand` logs exceptions rather than throwing them, so we inspect the
-  -- new messages.
-  let (_, msgs) ← withNewMessages <| elabCommand stx
-  let msgs := msgs.reportedPlusUnreported.toArray.map fun msg => (msg.severity, msg.data)
-  if msgs.any (·.1 matches .error) then
-    set s
-    return .elabFailed stx msgs
-  -- Warnings do not prevent the option from being set. Keep the effects, but leave the messages to
-  -- be reported from the result.
-  modify ({ · with messages := s.messages })
-  return .set stx msgs
+  -- options directly. Warnings do not prevent the option from being set.
+  match ← elabCommandCollecting stx with
+  | (none, msgs) => return .elabFailed stx msgs
+  | (some _, msgs) => return .set stx msgs
 
 structure UnreifySetOptionResult where
   setOptionCmds : Array (TSyntax ``Parser.Command.set_option) := #[]
@@ -566,8 +564,12 @@ def UnreifyScopeResult.commands (r : UnreifyScopeResult) : Array Command := Id.r
 -- TODO: unwanted preexisting parts are not in `stx`, so have no ref there.
 def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :
     CommandElabM (Array (Syntax × MessageSeverity × MessageData)) := do
-  let `(scopeStx| $[$_ section]? $[universe $_*]? $[namespace $_]? $[$opens]? $[$openScoped]?
-      $[$setOptions]? $[$_]?) := stx | throwUnsupportedSyntax
+  let `(scopeStx| $[$sectionHeader section]? $[universe $us*]? $[namespace $ns]? $[$opens]?
+      $[$openScoped]? $[$setOptions]? $[$vars]?) := stx | throwUnsupportedSyntax
+  -- Messages from steps which we do not (yet) associate with particular syntax are placed on the
+  -- corresponding clause, or else on `stx`.
+  let atClause (clause? : Option Syntax) (stepMsgs : Array (MessageSeverity × MessageData)) :=
+    stepMsgs.map fun (severity, msg) => (clause?.getD stx, severity, msg)
   let openRef (o : OpenDecl) : Syntax :=
     ((opens.bind o.findSyntax?).map (·.raw)).getD stx
   let scopeRef (scope : Name) : Syntax :=
@@ -575,6 +577,9 @@ def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeS
   let optRef (key : Name) : Syntax :=
     ((setOptions.bind (Lean.Options.findKeySyntax? key)).map (·.raw)).getD stx
   let mut msgs := #[]
+  msgs := msgs ++ atClause (ns.map (·.raw)) r.namespaceResult.msgs
+  msgs := msgs ++ atClause (sectionHeader.map (·.raw)) r.sectionModsResult.msgs
+  msgs := msgs ++ atClause (us.map fun us => mkNullNode (us.map (·.raw))) r.universesResult.msgs
   for (o, res) in r.opensResult.results do
     let ref := openRef o
     match res with
@@ -582,22 +587,22 @@ def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeS
       msgs := msgs.push (ref, .error, m!"Unknown namespace `{ns}`")
     | .inexpressible =>
       msgs := msgs.push (ref, .error, m!"Cannot be written as `open` syntax")
-    | .elabFailed _ elabMsgs =>
+    | .elabFailed _ elabMsgs | .opened _ _ elabMsgs =>
       msgs := msgs ++ elabMsgs.map fun (severity, msg) => (ref, severity, msg)
     | .unexpectedOpens stx new =>
       msgs := msgs.push (ref, .warning, m!"`{stx}` also opens: {new}")
-    | .opened .. | .alreadyOpen => pure ()
+    | .alreadyOpen => pure ()
   for (scope, res) in r.openScopedsResult.results do
     let ref := scopeRef scope
     match res with
     | .unknownNamespace ns =>
       msgs := msgs.push (ref, .error, m!"Unknown namespace `{ns}`")
-    | .elabFailed _ elabMsgs =>
+    | .elabFailed _ elabMsgs | .activated _ _ elabMsgs =>
       msgs := msgs ++ elabMsgs.map fun (severity, msg) => (ref, severity, msg)
     | .unexpectedScopes id new =>
       msgs := msgs.push (ref, .warning,
         m!"`open scoped {id}` also activates: {new.toList}")
-    | .activated .. | .alreadyActive => pure ()
+    | .alreadyActive => pure ()
   for ((key, val), res) in r.setOptionResult.results do
     let ref := optRef key
     match res with
@@ -606,6 +611,7 @@ def UnreifyScopeResult.messages (r : UnreifyScopeResult) (stx : TSyntax ``scopeS
     | .elabFailed _ optMsgs | .set _ optMsgs =>
       msgs := msgs ++ optMsgs.map fun (severity, msg) => (ref, severity, msg)
     | .alreadySet => pure ()
+  msgs := msgs ++ atClause (vars.map (·.raw)) r.variableResult.msgs
   return msgs
 
 def UnreifyScopeResult.logAt (r : UnreifyScopeResult) (stx : TSyntax ``scopeStx) :
