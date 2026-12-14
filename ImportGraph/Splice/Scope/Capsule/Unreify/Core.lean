@@ -13,7 +13,6 @@ public import ImportGraph.Splice.Scope.Capsule.Basic.Core
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public import ImportGraph.Util.Diff.Basic
 
-import ImportGraph.Splice.Scope.Capsule.Capture.Core
 import ImportGraph.Splice.Scope.Capsule.SectionStack
 import ImportGraph.Splice.Scope.Modify
 import ImportGraph.Splice.Scope.Capsule.Syntax.Core
@@ -193,7 +192,7 @@ open Diff in
 is the result of unreifying `scopeStx` and `final` is the result of restoring the initial scope. -/
 def withUnreifyingScope (scopeStx : TSyntax ``scopeStx) (x : CommandElabM α)
     : CommandElabM (α × Transition UnreifyScopeResult) := do
-  let startingScope := (← getScope).capture (← getEnv).activeScopes
+  let startingScope ← getScopeCapsule
   -- Initial unreification pre-`x`
   let initial ← unreifyScopeStx scopeStx
   let a ← x

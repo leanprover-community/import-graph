@@ -9,7 +9,6 @@ public import ImportGraph.Splice.Scope.Capsule.Unreify.Basic
 public import Lean.Data.OpenDecl
 
 import ImportGraph.Splice.Scope.Capsule.Syntax.Open
-import ImportGraph.Splice.Scope.Modify
 
 /-! # Unreifying `open`s and `open scoped`s -/
 
@@ -125,7 +124,7 @@ inductive UnreifyActiveScopeResult where
 -- Activating `scope` may also activate scopes satisfying `alsoAllowed`.
 def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => false) :
     CommandElabM UnreifyActiveScopeResult := do
-  if (← getEnv).activeScopes.contains scope then return .alreadyActive
+  if (← getActiveScopes).contains scope then return .alreadyActive
   unless (← getEnv).isNamespace scope do
     return .unknownNamespace scope
   let s ← get
@@ -148,10 +147,10 @@ def unreifyActiveScope (scope : Name) (alsoAllowed : Name → Bool := fun _ => f
   tryActivating (rootNamespace ++ scope)
 where
   elabOpenScoped (id : Ident) : CommandElabM UnreifyActiveScopeResult := do
-    let startingScopes := (← getEnv).activeScopes
+    let startingScopes ← getActiveScopes
     let (kept, msgs) ← elabObservingMessages (← `(Parser.Command.open| open scoped $id:ident))
     unless kept do return .elabFailed id msgs
-    return .activated id ((← getEnv).activeScopes \ startingScopes) msgs
+    return .activated id ((← getActiveScopes) \ startingScopes) msgs
 
 structure UnreifyOpenScopedResult where
   /-- A single `open scoped $id*`, if any scopes were newly opened. -/
@@ -160,7 +159,7 @@ structure UnreifyOpenScopedResult where
   unwantedPreexistingOpenScopeds : NameSet := {}
 
 def unreifyOpenScopeds (tgtScopes : NameSet) : CommandElabM UnreifyOpenScopedResult := do
-  let startingExtraScopes := (← getEnv).extraActiveScopes (← getCurrNamespace) (← getOpenDecls)
+  let startingExtraScopes ← getExtraActiveScopes
   -- Activating one target may also activate others, which are then already active.
   let results ← tgtScopes.toArray.mapM fun scope =>
     (scope, ·) <$> unreifyActiveScope scope tgtScopes.contains

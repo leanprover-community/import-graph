@@ -8,7 +8,6 @@ module
 public import ImportGraph.Splice.Scope.Capsule.Unreify.Basic
 public import ImportGraph.Splice.Scope.Capsule.Basic.Section
 
-import ImportGraph.Splice.Scope.Capsule.Capture.Section
 import ImportGraph.Splice.Scope.Capsule.Syntax.Section
 
 /-! # Unreifying section modifiers -/
@@ -37,7 +36,7 @@ Any modifiers that are not specified by `tgtMods` are retained and recorded in
 def unreifySectionHeader (tgtMods : ScopeCapsule.Section)
     (sectionName? : Option Ident := none)
     : CommandElabM UnreifySectionHeaderResult := do
-  let currentMods := (← getScope).captureSections
+  let currentMods ← getSectionScopeCapsule
   if tgtMods == currentMods then
     return {}
   let unwantedPreexistingMods := currentMods \ tgtMods

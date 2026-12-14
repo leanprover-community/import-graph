@@ -7,6 +7,7 @@ module
 
 public import Lean.Elab.Command
 public import ImportGraph.Lean.Message
+public import ImportGraph.Splice.Scope.Capsule.Command
 
 /-! # Shared utilities for unreifying scope capsules -/
 

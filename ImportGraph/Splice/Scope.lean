@@ -7,8 +7,7 @@ module
 
 public meta import ImportGraph.Lean.Scope
 public meta import ImportGraph.Splice.Scope.Modify
-public meta import ImportGraph.Splice.Scope.Capsule.Capture.Core
-public meta import ImportGraph.Splice.Scope.Capsule.Syntax.Core
+public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Unreify.Core
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
@@ -139,10 +138,6 @@ end variables
 --     setOptions.forM unreifySetOptions
 --     vars.forM unreifyVariables
 --   | _ => throwUnsupportedSyntax
-
-/-- Reifies aspects of the current scope into a `scopeStx` scope specification. See `scopeStx`. -/
-@[inline] def reifyScope : CommandElabM (TSyntax ``scopeStx) := do
-  ((← getScope).capture (← getEnv).activeScopes).toSyntax
 
 open Scope
 
