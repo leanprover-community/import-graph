@@ -56,7 +56,7 @@ def unreifyUniverses (tgtUniverses : List Name)
 structure UnreifiedNamespace where
   endCmds : Array (TSyntax ``Parser.Command.end) := #[]
   -- The scopes ended by `endCmds`, outermost first.
-  endedFrames : Array ScopeFrame := #[]
+  endedIncrements : Array ScopeIncrement := #[]
   namespaceCmd? : Option Command := none -- TODO: we know it's a `namespace` command
   msgs : Array Message := #[]
 
@@ -74,9 +74,10 @@ def unreifyNamespace (tgtNamespace : Name)
     if kept then endCmds := endCmds.push cmd
     msgs := msgs ++ cmdMsgs
   -- Recorded after ending, so that only the scopes which were actually ended are included.
-  let endedFrames := captureFrames (scopes.length - (← getScopes).length) scopes activeScopesStack
+  let endedIncrements :=
+    captureIncrements (scopes.length - (← getScopes).length) scopes activeScopesStack
   let (namespaceCmd?, namespaceMsgs) ← elabObservingMessages? namespaceCmd?
-  return { endCmds, endedFrames, namespaceCmd?, msgs := msgs ++ namespaceMsgs }
+  return { endCmds, endedIncrements, namespaceCmd?, msgs := msgs ++ namespaceMsgs }
 
 structure UnreifiedScope where
   unreifiedNamespace : UnreifiedNamespace
@@ -153,24 +154,24 @@ def UnreifiedScope.messages (r : UnreifiedScope) (stx : TSyntax ``scopeStx) :
   msgs := msgs ++ r.unreifiedVars.messages vars
   return msgs.map fun (ref?, severity, data) => (ref?.getD stx, severity, data)
 
-structure UnreifiedFrame where
-  -- `none` if entering the frame failed.
+structure UnreifiedIncrement where
+  -- `none` if entering the increment failed.
   entryCmd? : Option Command := none
-  -- The frame's scope: the scope it was entered from, extended by the frame's difference.
+  -- The increment's scope: the scope it was entered from, extended by the increment's difference.
   tgt : ScopeCapsule
   unreifiedScope : UnreifiedScope
-  -- Messages from entering the frame.
+  -- Messages from entering the increment.
   msgs : Array Message := #[]
 
--- Enters the frame from the current scope, then unreifies the frame's scope there, which adds what
--- the frame added to the scope it was entered from.
-def ScopeFrame.reenter (frame : ScopeFrame) : CommandElabM UnreifiedFrame := do
-  let tgt := (← getScopeCapsule).extend frame.diff
-  let entryCmd : Command ← match frame.kind with
-    | .namespace => `(command| namespace $(← mkIdentFromRef frame.diff.currNamespace))
+-- Enters the increment from the current scope, then unreifies the increment's scope there, which
+-- adds what the increment added to the scope it was entered from.
+def ScopeIncrement.reenter (incr : ScopeIncrement) : CommandElabM UnreifiedIncrement := do
+  let tgt := (← getScopeCapsule).extend incr.diff
+  let entryCmd : Command ← match incr.kind with
+    | .namespace => `(command| namespace $(← mkIdentFromRef incr.diff.currNamespace))
     | .section name? => do
       let name? ← name?.mapM (mkIdentFromRef ·)
-      match ← frame.diff.toSection.toSyntax? with
+      match ← incr.diff.toSection.toSyntax? with
       | some header => `(command| $header:sectionHeader section $[$name?]?)
       | none => `(command| section $[$name?]?)
   let (kept, msgs) ← elabObservingMessages entryCmd
@@ -182,10 +183,11 @@ structure UnreifiedRoundTrip where
   -- Entered after `entering`'s namespace commands when they do not enter a new namespace, so that
   -- what `entering` adds to a scope it did not end is removed when restoring.
   sectionCmd? : Option (TSyntax ``Parser.Command.section) := none
-  -- Restoring: `end` back to the scope `entering` did not end, then reenter the frames it ended.
+  -- Restoring: `end` back to the scope `entering` did not end, then reenter the increments it
+  -- ended.
   endCmds : Array (TSyntax ``Parser.Command.end) := #[]
   endMsgs : Array Message := #[]
-  reentered : Array UnreifiedFrame := #[]
+  reentered : Array UnreifiedIncrement := #[]
 
 def UnreifiedRoundTrip.enteringCommands (r : UnreifiedRoundTrip) : Array Command := Id.run do
   let ns := r.entering.unreifiedNamespace
@@ -196,9 +198,9 @@ def UnreifiedRoundTrip.enteringCommands (r : UnreifiedRoundTrip) : Array Command
 
 def UnreifiedRoundTrip.restoringCommands (r : UnreifiedRoundTrip) : Array Command := Id.run do
   let mut cmds : Array Command := r.endCmds
-  for frame in r.reentered do
-    if let some cmd := frame.entryCmd? then cmds := cmds.push cmd
-    cmds := cmds ++ frame.unreifiedScope.commands
+  for incr in r.reentered do
+    if let some cmd := incr.entryCmd? then cmds := cmds.push cmd
+    cmds := cmds ++ incr.unreifiedScope.commands
   return cmds
 
 -- The messages from restoring. None of them have syntax to point to, so their refs have no
@@ -207,9 +209,9 @@ def UnreifiedRoundTrip.restoringMessages (r : UnreifiedRoundTrip) :
     CommandElabM (Array (Syntax × MessageSeverity × MessageData)) := do
   let mut msgs := #[]
   for msg in r.endMsgs do msgs := msgs.push (.missing, msg.severity, msg.data)
-  for frame in r.reentered do
-    for msg in frame.msgs do msgs := msgs.push (.missing, msg.severity, msg.data)
-    msgs := msgs ++ frame.unreifiedScope.messages (← frame.tgt.toSyntax)
+  for incr in r.reentered do
+    for msg in incr.msgs do msgs := msgs.push (.missing, msg.severity, msg.data)
+    msgs := msgs ++ incr.unreifiedScope.messages (← incr.tgt.toSyntax)
   return msgs
 
 /-- Unreifies the scope, evaluates `x`, then restores the starting scope stack. Returns `(a, r)`,
@@ -218,7 +220,7 @@ def withUnreifyingScope (tgt : ScopeCapsule) (x : CommandElabM α) :
     CommandElabM (α × UnreifiedRoundTrip) := do
   let depth := (← getScopes).length
   let unreifiedNamespace ← unreifyNamespace tgt.currNamespace
-  let baseDepth := depth - unreifiedNamespace.endedFrames.foldl (· + ·.numScopes) 0
+  let baseDepth := depth - unreifiedNamespace.endedIncrements.foldl (· + ·.numScopes) 0
   let sectionCmd? ← if unreifiedNamespace.namespaceCmd?.isSome then pure none else do
     if (← tgt.toSyntax).raw.structEq (← (← getScopeCapsule).toSyntax) then pure none else
       let cmd ← `(Parser.Command.section| section)
@@ -234,8 +236,8 @@ def withUnreifyingScope (tgt : ScopeCapsule) (x : CommandElabM α) :
     if kept then endCmds := endCmds.push cmd
     endMsgs := endMsgs ++ msgs
   let mut reentered := #[]
-  for frame in unreifiedNamespace.endedFrames do
-    reentered := reentered.push (← frame.reenter)
+  for incr in unreifiedNamespace.endedIncrements do
+    reentered := reentered.push (← incr.reenter)
   return (a, { entering, sectionCmd?, endCmds, endMsgs, reentered })
 
 /-- Unreifies the scope, evaluates `x`, then restores the starting scope stack. See
