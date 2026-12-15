@@ -8,9 +8,9 @@ module
 public meta import Lean.Widget.UserWidget
 
 /-!
-# An "apply workspace edit" infoview widget
+# Edit links
 
-`applyEditLink` creates a `MessageData` widget that applies an `Lsp.WorkspaceEdit` when clicked.
+`editLink` creates a `MessageData` widget that applies an `Lsp.WorkspaceEdit` when clicked.
 Unlike Lean's "Try this" widget, the edit may touch files other than the current one, including
 creating new files.
 
@@ -246,7 +246,7 @@ public def applyEditViaServer (p : Lsp.ApplyWorkspaceEditParams) :
       return { applied := false, failureReason? := s!"The editor reported an error: {msg}" }
 
 /--
-Props for the apply-edit widget.
+Props for the edit link widget.
 
 * `params`: the edit to apply, with an optional label for the editor's undo stack.
 * `display`: the text of the clickable link.
@@ -254,17 +254,17 @@ Props for the apply-edit widget.
   `applyEditViaServer` can say why.
 * `reveal?`: if present, a location to show in the editor once the edit has been applied.
 -/
-structure ApplyEditProps where
+structure EditLinkProps where
   params : Lsp.ApplyWorkspaceEditParams
   display : String
   notAppliedHint? : Option String := none
   reveal? : Option Lsp.Location := none
   deriving Server.RpcEncodable
 
-/-- The apply-edit widget. Renders a clickable link which applies an edit via `applyEditViaServer`,
+/-- The edit link widget. Renders a clickable link which applies an edit via `applyEditViaServer`,
 followed by the outcome once there is one. -/
 @[widget_module]
-def ApplyEdit : Widget.Module where javascript := r#"
+def EditLink : Widget.Module where javascript := r#"
 import * as React from 'react'
 import { EditorContext, useRpcSession } from '@leanprover/infoview'
 const h = React.createElement
@@ -293,7 +293,7 @@ export default function ({ params, display, notAppliedHint, reveal }) {
         setMessage(result.failureReason ?? notAppliedHint ?? defaultHint)
       }
     } catch (e) {
-      console.warn('Lean widget ImportGraph.Widget.applyEditLink failed:', e)
+      console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setStatus('error')
       setMessage('Could not apply the edit; see the developer console.')
     }
@@ -327,12 +327,12 @@ editor applied it. Once applied, the widget can no longer be clicked.
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits. -/
-def applyEditLink (edit : Lsp.WorkspaceEdit) (display : String) (label? : Option String := none)
+def editLink (edit : Lsp.WorkspaceEdit) (display : String) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none) :
     CoreM MessageData := do
-  let props : ApplyEditProps := { params := { label?, edit }, display, notAppliedHint?, reveal? }
+  let props : EditLinkProps := { params := { label?, edit }, display, notAppliedHint?, reveal? }
   return .ofWidget
-    (← Widget.WidgetInstance.ofHash ApplyEdit.javascriptHash <| Server.RpcEncodable.rpcEncode props)
+    (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <| Server.RpcEncodable.rpcEncode props)
     m!"[click-to-edit] {display}"
 
 end ImportGraph.Widget

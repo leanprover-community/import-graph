@@ -1,6 +1,6 @@
 module
 
-public import ImportGraph.Widget.ApplyEdit
+public import ImportGraph.Widget.EditLink
 public import Lean.Elab.Command
 
 open ImportGraph Widget Lean Elab Command Lsp
@@ -128,13 +128,13 @@ meta def confirmedCreate : WorkspaceEdit :=
 
 /-- The URI of this file, which exists. -/
 meta def thisFile : IO DocumentUri := do
-  return System.Uri.pathToUri ((← IO.currentDir) / "ImportGraphTest" / "Widget" / "ApplyEdit.lean")
+  return System.Uri.pathToUri ((← IO.currentDir) / "ImportGraphTest" / "Widget" / "EditLink.lean")
 
-/-- info: some "ApplyEdit.lean already exists; nothing was changed." -/
+/-- info: some "`EditLink.lean` already exists." -/
 #guard_msgs in #eval do guessNotAppliedReason? (.createFile (← thisFile) "")
 
 -- An existing file takes precedence over confirmation.
-/-- info: some "ApplyEdit.lean already exists; nothing was changed." -/
+/-- info: some "`EditLink.lean` already exists." -/
 #guard_msgs in #eval do guessNotAppliedReason? ((WorkspaceEdit.createFile (← thisFile) "").requireConfirmation "")
 
 /-- info: some "The edit was cancelled." -/
@@ -145,11 +145,11 @@ meta def thisFile : IO DocumentUri := do
 
 /-! ## Manual checks
 
-Click the links in the infoview, in order. They edit files in `.lake/apply-edit-demo/`; delete that
+Click the links in the infoview, in order. They edit files in `.lake/edit-link-demo/`; delete that
 directory to start over. Expected outcomes:
 
 1. Creates `new.txt`. The link turns into a check mark.
-2. Does not overwrite `new.txt`: shows the warning "new.txt already exists; nothing was changed."
+2. Does not overwrite `new.txt`: shows the warning "`new.txt` already exists."
    (The editor is not asked.)
 3. Inserts a line at the top of `new.txt`, in the background if it is not open.
 4. The same, but the editor should ask for confirmation first. Cancel the first time: this should
@@ -157,20 +157,20 @@ directory to start over. Expected outcomes:
 5. Creates `revealed.txt` and opens it.
 -/
 
-elab "#apply_edit_demo" : command => liftCoreM do
-  let dir := (← IO.currentDir) / ".lake" / "apply-edit-demo"
+elab "#edit_link_demo" : command => liftCoreM do
+  let dir := (← IO.currentDir) / ".lake" / "edit-link-demo"
   let newTxt := System.Uri.pathToUri (dir / "new.txt")
   let revealedTxt := System.Uri.pathToUri (dir / "revealed.txt")
   let insert := WorkspaceEdit.insertText newTxt ⟨0, 0⟩ "inserted at the top\n"
   let msgs := [
-    ← applyEditLink (.createFile newTxt "created\n") "1. Create new.txt",
-    ← applyEditLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
-    ← applyEditLink insert "3. Insert into new.txt",
-    ← applyEditLink (insert.requireConfirmation "Insert into new.txt") "4. Insert into new.txt (confirm)",
-    ← applyEditLink (.createFile revealedTxt "revealed\n") "5. Create and open revealed.txt"
+    ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
+    ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
+    ← editLink insert "3. Insert into new.txt",
+    ← editLink (insert.requireConfirmation "Insert into new.txt") "4. Insert into new.txt (confirm)",
+    ← editLink (.createFile revealedTxt "revealed\n") "5. Create and open revealed.txt"
       (reveal? := some { uri := revealedTxt, range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩ }),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
 
-#apply_edit_demo
+#edit_link_demo
