@@ -8,7 +8,7 @@
    "rev": "9fa0fa47ad078749f0fb4d8de1ba707bf5bdda01",
    "name": "Cli",
    "manifestFile": "lake-manifest.json",
-   "inputRev": "v4.38.0-rc1",
+   "inputRev": "nightly-for/v4.39.0",
    "inherited": false,
    "configFile": "lakefile.toml"}],
  "name": "importGraph",
