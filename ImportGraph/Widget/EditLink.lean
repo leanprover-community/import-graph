@@ -54,6 +54,11 @@ widget cannot ask it for them.) So:
   and of the copy on disk of every other file, so it cannot see unsaved changes to other files,
   including the changes of the edit itself.
 * Once an edit has been applied, clicking its link again asks the user to confirm applying it again.
+* While the edit is being computed and checked, the link offers to cancel it. Cancelling is a
+  request of its own (see `EditCancellation`), which the server handles at once: the edit is then
+  not sent, and a lazy edit's computation is interrupted. The widget keeps waiting for the outcome,
+  so that if the edit had already been sent, it learns what the editor did with it. If the
+  computation cannot be interrupted, the user may stop waiting instead.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
   it. (VS Code shows a preview of the change against the editor's copies of the files.)
 
@@ -516,8 +521,10 @@ def guessNotAppliedReason? (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) :
 
 /-- An edit which is computed when its link is clicked. -/
 structure LazyEdit where
-  /-- Computes the edit, or returns why it could not. -/
-  compute : IO (Except String Lsp.WorkspaceEdit)
+  /-- Computes the edit, or returns why it could not. The computation is interrupted (and returns
+  an error) once `cancelTk` is set, wherever it checks for interruption (e.g. `Core.checkSystem`,
+  which most of Lean's metaprograms call regularly). -/
+  compute (cancelTk : IO.CancelToken) : IO (Except String Lsp.WorkspaceEdit)
   deriving TypeName
 
 /-- An edit computed by running `mkEdit` when its link is clicked, in the context in which
@@ -525,20 +532,64 @@ structure LazyEdit where
 edit is kept: messages which `mkEdit` logs are discarded.
 
 As in `Core.wrapAsync`, `mkEdit` gets its own name generators, so that the names it generates do not
-clash with those generated after `ofCoreM`. It is not cancelled when the elaboration it was made in
-is cancelled, and its heartbeats are counted from when it starts. -/
+clash with those generated after `ofCoreM`. It is cancelled by the token given to `compute`, not by
+the cancellation of the elaboration it was made in, and its heartbeats are counted from when it
+starts. -/
 def LazyEdit.ofCoreM (mkEdit : CoreM Lsp.WorkspaceEdit) : CoreM LazyEdit := do
   let (childNGen, parentNGen) := (← getNGen).mkChild
   setNGen parentNGen
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   setDeclNGen parentDeclNGen
   let st := { (← get) with ngen := childNGen, auxDeclNGen := childDeclNGen }
-  let ctx := { (← read) with cancelTk? := none }
-  return { compute := do
-    let ctx := { ctx with initHeartbeats := ← IO.getNumHeartbeats }
+  let ctx ← read
+  return { compute := fun cancelTk => do
+    let ctx := { ctx with cancelTk? := some cancelTk, initHeartbeats := ← IO.getNumHeartbeats }
     match ← (mkEdit.run ctx st).toBaseIO with
     | .ok (edit, _) => return .ok edit
     | .error e => return .error (← e.toMessageData.toString) }
+
+/-- Lets an edit link cancel applying its edit (with `cancelEditViaServer`) while
+`applyEditViaServer` is applying it. Each link has its own.
+
+Cancelling is a request of its own, not an LSP `$/cancelRequest` of the call to
+`applyEditViaServer`: the Lean server answers a request cancelled that way with an error, whatever
+its handler returns, and the widget could not learn whether the edit was applied after all.
+
+Prior art: ProofWidgets' `server_rpc_method_cancellable` (`ProofWidgets/Cancellable.lean`) also
+cancels with a request of its own. We follow it in that, but diverge where an edit, unlike the HTML
+ProofWidgets computes, has effects:
+
+* After cancelling, the widget keeps waiting for the call's outcome, since the edit may already have
+  been sent to the editor. ProofWidgets forgets a cancelled call, and its outcome with it.
+* The call is cancelled through a cancel token which `LazyEdit.compute` passes to `CoreM`, so that
+  `Core.checkSystem` notices it. ProofWidgets cancels the call's task with `IO.cancel`, which only
+  `IO.checkCanceled` notices.
+* The widget waits for the response to the call itself, rather than polling for it, and the
+  cancellation is kept per link, in the widget's RPC session, rather than in a global registry. -/
+structure EditCancellation where
+  /-- The number of the latest call to `applyEditViaServer` that either it or
+  `cancelEditViaServer` has seen, with the cancel token of that call. -/
+  latest : IO.Ref (Nat × IO.CancelToken)
+  deriving TypeName
+
+namespace EditCancellation
+
+/-- A cancellation for a new edit link. -/
+def new : BaseIO EditCancellation := do
+  return { latest := ← IO.mkRef (0, ← IO.CancelToken.new) }
+
+/-- The cancel token of call number `call`. The calls of a link are numbered by the widget in
+increasing order, but `applyEditViaServer` and `cancelEditViaServer` may see a call's number in
+either order, so whichever sees it first makes its token. A call older than the latest gets a token
+of its own, which nothing sets. -/
+def token (c : EditCancellation) (call : Nat) : BaseIO IO.CancelToken := do
+  let (latest, tk) ← c.latest.get
+  if call == latest then return tk
+  let tk ← IO.CancelToken.new
+  if call > latest then c.latest.set (call, tk)
+  return tk
+
+end EditCancellation
 
 /-- Where the edit of an edit link comes from. -/
 inductive EditSource where
@@ -562,6 +613,11 @@ structure ApplyEditParams where
   /-- Whether to send the edit without asking for confirmation (see `precheck`). The widget sets
   this once the user has confirmed the edit. -/
   force : Bool := false
+  /-- How the widget cancels applying the edit. -/
+  cancellation : WithRpcRef EditCancellation
+  /-- The number of this call to `applyEditViaServer` among the link's calls, for cancelling it.
+  The widget sets this. -/
+  call : Nat := 0
   deriving RpcEncodable
 
 /-- What became of an edit which the user asked to apply. -/
@@ -574,6 +630,8 @@ inductive ApplyEditOutcome where
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
+  /-- The edit was not sent to the editor, since the user cancelled it first. -/
+  | cancelled
   deriving Inhabited, BEq, Repr
 
 /-- Encodes the outcome as an object whose `kind` is the name of its constructor, with the
@@ -584,6 +642,7 @@ instance : ToJson ApplyEditOutcome where
     | .notApplied reason? => Json.mkObj <|
         ("kind", "notApplied") :: reason?.toList.map (("reason", toJson ·))
     | .unconfirmed reason => Json.mkObj [("kind", "unconfirmed"), ("reason", reason)]
+    | .cancelled => Json.mkObj [("kind", "cancelled")]
 
 instance : FromJson ApplyEditOutcome where
   fromJson? json := do
@@ -591,6 +650,7 @@ instance : FromJson ApplyEditOutcome where
     | "applied" => return .applied (← json.getObjValAs? (Array Lsp.DocumentUri) "unsaved")
     | "notApplied" => return .notApplied (json.getObjValAs? String "reason").toOption
     | "unconfirmed" => return .unconfirmed (← json.getObjValAs? String "reason")
+    | "cancelled" => return .cancelled
     | kind => throw s!"unknown kind of outcome: {kind}"
 
 /-- Checks `edit` with `precheck`, and if it passes, asks the editor to apply it by sending it a
@@ -600,8 +660,10 @@ Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
 editor applies the edit, reports which files it changed the text of without saving them (see
 `unsavedFiles`). If it does not, and gives no reason, guesses the reason with
-`guessNotAppliedReason?`. -/
-def applyChecked (edit : Lsp.WorkspaceEdit) (p : ApplyEditParams) :
+`guessNotAppliedReason?`.
+
+If `cancelTk` is set before the edit is sent, it is not sent. -/
+def applyChecked (edit : Lsp.WorkspaceEdit) (p : ApplyEditParams) (cancelTk : IO.CancelToken) :
     RequestM (RequestTask ApplyEditOutcome) := do
   let docMeta := (← RequestM.readDoc).meta
   let doc := CurrentDocument.ofMeta docMeta
@@ -610,6 +672,7 @@ def applyChecked (edit : Lsp.WorkspaceEdit) (p : ApplyEditParams) :
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send =>
+  if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   let edit := edit.withVersion doc.isAt docMeta.version
   let before ← textEditedFilesOnDisk doc edit
   let params : Lsp.ApplyWorkspaceEditParams := { label? := p.label?, edit }
@@ -622,17 +685,42 @@ def applyChecked (edit : Lsp.WorkspaceEdit) (p : ApplyEditParams) :
       return .notApplied (result.failureReason? <|> (← guessNotAppliedReason? doc edit))
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
-/-- Applies the edit of an edit link, computing it first if it is lazy, with `applyChecked`. -/
+/-- Applies the edit of an edit link, computing it first if it is lazy, with `applyChecked`.
+
+Until the edit is sent to the editor, `cancelEditViaServer` can cancel this call: then the edit is
+not sent, a lazy edit's computation is interrupted (see `LazyEdit.compute`), and the outcome is
+`.cancelled`. Once the edit has been sent, the call cannot be cancelled, and its outcome is what the
+editor did. Either way, the widget learns what happened. -/
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
+  let cancelTk ← p.cancellation.val.token p.call
+  if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   match p.source with
-  | .eager edit => applyChecked edit p
+  | .eager edit => applyChecked edit p cancelTk
   | .lazy lazy =>
-    let computed ← RequestM.asTask (lazy.val.compute : IO _)
-    RequestM.bindRequestTaskCheap computed fun
-      | .ok edit => applyChecked edit p
+    let computed ← RequestM.asTask (lazy.val.compute cancelTk : IO _)
+    RequestM.bindRequestTaskCheap computed fun result => do
+      if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
+      match result with
+      | .ok edit => applyChecked edit p cancelTk
       | .error msg =>
         return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
+
+/-- The parameters of `cancelEditViaServer`. -/
+structure CancelEditParams where
+  /-- The cancellation of the edit link. -/
+  cancellation : WithRpcRef EditCancellation
+  /-- The number of the call to `applyEditViaServer` to cancel. -/
+  call : Nat
+  deriving RpcEncodable
+
+/-- Cancels the call number `p.call` to `applyEditViaServer` of an edit link, whether or not that
+call has started. Returns at once; the call itself returns `.cancelled` if it had not yet sent the
+edit to the editor. -/
+@[server_rpc_method]
+public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bool) := do
+  (← p.cancellation.val.token p.call).set
+  return ServerTask.pure <| .ok true
 
 /--
 Props for the edit link widget.
@@ -658,6 +746,8 @@ structure EditLinkProps where
 `applyEditViaServer`, following the conventions in `ImportGraph.Widget.LinkDisplay`. After the link,
 it shows
 
+* while the edit is being applied, a link to cancel it, and while cancelling, a link to stop
+  waiting for the outcome;
 * why the edit needs confirmation, with links to apply it anyway or cancel it;
 * why the edit was not applied, if it was not; or
 * which files the edit changed without saving them, as links which open them. -/
@@ -677,6 +767,7 @@ export default function ({ params, display, icon, hoverText, notAppliedHint, rev
   const states = {
     idle:        { iconName: icon, title: hoverText },
     pending:     { iconName: 'loading codicon-modifier-spin', title: 'Applying edit...' },
+    cancelling:  { iconName: 'loading codicon-modifier-spin', title: 'Cancelling...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
     notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
@@ -687,38 +778,64 @@ export default function ({ params, display, icon, hoverText, notAppliedHint, rev
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
   const [status, setStatus] = React.useState('idle')
-  // Whether the edit has been applied at least once, so that cancelling a confirmation to apply it
-  // again returns to 'applied'.
-  const [everApplied, setEverApplied] = React.useState(false)
+  // Whether the edit has been applied at least once, so that cancelling returns to 'applied'.
+  const everApplied = React.useRef(false)
+  const settled = () => everApplied.current ? 'applied' : 'idle'
+  // The number of the latest call to `applyEditViaServer`. The outcomes of earlier calls, which
+  // the user stopped waiting for, are ignored.
+  const call = React.useRef(0)
   // Why the edit needs confirmation ('unconfirmed') or was not applied ('notApplied', 'error').
   const [message, setMessage] = React.useState('')
   // The URIs of the files the edit changed without saving them ('applied').
   const [unsaved, setUnsaved] = React.useState([])
 
   const apply = async force => {
+    const n = ++call.current
     setStatus('pending')
+    let outcome
     try {
-      const outcome = await rs.call('ImportGraph.Widget.applyEditViaServer', { ...params, force })
-      if (outcome.kind === 'applied') {
-        setStatus('applied')
-        setEverApplied(true)
-        setUnsaved(outcome.unsaved)
-        if (reveal) {
-          const { line, character } = reveal.range.start
-          await ec.revealPosition({ uri: reveal.uri, line, character })
-        }
-      } else if (outcome.kind === 'unconfirmed') {
-        setStatus('unconfirmed')
-        setMessage(outcome.reason)
-      } else {
-        setStatus('notApplied')
-        setMessage(outcome.reason ?? notAppliedHint ?? defaultHint)
-      }
+      outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
+        { ...params, force, call: n })
     } catch (e) {
+      if (n !== call.current) return
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setStatus('error')
       setMessage('Could not apply the edit; see the developer console.')
+      return
     }
+    if (n !== call.current) return
+    if (outcome.kind === 'applied') {
+      setStatus('applied')
+      everApplied.current = true
+      setUnsaved(outcome.unsaved)
+      if (reveal) {
+        const { line, character } = reveal.range.start
+        await ec.revealPosition({ uri: reveal.uri, line, character })
+      }
+    } else if (outcome.kind === 'unconfirmed') {
+      setStatus('unconfirmed')
+      setMessage(outcome.reason)
+    } else if (outcome.kind === 'cancelled') {
+      setStatus(settled())
+    } else {
+      setStatus('notApplied')
+      setMessage(outcome.reason ?? notAppliedHint ?? defaultHint)
+    }
+  }
+
+  // Asks the server to cancel the latest call, and keeps waiting for its outcome: if the edit had
+  // already been sent to the editor, the outcome says what the editor did with it.
+  const cancel = () => {
+    setStatus('cancelling')
+    rs.call('ImportGraph.Widget.cancelEditViaServer',
+        { cancellation: params.cancellation, call: call.current })
+      .catch(e => console.warn('Lean widget ImportGraph.Widget.editLink failed to cancel:', e))
+  }
+
+  // Stops waiting for the latest call, e.g. if it is computing an edit which cannot be interrupted.
+  const stopWaiting = () => {
+    call.current++
+    setStatus(settled())
   }
 
   // The link stays clickable once applied, but applying the edit again needs confirmation: the
@@ -733,8 +850,9 @@ export default function ({ params, display, icon, hoverText, notAppliedHint, rev
   const { iconName, title, color } = states[status]
   const iconClass = 'font-codicon codicon codicon-' + iconName
   const style = color ? { color } : undefined
-  // While pending, the link cannot be clicked.
-  const [tag, linkProps] = status === 'pending'
+  // While pending or cancelling, the link cannot be clicked.
+  const busy = status === 'pending' || status === 'cancelling'
+  const [tag, linkProps] = busy
     ? ['span', { title, style, className: '' }]
     : ['a', { onClick, title, style, className: 'link pointer dim ' }]
 
@@ -752,8 +870,13 @@ export default function ({ params, display, icon, hoverText, notAppliedHint, rev
   if (status === 'unconfirmed') {
     after.push(' ', message, ' ',
       action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)), ' ',
-      action('[cancel]', 'Do not apply the edit',
-        () => setStatus(everApplied ? 'applied' : 'idle')))
+      action('[cancel]', 'Do not apply the edit', () => setStatus(settled())))
+  } else if (status === 'pending') {
+    after.push(' ', action('[cancel]',
+      'Cancel the edit, unless it has already been sent to the editor', cancel))
+  } else if (status === 'cancelling') {
+    after.push(' Cancelling... ', action('[stop waiting]',
+      'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting))
   } else if (status === 'notApplied' || status === 'error') {
     after.push(' ', message)
   } else if (status === 'applied' && unsaved.length > 0) {
@@ -806,8 +929,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
   let expected ←
     if checkUpToDate then ExpectedFile.current (← CurrentDocument.get) edit else pure #[]
-  mkEditLink { source := .eager edit, label?, expected, confirmUnseen } display icon hoverText
-    notAppliedHint? reveal?
+  let cancellation ← WithRpcRef.mk (← EditCancellation.new)
+  mkEditLink { source := .eager edit, label?, expected, confirmUnseen, cancellation } display icon
+    hoverText notAppliedHint? reveal?
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
 context in which `lazyEditLink` is run (see `LazyEdit.ofCoreM`). If `mkEdit` throws, the edit is not
@@ -825,7 +949,8 @@ def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (ico
   let expected := if checkUpToDate then
     #[{ path := doc.path, source := .editor, state := .ofText doc.text }] else #[]
   let lazy ← WithRpcRef.mk (← LazyEdit.ofCoreM mkEdit)
-  mkEditLink { source := .lazy lazy, label?, expected, confirmUnseen } display icon hoverText
-    notAppliedHint? reveal?
+  let cancellation ← WithRpcRef.mk (← EditCancellation.new)
+  mkEditLink { source := .lazy lazy, label?, expected, confirmUnseen, cancellation } display icon
+    hoverText notAppliedHint? reveal?
 
 end ImportGraph.Widget

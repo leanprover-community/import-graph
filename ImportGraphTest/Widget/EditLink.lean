@@ -396,22 +396,41 @@ meta def unsavedAfter (change : System.FilePath → IO Unit) : IO (Array String)
 info: [{"unsaved": ["file:///a.txt"], "kind": "applied"},
  {"kind": "notApplied"},
  {"reason": "r", "kind": "notApplied"},
- {"reason": "r", "kind": "unconfirmed"}]
+ {"reason": "r", "kind": "unconfirmed"},
+ {"kind": "cancelled"}]
 -/
 #guard_msgs in #eval toJson [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied none,
-  .notApplied "r", .unconfirmed "r"]
+  .notApplied "r", .unconfirmed "r", .cancelled]
 
 /-- info: true -/
 #guard_msgs in #eval
   let outcomes := [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied none,
-    .notApplied "r", .unconfirmed "r"]
+    .notApplied "r", .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
+
+/-! ## Cancelling -/
+
+-- Calls are cancelled by number, whichever of applying and cancelling sees the number first.
+/-- info: [(false, true), (true, true), (false, false)] -/
+#guard_msgs in #eval show IO _ from do
+  let c ← EditCancellation.new
+  -- Call 1 starts, then is cancelled.
+  let tk1 ← c.token 1
+  let before := ← tk1.isSet
+  (← c.token 1).set
+  -- Call 2 is cancelled before it starts.
+  (← c.token 2).set
+  let tk2 ← c.token 2
+  -- Call 3 starts; a late cancellation of call 2 does not affect it.
+  let tk3 ← c.token 3
+  (← c.token 2).set
+  return [(before, ← tk1.isSet), (← tk2.isSet, ← tk2.isSet), (← tk3.isSet, ← tk3.isSet)]
 
 /-! ## Lazy edits -/
 
 /-- Runs `lazy.compute`, and shows the text the edit inserts or the error. -/
 meta def showComputed (lazy : LazyEdit) : IO String := do
-  return match ← lazy.compute with
+  return match ← lazy.compute (← IO.CancelToken.new) with
     | .ok edit =>
       let texts := (edit.documentChanges?.getD #[]).flatMap fun
         | .edit e => e.edits.map (·.newText)
@@ -427,8 +446,8 @@ meta def showComputed (lazy : LazyEdit) : IO String := do
     count.modify (· + 1)
     return .insertText "file:///count.txt" ⟨0, 0⟩ ""
   let before ← count.get
-  discard <| lazy.compute
-  discard <| lazy.compute
+  discard <| lazy.compute (← IO.CancelToken.new)
+  discard <| lazy.compute (← IO.CancelToken.new)
   return (before, ← count.get, 2)
 
 -- The edit is computed in the context in which `ofCoreM` was run.
@@ -437,6 +456,20 @@ meta def showComputed (lazy : LazyEdit) : IO String := do
   let lazy ← withOptions (maxRecDepth.set · 7) <| LazyEdit.ofCoreM do
     return .insertText "file:///opt.txt" ⟨0, 0⟩ (toString (maxRecDepth.get (← getOptions)))
   showComputed lazy
+
+-- Setting the cancel token interrupts the computation wherever it checks for interruption.
+/-- info: (false, true) -/
+#guard_msgs in #eval show CoreM _ from do
+  let finished ← IO.mkRef false
+  let lazy ← LazyEdit.ofCoreM do
+    for _ in [0:1000] do
+      Core.checkSystem "test"
+    finished.set true
+    return .insertText "file:///a.txt" ⟨0, 0⟩ ""
+  let cancelTk ← IO.CancelToken.new
+  cancelTk.set
+  let result ← lazy.compute cancelTk
+  return (← finished.get, result matches .error _)
 
 /-- info: "error: boom" -/
 #guard_msgs in #eval show CoreM _ from do
@@ -473,6 +506,12 @@ over, delete that directory and restart this file. Expected outcomes:
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
     (after confirming, as in 3). Clicking `[apply anyway]` again after saving shows a new count.
 12. Lazy, failing: shows "Could not compute the edit: " followed by the error.
+13. Lazy and slow (about five seconds): shows a spinner and `[cancel]`. `[cancel]` shows
+    "Cancelling..." with `[stop waiting]`, then returns to the initial state, and `slow.txt` is not
+    created. Letting it finish creates `slow.txt`.
+14. Lazy, slow and uninterruptible (about five seconds; it never checks for interruption): after
+    `[cancel]`, it stays "Cancelling..." until the computation ends, then returns to the initial
+    state without creating `stuck.txt`. `[stop waiting]` returns to the initial state at once.
 -/
 
 elab "#edit_link_demo" : command => liftCoreM do
@@ -510,6 +549,14 @@ elab "#edit_link_demo" : command => liftCoreM do
       return .insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n",
     ← lazyEditLink (display := "12. Fail to compute an edit (lazy)") do
       throwError "this edit cannot be computed",
+    ← lazyEditLink (display := "13. Create slow.txt slowly (lazy)") do
+      for _ in [0:50] do
+        IO.sleep 100
+        Core.checkSystem "edit link demo"
+      return .createFile (System.Uri.pathToUri (dir / "slow.txt")) "slow\n",
+    ← lazyEditLink (display := "14. Create stuck.txt slowly, uninterruptibly (lazy)") do
+      IO.sleep 5000
+      return .createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
