@@ -122,7 +122,7 @@ structure EditLinkData where
   /-- What the editor shows once the edit has been applied. -/
   reveal : RevealLocation
   /-- What the files the edit depends on were like when the link was made, if they are to be
-  checked (see `precheck`): if `confirmCfg.changes`. -/
+  checked (see `precheck`): if `confirmCfg.ifDependenciesChanged`. -/
   baseline? : Option Baseline
   /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
   say. -/
@@ -610,13 +610,13 @@ of them asks for confirmation (see `EditLinkData.applied`).
   are opened, so that the user sees that they need saving (see `documentsToShow`).
 * `confirmCfg` says which concerns the user is asked to confirm the edit despite (see `Concerns`);
   by default, all of them:
-  * `alreadyApplied`: the edit has already been applied from this link;
-  * `changes`: what the edit depends on in a file has changed by the time the link is clicked (see
-    `Baseline` and `editDependencies`). For the current document, this is the Lean server's copy,
-    which includes unsaved changes; for other files, it is the file on disk. Without it, the files
-    are not read when the link is made;
-  * `unseen`: the edit depends on the existing text of files other than the current document,
-    whose unsaved changes cannot be seen (see `unseenFiles`).
+  * `ifAlreadyApplied`: the edit has already been applied from this link;
+  * `ifDependenciesChanged`: what the edit depends on in a file has changed by the time the link is
+    clicked (see `Baseline` and `editDependencies`). For the current document, this is the Lean
+    server's copy, which includes unsaved changes; for other files, it is the file on disk. Without
+    it, the files are not read when the link is made;
+  * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
+    editor buffer, if there is one, may differ from (see `diskTextDependencies`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 
@@ -628,7 +628,7 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
     (confirmCfg : ConfirmConfig := {})
     (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
-  let baseline? ← if confirmCfg.changes then
+  let baseline? ← if confirmCfg.ifDependenciesChanged then
     let disk ← FileSnapshot.take (editDependencies edit)
     pure <| some { document := ← getFileMap, disk }
   else pure none
@@ -686,17 +686,18 @@ the edit is not applied, and the error is shown. While `mkEdit` runs, the link o
 
 The edit is computed from the files as they are on disk when the link is clicked, and so needs no
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
-when the link was made (e.g. through `getFileMap`). So if `confirmCfg.changes` is true (the
-default), the user is asked to confirm an edit to the current document if what the edit depends on
-in it has changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what else it
-depends on there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it returns
-is coerced.
+when the link was made (e.g. through `getFileMap`). So if `confirmCfg.ifDependenciesChanged` is
+true (the default), the user is asked to confirm an edit to the current document if what the edit
+depends on in it has changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what
+else it depends on there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it
+returns is coerced.
 -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
   let baseline? : Option Baseline ←
-    if confirmCfg.changes then pure <| some { document := ← getFileMap } else pure none
+    if confirmCfg.ifDependenciesChanged then pure <| some { document := ← getFileMap }
+    else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
