@@ -37,14 +37,14 @@ info: [{"uri": "file:///d/b.txt"},
   "selection":
   {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}]
 -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["/d/b.txt"] .firstEdit
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .firstEdit
 
 /-- info: [] -/
 #guard_msgs in #eval toJson <| documentsToShow doc insertA #[] .none
 
 -- The current document again, after the unsaved files.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["/d/b.txt"] .none
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .none
 
 /--
 info: [{"uri": "file:///d/c.txt",
@@ -59,7 +59,7 @@ info: [{"uri": "file:///d/c.txt",
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
 #guard_msgs in #eval toJson <|
   documentsToShow doc { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
-    #["/d/b.txt"] .firstEdit
+    #["file:///d/b.txt"] .firstEdit
 
 /-! ## Code actions -/
 
