@@ -177,25 +177,28 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   match ← precheck caps doc edit link.baseline? (← link.applied.get) with
   | .refuse reason => return ServerTask.pure <| .ok (.refused reason)
   | .concerns found =>
-  let toConfirm := found.filter link.confirmCfg
-  unless p.force || toConfirm.isEmpty do
-    return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
-  let edit := edit.withVersion (·.normEq doc.uri) doc.version
-  -- To tell which of the other files whose text the edit changes it leaves unsaved.
-  let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
-  let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
-  let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
-  let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
-    "workspace/applyEdit" params.toJsonWithNullVersions
-  RequestM.mapTaskCheap response fun
-    | .success result => do
-      if result.applied then
-        link.applied.set .applied
-        return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-      if let some reason ← existingCreatesReason? edit then return .refused reason
-      let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
-      return .notApplied (reason?.getD link.notAppliedHint)
-    | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
+    unless p.force do
+      let toConfirm := found.filter link.confirmCfg
+      unless toConfirm.isEmpty do
+        return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
+    -- Update the version of the current document just in case there's a race and the version
+    -- changes between clicking and applying.
+    let edit := edit.withVersion (·.normEq doc.uri) doc.version
+    -- Determine which files are left unsaved
+    let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
+    let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
+    let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
+    let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
+      "workspace/applyEdit" params.toJsonWithNullVersions
+    RequestM.mapTaskCheap response fun
+      | .success result => do
+        if result.applied then
+          link.applied.set .applied
+          return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
+        if let some reason ← existingCreatesReason? edit then return .refused reason
+        let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
+        return .notApplied (reason?.getD link.notAppliedHint)
+      | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
 /-- The text shown on hover over a link whose edit has been applied as `status` says, if it has. -/
 def AppliedStatus.hoverText? : AppliedStatus → Option String
