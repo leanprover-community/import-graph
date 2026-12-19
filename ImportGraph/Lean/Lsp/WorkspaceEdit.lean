@@ -211,11 +211,6 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
 def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
 
-/-- For each file whose text `edit` changes, the last line which its nontrivial text edits reach. -/
-def lastEditedLines (edit : WorkspaceEdit) : Std.TreeMap DocumentUri Nat :=
-  edit.textEdits.foldl (init := ∅) fun lines (uri, e) =>
-    lines.alter uri fun line? => some <| max (line?.getD 0) e.range.end.line
-
 /-- The start of the topmost change which `edit` makes to the first file it changes, if any: the
 start of the file if `edit` creates it or renames a file to it, and otherwise the topmost start of
 its nontrivial text edits to it. Deleting a file does not count as changing it.
