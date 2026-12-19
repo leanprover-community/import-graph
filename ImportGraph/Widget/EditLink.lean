@@ -47,9 +47,11 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   outcome, so that if the edit had already been sent, it learns what the editor did with it. If the
   computation cannot be interrupted, the user may stop waiting instead.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
-  it. (VS Code shows a preview of the change against the editor's copies of the files.) A widget
-  can instead ask for this whenever it is clicked (`confirmInEditor`), so that of several widgets
-  for the same link, some can and some cannot (see `EditLinkData.widget`).
+  it. (VS Code shows a preview of the change against the editor's copies of the files.) An edit
+  link can instead offer this next to its main part, as a codicon of its own
+  (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose.
+* While the edit is being applied from a link, the link cannot apply it again, even from another
+  widget showing it (`EditLinkData.applying`).
 
 VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses the reason from
 the edit itself; see `guessNotAppliedReason?`.
@@ -116,6 +118,10 @@ structure EditLinkData where
   cancellation : CallCancellation
   /-- Whether the edit has been applied from this link, by any widget showing it. -/
   applied : IO.Ref Bool
+  /-- Whether the edit is being applied from this link, by any widget showing it: from when the link
+  is clicked until the outcome is known, e.g. while the editor asks the user to confirm the edit.
+  While it is, `applyEditViaServer` does not apply it again (see `EditLinkData.whileApplying`). -/
+  applying : IO.Ref Bool
   deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
@@ -147,6 +153,21 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
     RequestM (RequestTask ApplyEditOutcome) := do
   if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   k
+
+/-- Runs `k`, which applies the edit of `link`, unless the edit is already being applied from
+`link`, and records that it is being applied until the outcome of `k` is known (see
+`EditLinkData.applying`). -/
+def EditLinkData.whileApplying (link : EditLinkData)
+    (k : RequestM (RequestTask ApplyEditOutcome)) : RequestM (RequestTask ApplyEditOutcome) := do
+  unless ← link.applying.modifyGet (fun applying => (!applying, true)) do
+    return ServerTask.pure <| .ok (.notApplied "This edit is already being applied.")
+  let release : BaseIO Unit := link.applying.set false
+  let task ← try k catch e => release; throw e
+  RequestM.mapTaskCheap task fun outcome => do
+    release
+    match outcome with
+    | .ok outcome => return outcome
+    | .error e => throw e
 
 /-- Checks `edit`, the edit of the link `link`, with `precheck`. Unless it is refused, or has
 concerns which the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user
@@ -205,7 +226,7 @@ structure ApplyEditParams where
   `precheck`). -/
   force : Bool := false
   /-- Whether the editor should ask the user to confirm the edit before applying it (see
-  `EditLinkData.widget`). -/
+  `EditLinkDisplay.confirmInEditorIcon?`). -/
   confirmInEditor : Bool := false
   /-- The ID the widget gave this call, for cancelling it (see `CallCancellation`). -/
   call : String
@@ -216,10 +237,13 @@ structure ApplyEditParams where
 Until the edit is sent to the editor, `cancelEditViaServer` can cancel this call: then the edit is
 not sent, a lazy edit's computation is interrupted (see `Deferred.run`), and the outcome is
 `.cancelled`. Once the edit has been sent, the call cannot be cancelled, and its outcome is what the
-editor did. Either way, the widget learns what happened. -/
+editor did. Either way, the widget learns what happened. While the edit is being applied from the
+link, by this call or another, including while it is computed, it is not applied again (see
+`EditLinkData.whileApplying`). -/
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
+  link.whileApplying do
   let cancelTk ← link.cancellation.token p.call
   let outcome ← unlessCancelled cancelTk do
     match link.source with
@@ -261,41 +285,99 @@ public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
     RequestM (RequestTask Bool) := do
   return ServerTask.pure <| .ok (← link.val.applied.get)
 
-/-- How an edit link is displayed: as text, with or without a preceding codicon, or as a codicon
-alone. The codicon itself is chosen separately (see `EditLinkData.widget`).
+/-- Which side of the main part of an edit link another of its parts is on (see
+`EditLinkDisplay`). -/
+inductive EditLinkDisplay.Side where
+  | before
+  | after
+  deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-Unlike e.g. an `Option String` for the text and a `hasIcon : Bool`, this cannot describe a link
+/-- How the main part of an edit link, which applies its edit when clicked, is displayed: as text,
+with or without a preceding codicon, or as a codicon alone. The codicon itself is chosen separately
+(see `EditLinkData.widget`).
+
+Unlike e.g. an `Option String` for the text and a `hasIcon : Bool`, this cannot describe a main part
 which displays nothing at all. -/
-inductive EditLinkDisplay where
+inductive EditLinkDisplay.Main where
   /-- Displays `s`, preceded by a codicon if `hasIcon` is true.
 
-  `(s : EditLinkDisplay)` is `.text s`, with a codicon. -/
+  `(s : EditLinkDisplay.Main)` is `.text s`, with a codicon. -/
   | text (s : String) (hasIcon := true)
   /-- Displays just a codicon. -/
   | iconOnly
   deriving Inhabited, BEq, Repr
 
-namespace EditLinkDisplay
+namespace EditLinkDisplay.Main
 
-instance : Coe String EditLinkDisplay where
+instance : Coe String EditLinkDisplay.Main where
   coe s := .text s
 
 /-- The text displayed, if any. -/
-def text? : EditLinkDisplay → Option String
+def text? : EditLinkDisplay.Main → Option String
   | .text s _ => s
   | .iconOnly => none
 
 /-- Encodes `.text s hasIcon` as `{"text": s, "hasIcon": hasIcon}` and `.iconOnly` as
 `"iconOnly"`. -/
-instance : ToJson EditLinkDisplay where
+instance : ToJson EditLinkDisplay.Main where
   toJson
     | .text s hasIcon => Json.mkObj [("text", s), ("hasIcon", hasIcon)]
     | .iconOnly => "iconOnly"
 
-instance : FromJson EditLinkDisplay where
+instance : FromJson EditLinkDisplay.Main where
   fromJson? json := do
     if json == "iconOnly" then return .iconOnly
     return .text (← json.getObjValAs? String "text") (← json.getObjValAs? Bool "hasIcon")
+
+end EditLinkDisplay.Main
+
+/-- A codicon next to the main part of an edit link which applies the edit after the editor has
+asked the user to confirm it, as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a
+preview of the change.) Its confirmation is labelled with the link's `label?`. -/
+structure EditLinkDisplay.ConfirmInEditorIcon where
+  /-- Which side of the main part it is on. -/
+  side : EditLinkDisplay.Side := .after
+  /-- The codicon, named as at https://microsoft.github.io/vscode-codicons/dist/codicon.html. -/
+  icon : String := "diff"
+  /-- The text shown on hover. -/
+  hoverText : String := "Show the edit before applying it"
+  deriving Inhabited, BEq, Repr, ToJson, FromJson
+
+/-- How an edit link is displayed: its main part, which applies the edit when clicked, and, if
+`confirmInEditorIcon?` is given, a codicon next to it which applies the edit after the editor has
+asked the user to confirm it.
+
+The link's status, e.g. a check once the edit has been applied, is shown by the main part's codicon
+(see `EditLink`), and concerns both parts: while the edit is being applied, neither can be clicked.
+
+`(s : EditLinkDisplay)` is `{ main := .text s }`, displayed as `s` preceded by a codicon. -/
+structure EditLinkDisplay where
+  /-- How the main part is displayed. -/
+  main : EditLinkDisplay.Main
+  /-- The codicon which applies the edit after the editor has asked the user to confirm it, if
+  any. -/
+  confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
+  deriving Inhabited, BEq, Repr, ToJson, FromJson
+
+namespace EditLinkDisplay
+
+instance : Coe Main EditLinkDisplay where
+  coe main := { main }
+
+instance : Coe String EditLinkDisplay where
+  coe s := { main := .text s }
+
+/-- Displays `s`, preceded by a codicon if `hasIcon` is true, with no other codicon. -/
+abbrev text (s : String) (hasIcon := true) : EditLinkDisplay :=
+  { main := .text s hasIcon }
+
+/-- Displays just a codicon, with no other codicon. -/
+abbrev iconOnly : EditLinkDisplay :=
+  { main := .iconOnly }
+
+/-- The text displayed, if any. -/
+def text? (display : EditLinkDisplay) : Option String :=
+  display.main.text?
 
 end EditLinkDisplay
 
@@ -306,22 +388,22 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
-* `confirmInEditor`: whether the editor should ask the user to confirm the edit before applying it.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : EditLinkDisplay
   icon : String
   hoverText : String
-  confirmInEditor : Bool
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
-`applyEditViaServer`. With `.iconOnly`, the codicon is itself the link. The codicon shows the link's
-status, e.g. a check once the edit has been applied; whenever the status is not idle, the codicon is
-shown, even with `.text s (hasIcon := false)`. Only the codicon takes the color of a warning or an
-error, not the link's text. Below the link, on a line of its own which begins with `warning:` or
-`error:`, it shows
+`applyEditViaServer`, and the codicon `display.confirmInEditorIcon?`, if given, as a link which does
+the same with `confirmInEditor`. With `.iconOnly`, the main part's codicon is itself the link. That
+codicon shows the link's status, e.g. a check once the edit has been applied; whenever the status is
+not idle, it is shown, even with `.text s (hasIcon := false)`. While the edit is being applied,
+neither link can be clicked. Only the status codicon takes the color of a warning or an error, not
+the link's text. Below the link, on a line of its own which begins with `warning:` or `error:`, it
+shows
 
 * why the edit needs confirmation, followed on a line of their own by links to apply it anyway or
   cancel it;
@@ -347,7 +429,7 @@ const newCallId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
     .join('')
 
-export default function ({ link, display, icon, hoverText, confirmInEditor }) {
+export default function ({ link, display, icon, hoverText }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -365,7 +447,8 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
   // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
-  // 'error'. Mostly an outcome of `applyEditViaServer`.
+  // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
+  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which cancelling returns to.
   const lastApplied = React.useRef(null)
@@ -389,7 +472,7 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     return () => { mounted = false }
   }, [rs, link])
 
-  const apply = async force => {
+  const apply = async (force, confirmInEditor) => {
     const id = newCallId()
     call.current = id
     setState({ kind: 'pending' })
@@ -416,7 +499,7 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
       for (const show of outcome.toShow) await ec.api.showDocument(show)
     } else if (outcome.kind === 'cancelled') {
       setState(settled())
-    } else setState(outcome)
+    } else setState({ ...outcome, confirmInEditor })
   }
 
   // Asks the server to cancel the call being waited for, and keeps waiting for its outcome: if the
@@ -433,28 +516,31 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     setState(settled())
   }
 
-  // The link stays clickable once applied: the server then asks for confirmation to apply the edit
-  // again.
-  const onClick = () => void apply(false)
-
   const { iconName, title, color } = looks[state.kind]
   const codicon = name => 'font-codicon codicon codicon-' + name
   // The color of a warning or an error, which only codicons and the response's text take.
   const tone = color ? { color } : undefined
-  // While pending or cancelling, the link cannot be clicked.
+  // A part of the link. While pending or cancelling, no part can be clicked. Otherwise, clicking
+  // applies the edit; the link stays clickable once applied, since the server then asks for
+  // confirmation to apply it again.
   const busy = state.kind === 'pending' || state.kind === 'cancelling'
-  const [tag, linkProps] = busy
-    ? ['span', { title, className: '' }]
-    : ['a', { onClick, title, className: 'link pointer dim ' }]
+  const part = (confirmInEditor, partTitle, className, style, ...children) => busy
+    ? h('span', { title, className, style }, ...children)
+    : h('a', { onClick: () => void apply(false, confirmInEditor), title: partTitle,
+        className: 'link pointer dim ' + className, style }, ...children)
 
-  // Icon-only: the codicon is the link. Otherwise, the link text is preceded by the codicon if
+  // Icon-only: the codicon is the main part. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
-  const showIcon = display === 'iconOnly' || display.hasIcon || state.kind !== 'idle'
-  const main = display === 'iconOnly'
-    ? h(tag, { ...linkProps, style: tone, className: linkProps.className + codicon(iconName) })
-    : h(tag, linkProps,
+  const { main: mainDisplay, confirmInEditorIcon: confirmIcon } = display
+  const showIcon = mainDisplay === 'iconOnly' || mainDisplay.hasIcon || state.kind !== 'idle'
+  const main = mainDisplay === 'iconOnly'
+    ? part(false, title, codicon(iconName), tone)
+    : part(false, title, '', undefined,
         showIcon && h('span', { className: codicon(iconName), style: tone }), showIcon && ' ',
-        display.text)
+        mainDisplay.text)
+  const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon))
+  const parts = !confirmIcon ? [main]
+    : confirmIcon.side === 'before' ? [confirmPart, ' ', main] : [main, ' ', confirmPart]
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
@@ -469,7 +555,8 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   // with, its ARIA role, and links after the reason.
   const response = {
     unconfirmed: () => ({ severity: 'warning', role: 'status', actions: [
-      action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)),
+      action('[apply anyway]', 'Apply the edit anyway',
+        () => void apply(true, state.confirmInEditor)),
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
     notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
     refused: () => ({ severity: 'error', role: 'alert', actions: [] }),
@@ -482,17 +569,18 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     h('span', { style: tone }, `${response.severity}: ${state.reason}`),
     ...(response.actions.length > 0
       ? [h('br'), ...response.actions.flatMap((a, i) => i > 0 ? [' ', a] : [a])] : []))
-  return h('span', {}, main, ...controls.flatMap(c => [' ', c]), response && h('br'),
+  return h('span', {}, ...parts, ...controls.flatMap(c => [' ', c]), response && h('br'),
     responseLine)
 }
 "#
 
 /-- The data of an edit link for `edit`, for one or more widgets (see `EditLinkData.widget`), which
 then share it: in particular, once the edit has been applied from one of them, applying it from any
-of them asks for confirmation (see `EditLinkData.applied`).
+of them asks for confirmation (see `EditLinkData.applied`), and while it is being applied from one
+of them, none of them can apply it (see `EditLinkData.applying`).
 
 * `label?` labels the edit in the editor's undo stack, and in its confirmation (see
-  `EditLinkData.widget`).
+  `EditLinkDisplay.ConfirmInEditorIcon`).
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
@@ -525,26 +613,26 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
+  let applying ← IO.mkRef false
   return { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmCfg,
-           cancellation, applied }
+           cancellation, applied, applying }
 
 /-- Builds a `MessageData` widget which applies the edit of `link` when clicked, and then shows
-whether the editor applied it. Several widgets can be built for the same `link`, e.g. with
-different values of `confirmInEditor`.
+whether the editor applied it. Several widgets can be built for the same `link`, e.g. in different
+messages.
 
-* `display` is how the link is displayed (see `EditLinkDisplay`). A `String` is displayed as text
-  preceded by the codicon.
+* `display` is how the link is displayed (see `EditLinkDisplay`): its main part, and optionally a
+  codicon next to it which has the editor ask the user to confirm the edit before applying it. A
+  `String` is displayed as text preceded by the codicon.
 * `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
   has been applied. Codicons are named as at
   https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
   renders as nothing.
-* `hoverText` is the text shown on hover while idle: by default, "Apply edit".
-* If `confirmInEditor` is true, the editor asks the user to confirm the edit before applying it,
-  as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a preview of the change.) -/
+* `hoverText` is the text shown on hover over the main part while idle: by default, "Apply edit".
+-/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (confirmInEditor := false) : CoreM MessageData := do
-  let props : EditLinkProps :=
-    { link := ← WithRpcRef.mk link, display, icon, hoverText, confirmInEditor }
+    (hoverText := "Apply edit") : CoreM MessageData := do
+  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
@@ -557,10 +645,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "ed
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false) :
-    CoreM MessageData := do
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
   let link ← EditLinkData.new edit label? notAppliedHint? reveal confirmCfg dependsOn
-  link.widget display icon hoverText confirmInEditor
+  link.widget display icon hoverText
 
 /-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
 in the context in which `EditLinkData.newLazy` is run (see `Deferred.ofCoreM`). If `mkEdit` throws,
@@ -584,16 +671,17 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
+  let applying ← IO.mkRef false
   return { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmCfg,
-           cancellation, applied }
+           cancellation, applied, applying }
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (icon := "edit") (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) (confirmInEditor := false) : CoreM MessageData := do
+    (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
   let link ← EditLinkData.newLazy mkEdit label? notAppliedHint? reveal confirmCfg
-  link.widget display icon hoverText confirmInEditor
+  link.widget display icon hoverText
 
 end ImportGraph.Widget
