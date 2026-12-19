@@ -38,8 +38,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   it anyway or cancel it (see `precheck`). Applying an edit anyway never lets it overwrite a file.
 * Once an edit has been applied, clicking its link again asks the user to confirm applying it again.
   The server records that the edit was applied (`EditLinkData.applied`), so this holds in every
-  widget showing the link, including after the infoview is reloaded. A widget which has just
-  appeared still shows the link as not yet applied, until it is clicked.
+  widget showing the link, including after the infoview is reloaded. A widget asks the server
+  whether its link's edit has been applied when it is mounted (`editLinkAppliedViaServer`), e.g.
+  when the cursor comes back to its message, so that it shows the link as applied too.
 * While an edit is being computed and checked, the link offers to cancel it, with a request of its
   own (see `ImportGraph.CallCancellation`, which also compares this with prior art). The edit is
   then not sent, and a lazy edit's computation is interrupted. The widget keeps waiting for the
@@ -215,6 +216,14 @@ public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bo
   p.link.val.cancellation.cancel p.call
   return ServerTask.pure <| .ok true
 
+/-- Whether the edit of the link `link` has been applied (see `EditLinkData.applied`), for a widget
+which has just been mounted: the infoview mounts a message's widgets afresh whenever it shows the
+message again, e.g. when the cursor comes back to it, and the widget's own state starts afresh. -/
+@[server_rpc_method]
+public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
+    RequestM (RequestTask Bool) := do
+  return ServerTask.pure <| .ok (← link.val.applied.get)
+
 /--
 Props for the edit link widget.
 
@@ -284,6 +293,21 @@ export default function ({ link, display, icon, hoverText, reveal }) {
   // The ID of the call to `applyEditViaServer` being waited for, if any. The outcomes of other
   // calls, which the user stopped waiting for, are ignored.
   const call = React.useRef(null)
+
+  // When mounted, asks the server whether the edit has been applied already, from this or another
+  // widget showing the link. Changes nothing if the user has clicked in the meantime.
+  React.useEffect(() => {
+    let mounted = true
+    rs.call('ImportGraph.Widget.editLinkAppliedViaServer', link)
+      .then(applied => {
+        if (!mounted || !applied) return
+        const appliedState = { kind: 'applied', unsaved: [] }
+        lastApplied.current ??= appliedState
+        setState(current => current.kind === 'idle' ? appliedState : current)
+      })
+      .catch(e => console.warn('Lean widget ImportGraph.Widget.editLink failed to get status:', e))
+    return () => { mounted = false }
+  }, [rs, link])
 
   const apply = async force => {
     const id = newCallId()

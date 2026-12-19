@@ -49,8 +49,8 @@ over, delete that directory and restart this file. Expected outcomes:
 9. Text without a codicon: creates `plain.txt`. A check appears before the text once applied.
 10. Appends a comment to the end of this file, without asking: it is the current document. Click
     again: it asks "This edit has already been applied.", with `[apply anyway]` and `[cancel]`;
-    `[cancel]` returns to the check mark. Reload the infoview (or open it anew) and click again: it
-    still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
+    `[cancel]` returns to the check mark. Move the cursor away from the message and back, or reload
+    the infoview: the link still shows the check mark, and clicking it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
     again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
     Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
