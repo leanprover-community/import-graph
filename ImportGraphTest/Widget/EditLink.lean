@@ -57,6 +57,14 @@ info: [{"uri": "file:///d/c.txt",
   documentsToShow doc insertA #[]
     (.location { uri := "file:///d/c.txt", range := ⟨⟨1, 0⟩, ⟨1, 3⟩⟩ })
 
+-- The first change's inserted text, selected.
+/--
+info: [{"uri": "file:///d/a.txt",
+  "selection":
+  {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 1}}}]
+-/
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #[] (.firstEdit (selected := true))
+
 -- An edit without a location to show, as with `.none`.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
 #guard_msgs in #eval toJson <|
@@ -167,7 +175,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
 8. A `new-file` codicon alone, with the hover text "Create icon.txt": creates `icon.txt`. While
    pending and once applied, the codicon is replaced by a spinner and then a check.
-9. Text without a codicon: creates `plain.txt`. A check appears before the text once applied.
+9. Text without a codicon: creates `plain.txt`, and shows it with its contents selected
+   (`reveal := .firstEdit (selected := true)`). A check appears before the text once applied.
 10. Appends a comment to the end of this file, without asking: it is the current document. The
     cursor moves to the comment. Click again: it asks "This edit has already been applied.", with
     `[apply anyway]` and `[cancel]`; `[cancel]` returns to the check mark. Move the cursor away from
@@ -244,7 +253,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n") .iconOnly
       (icon := "new-file") (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
-      (.text "9. Create plain.txt" (hasIcon := false)),
+      (.text "9. Create plain.txt" (hasIcon := false)) (reveal := .firstEdit (selected := true)),
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
       "10. Append a comment to this file",
     ← lazyEditLink (display := "11. Insert the line count of existing.txt (lazy)") do
