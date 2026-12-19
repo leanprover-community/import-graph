@@ -673,8 +673,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "ed
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false) (codeAction? : Option EditCodeAction := none) :
-    CoreM MessageData := do
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false)
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
   let link ← EditLinkData.new edit label? notAppliedHint? reveal confirmCfg dependsOn
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText confirmInEditor
