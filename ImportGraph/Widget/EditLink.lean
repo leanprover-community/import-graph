@@ -230,7 +230,7 @@ with the reason as its description. It is refused if the editor cannot ask, or i
 text of files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
-  let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
+  let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (·.normEq doc.uri) doc.version
   if (versioned link.edit.toWorkspaceEdit).hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
