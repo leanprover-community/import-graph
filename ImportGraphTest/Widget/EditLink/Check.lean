@@ -125,7 +125,7 @@ meta def docWith (text : String) (dir : System.FilePath) : DocumentMeta :=
 
 /-- Takes a baseline for `edit dir`, depending also on `dependsOn dir`, with `before` as the text of
 the current document `Doc.lean`, runs `change dir`, and returns how what the edit depends on has
-changed, with `after` as the text of the current document. -/
+changed, with `after` as the text of the current document, as messages. -/
 meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (before after : String := "")
     (dependsOn : System.FilePath → Array (DocumentUri × EditDependence) := fun _ => #[]) :
@@ -135,7 +135,7 @@ meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
   let disk ← FileSnapshot.take (editDependencies edit)
   let baseline : Baseline := { document := FileMap.ofString before, disk }
   change dir
-  baseline.changeReasons (docWith after dir) edit
+  return (← baseline.changes (docWith after dir) edit).map (·.message)
 
 /-- An edit replacing the first line of the file at `uri`. -/
 meta def replaceFirstLineAt (uri : DocumentUri) : WorkspaceEdit where
@@ -244,9 +244,13 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   fun dir => IO.FS.writeFile (dir / "Doc.lean") "on disk\n"
 
 -- A document without a `file://` URI is checked by its text too.
-/-- info: #["`untitled:Untitled-1` has changed above line 2 since this link was made."] -/
+/--
+info: #[{ uri := "untitled:Untitled-1",
+    kind := ImportGraph.Widget.DependenceChangeKind.changed
+              (ImportGraph.Widget.EditDependence.upTo { line := 1, character := 0 }) }]
+-/
 #guard_msgs in #eval
-  ({ document := FileMap.ofString "a\n", disk := {} } : Baseline).changeReasons
+  ({ document := FileMap.ofString "a\n", disk := {} } : Baseline).changes
     (docAt "untitled:Untitled-1" "b\n") (replaceFirstLineAt "untitled:Untitled-1")
 
 /-! ## What an edit depends on -/
@@ -317,90 +321,96 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 /-! ## Deciding whether to send an edit -/
 
 /-- Takes a baseline for `edit dir`, with `Doc.lean` as the current document with text `doc`, runs
-`change dir`, and decides whether to send the edit. -/
+`change dir`, and prechecks the edit: whether it is refused, and otherwise what the user would be
+asked about, as `ask` selects. -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
-    (confirmUnseen := true) (status : AppliedStatus := .notApplied) (force := false) :
-    IO Precheck := do
+    (status : AppliedStatus := .notApplied) (ask : AskAbout := {}) : IO String := do
   let dir ← scratchDir
   let disk ← FileSnapshot.take (editDependencies (edit dir))
   let baseline : Baseline := { document := FileMap.ofString doc, disk }
   change dir
-  let opts := { confirmUnseen, applied := status, force }
-  precheck vscodeCaps (docWith doc dir) (edit dir) baseline opts
+  return match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
+    | .refuse reason => s!"refused: {reason}"
+    | .concerns found =>
+      let asked := found.filter ask
+      if asked.isEmpty then "nothing to ask" else s!"asks: {asked.message}"
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .createFile (System.Uri.pathToUri (dir / file)) "created\n"
 
-/-- info: ImportGraph.Widget.Precheck.send -/
+/-- info: "nothing to ask" -/
 #guard_msgs in #eval precheckAfter (createIn "new.txt")
 
 /--
-info: ImportGraph.Widget.Precheck.confirm
-  "If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+info: "asks: If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt")
 
-/-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (confirmUnseen := false)
+/-- info: "nothing to ask" -/
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (ask := { unseen := false })
 
 -- An insertion at the start of a file fits any unsaved changes to it.
-/-- info: ImportGraph.Widget.Precheck.send -/
+/-- info: "nothing to ask" -/
 #guard_msgs in #eval precheckAfter (insertInto "old.txt")
 
 /--
-info: ImportGraph.Widget.Precheck.confirm
-  "`old.txt` has changed above line 2 since this link was made. If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+info: "asks: `old.txt` has changed above line 2 since this link was made. If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
 
-/-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (force := true) fun dir =>
-  IO.FS.writeFile (dir / "old.txt") "new\n"
+/-- info: "asks: This edit has already been applied." -/
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+  (ask := { changes := false, unseen := false }) fun dir =>
+    IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- An edit applied before needs confirmation to be applied again, first of all.
 /--
-info: ImportGraph.Widget.Precheck.confirm
-  "This edit has already been applied. `old.txt` has changed above line 2 since this link was made."
+info: "asks: This edit has already been applied. `old.txt` has changed above line 2 since this link was made."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (status := .applied)
-  (confirmUnseen := false) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+  (ask := { unseen := false }) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- An edit chosen as a code action may not have been applied, if the editor asked to confirm it.
-/--
-info: ImportGraph.Widget.Precheck.confirm "This edit may already have been applied, as a code action."
--/
-#guard_msgs in #eval precheckAfter (insertInto "old.txt") (confirmUnseen := false)
+/-- info: "asks: This edit may already have been applied, as a code action." -/
+#guard_msgs in #eval precheckAfter (insertInto "old.txt")
   (status := .chosenAsCodeAction (mayBeCancelled := true))
 
--- Confirming does not let an edit overwrite a file.
-/-- info: ImportGraph.Widget.Precheck.refuse "`new.txt` already exists." -/
-#guard_msgs in #eval precheckAfter (createIn "new.txt") (force := true) fun dir =>
+-- Nothing lets an edit overwrite a file.
+/-- info: "refused: `new.txt` already exists." -/
+#guard_msgs in #eval precheckAfter (createIn "new.txt") fun dir =>
   IO.FS.writeFile (dir / "new.txt") "new\n"
 
 -- Edits to the current document need no confirmation, unless it has changed.
-/-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval precheckAfter (insertInto "Doc.lean") (doc := "a\n")
+/-- info: "nothing to ask" -/
+#guard_msgs in #eval precheckAfter (replaceFirstLine "Doc.lean") (doc := "a\n")
+
+-- As LSP numbers them: `Created` is 1, `Changed` 2 and `Deleted` 3.
+/-- info: #[1, 3, 2] -/
+#guard_msgs in #eval #[DependenceChangeKind.created, .deleted, .changed .none].map
+  (toJson ·.toFileChangeType)
 
 /-! ## Edits computed when the link is clicked -/
 
-/-- Decides whether to send `edit dir`, computed only when the link is clicked against the current
-document as it was with text `before`, when it now has text `after`. -/
+/-- Prechecks `edit dir`, computed only when the link is clicked against the current document as it
+was with text `before`, when it now has text `after`: what the user would be asked about. -/
 meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
-    IO Precheck := do
+    IO String := do
   let dir ← scratchDir
-  precheck vscodeCaps (docWith after dir) (edit dir) (some { document := FileMap.ofString before })
+  let found ← precheck vscodeCaps (docWith after dir) (edit dir)
+    (some { document := FileMap.ofString before }) (applied := .notApplied)
+  return match found with
+    | .refuse reason => s!"refused: {reason}"
+    | .concerns found => if found.isEmpty then "nothing to ask" else s!"asks: {found.message}"
 
 -- An edit which does not touch the current document does not depend on it.
-/-- info: ImportGraph.Widget.Precheck.send -/
+/-- info: "nothing to ask" -/
 #guard_msgs in #eval precheckDocument (createIn "new.txt") "a\n" "b\n"
 
 -- An edit replacing its first line depends only on that line.
-/-- info: ImportGraph.Widget.Precheck.send -/
+/-- info: "nothing to ask" -/
 #guard_msgs in #eval precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "a\nchanged\n"
 
-/--
-info: ImportGraph.Widget.Precheck.confirm "`Doc.lean` has changed above line 2 since this link was made."
--/
+/-- info: "asks: `Doc.lean` has changed above line 2 since this link was made." -/
 #guard_msgs in #eval precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "changed\nb\n"

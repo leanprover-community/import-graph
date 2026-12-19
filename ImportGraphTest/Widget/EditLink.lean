@@ -76,7 +76,7 @@ meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied) 
   let applied ← IO.mkRef status
   let cancellation ← CallCancellation.new
   return { source, label? := none, reveal := .none, baseline? := some baseline,
-           notAppliedHint := "", confirmUnseen := true, cancellation, applied }
+           notAppliedHint := "", askAbout := {}, cancellation, applied }
 
 /-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
@@ -161,8 +161,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
    has been created since this link was made." (if link 1 was clicked). An insertion at the top of
    a file fits any unsaved changes to it, so it asks nothing else.
-5. Inserts a line at the top of `new.txt` without asking (`checkUpToDate := false`,
-   `confirmUnseen := false`).
+5. Inserts a line at the top of `new.txt` without asking
+   (`askAbout := { changes := false, unseen := false }`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was cancelled." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
@@ -226,7 +226,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 16 below).
   let link16 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
-    (confirmUnseen := false)
+    (askAbout := { unseen := false })
   let preview16 ← link16.widget (.text "[…]" (hasIcon := false))
     (hoverText := "Show the edit before applying it") (confirmInEditor := true)
   let msgs := [
@@ -234,11 +234,11 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
     ← editLink (replaceFirstLine existingTxt) "3. Replace the first line of existing.txt",
     ← editLink (insert newTxt) "4. Insert into new.txt",
-    ← editLink (insert newTxt) "5. Insert into new.txt (unchecked)" (checkUpToDate := false)
-      (confirmUnseen := false),
+    ← editLink (insert newTxt) "5. Insert into new.txt (unchecked)"
+      (askAbout := { changes := false, unseen := false }),
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
-      "6. Insert into new.txt (unchecked, VS Code confirms)" (checkUpToDate := false)
-      (confirmUnseen := false),
+      "6. Insert into new.txt (unchecked, VS Code confirms)"
+      (askAbout := { changes := false, unseen := false }),
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
       "7. Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),
