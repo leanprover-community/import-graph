@@ -101,7 +101,7 @@ namespace EditDependence
 
 /-- Nothing in the text of the file, only whether it exists: the text before its start. E.g. an
 insertion at the start of a file depends on nothing else. -/
-protected def none : EditDependence := .upTo ⟨0, 0⟩
+def none : EditDependence := .upTo ⟨0, 0⟩
 
 /-- Whether `dependence` is on nothing in the text of the file, only on whether it exists (see
 `EditDependence.none`). -/
