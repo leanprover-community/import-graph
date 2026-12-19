@@ -311,7 +311,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
 where
   /-- Checks the edit `edit` of `link`, as above. -/
   check (edit : CheckableWorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
-    let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
+    let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (·.normEq doc.uri) doc.version
     if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
