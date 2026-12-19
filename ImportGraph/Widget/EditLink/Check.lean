@@ -95,10 +95,20 @@ inductive EditDependence where
 
 namespace EditDependence
 
-instance : Max EditDependence where
-  max
-    | .upTo pos, .upTo pos' => .upTo (if compare pos pos' == .lt then pos' else pos)
-    | _, _ => .whole
+def cmp : EditDependence → EditDependence → Ordering
+  | .upTo pos₁, .upTo pos₂ => compare pos₁ pos₂
+  | .whole, .upTo _ => .gt
+  | .upTo _, .whole => .lt
+  | .whole, .whole => .eq
+
+@[inline] def le (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLE
+@[inline] def lt (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLT
+
+def max : EditDependence → EditDependence → EditDependence
+  | .upTo pos₁, .upTo pos₂ => .upTo (if pos₁ ≤ pos₂ then pos₂ else pos₁)
+  | _, _ => .whole
+
+instance : Max EditDependence := ⟨max⟩
 
 /-- The text in `text` which `dependence` is on.
 
@@ -273,7 +283,7 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
 edits to without creating them. Neither the server nor the widget can see unsaved changes to them in
 the editor. -/
 def unseenFiles (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
-  let normalized (uris : Std.TreeSet Lsp.DocumentUri) :=
+  letI normalized (uris : Std.TreeSet Lsp.DocumentUri) :=
     uris.foldl (init := (∅ : Std.TreeSet Lsp.DocumentUri)) (·.insert ·.normalize)
   let created := normalized edit.createdFiles
   (normalized edit.textEditedFiles).toArray.filterMap fun uri => do

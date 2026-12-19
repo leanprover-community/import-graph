@@ -5,13 +5,18 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public meta import ImportGraph.Widget.LinkDisplay
+public meta import Lean.Widget.UserWidget
 
 /-!
 # A "copy to clipboard" infoview widget
 
-`copyToClipboard` creates a `MessageData` widget that copies a string to the clipboard when
-clicked. It is displayed as a `LinkDisplay`: a clickable codicon, clickable text, or both.
+`copyToClipboard` creates a `MessageData` widget that copies a string to the
+clipboard when clicked. This may be rendered as some combination of a clickable "copy" codicon and
+clickable text. See `copyToClipboard` and `CopyDisplay` for details.
+
+Note: we use `CopyDisplay` instead of e.g. an `Option String` for text and a top-level
+`hasIcon := Bool` for readability and to avoid situations where the user may remove both the icon
+and the text accidentally.
 -/
 
 open Lean Server
@@ -23,32 +28,33 @@ namespace ImportGraph.Widget
 /--
 Props for the copy widget.
 
-* `display`: how the widget is displayed.
-* `icon`: the codicon shown while idle.
-* `hoverText`: the text shown on hover while idle.
+* `display`: if `some s`, render `s` as the label of a clickable link; if `none`,
+  render just a copy icon.
 * `copyText`: the string written to the clipboard on click.
+* `hasIcon`: whether to show the copy/check codicon. Only consulted when `display`
+  is `some`.
 -/
 structure CopyProps where
-  display : LinkDisplay
-  icon : String
-  hoverText : String
+  display  : Option String := none
   copyText : String
+  hasIcon  : Bool := true
   deriving Server.RpcEncodable
 
-/-- The copy-to-clipboard widget. Renders `display` as a link which copies `copyText` when
-clicked, following the conventions in `ImportGraph.Widget.LinkDisplay`. -/
+/-- The copy-to-clipboard widget. Renders a blue link (if `display := some s`) and/or a clickable
+codicon button. Clicking either the text or the icon copies `copyText`. -/
 @[widget_module]
 def Copy : Widget.Module where javascript := r#"
 import * as React from 'react'
 const h = React.createElement
 
-export default function ({ display, icon, hoverText, copyText }) {
-  const states = {
-    idle:   { iconName: icon,    title: hoverText },
-    copied: { iconName: 'check', title: 'Copied!',    linger: 1000 },
-    failed: { iconName: 'error', title: 'Copy failed; see console', linger: 3000,
-      color: 'var(--vscode-errorForeground)' },
-  }
+const states = {
+  idle:   { iconName: 'copy',  title: 'Copy to clipboard' },
+  copied: { iconName: 'check', title: 'Copied!',    linger: 1000 },
+  failed: { iconName: 'error', title: 'Copy failed; see console', linger: 3000,
+    color: 'var(--vscode-errorForeground)' },
+}
+
+export default function ({ display, copyText, hasIcon }) {
   const [status, setStatus] = React.useState('idle')
   const timer = React.useRef(null)
 
@@ -76,37 +82,70 @@ export default function ({ display, icon, hoverText, copyText }) {
   React.useEffect(() => () => clearTimeout(timer.current), [])
 
   const { iconName, title, color } = states[status]
-  const iconClass = 'font-codicon codicon codicon-' + iconName
+
+  const icon = 'codicon codicon-' + iconName
   const style = color ? { color } : undefined
 
-  // Icon-only: the codicon is the link.
-  if (display === 'iconOnly')
-    return h('a', { onClick, title, style, className: 'link pointer dim ' + iconClass })
+  // Icon-only: the codicon is the button.
+  if (display == null)
+    return h('a', { onClick, title, style, className: 'link pointer dim ' + icon })
 
-  // Link text, preceded by the codicon if asked for, or if there is a status to show.
-  const showIcon = display.hasIcon || status !== 'idle'
+  // Show the (x) to grab attention if we failed.
+  const showIcon = hasIcon || status === 'failed'
+
+  // Link text, optionally preceded by the codicon.
   return h('a', { onClick, title, style, className: 'link pointer dim' },
-    showIcon && h('span', { className: iconClass }),
+    showIcon && h('span', { className: 'font-codicon ' + icon }),
     showIcon && ' ',
-    display.text)
+    display)
 }
 "#
 
-/-- Builds a `MessageData` widget which copies `copyText` to the clipboard when clicked.
+/--
+How `copyToClipboard` is displayed in the infoview. May be:
 
-* `display` is how the widget is displayed (see `LinkDisplay`): by default, just a codicon. A
-  `String` is displayed as text preceded by the codicon.
-* `icon` is the codicon shown while idle: by default, `copy`. It turns into a check once the text
-  has been copied.
-* `hoverText` is the text shown on hover while idle: by default, "Copy to clipboard".
+* `.iconOnly` to just display the "copy" codicon
+* `.text s (hasIcon := true)` to display `s : String` (with or without a preceding codicon)
+* `.copiedText (hasIcon := true)` to display the copied text (with or without a preceding codicon)
+
+Everything displayed is clickable.
+-/
+inductive CopyDisplay where
+| /-- Displays some string with or without a preceding codicon.
+
+  Note that this only needs to be used if `hasIcon := false`. Otherwise, you may take advantage of
+  the coercion from `String` to `CopyDisplay`. -/
+  text (s : String) (hasIcon := true)
+| /-- Displays just a "copy" codicon. This turns into a check when clicked. -/
+  iconOnly
+| /-- Displays whatever text is to be copied, with or without a preceding codicon. -/
+  copiedText (hasIcon := true)
+
+instance : Coe String CopyDisplay where
+  coe s := .text s
+
+/-- Build a `MessageData` widget that, when clicked, copies `copyText` to the clipboard.
+
+By default, this is simply a clickable "copy" codicon, but text may be provided through the
+`display` argument. Specifically:
+
+* `display := .iconOnly` (the default) renders just a clickable "copy" codicon.
+* `display := .text s (hasIcon := true)` or equivalently `display := (s : String)` (in the
+  `hasIcon := true` case) displays `s : String` (with or without a preceding codicon)
+* `display := .copiedText (hasIcon := true)` displays the copied text (with or without a preceding
+  codicon)
 
 Use as e.g. `let msg ← copyToClipboard "text to be copied" (display := "(click to copy!)")`. -/
-def copyToClipboard (copyText : String) (display : LinkDisplay := .iconOnly)
-    (icon := "copy") (hoverText := "Copy to clipboard") : CoreM MessageData := do
-  let props : CopyProps := { display, icon, hoverText, copyText }
+def copyToClipboard (copyText : String) (display : CopyDisplay := .iconOnly) :
+    CoreM MessageData := do
+  let (display, hasIcon) := match display with
+    | .iconOnly => (none, true)
+    | .copiedText hasIcon => (copyText, hasIcon)
+    | .text s hasIcon => (s, hasIcon)
+  let props : CopyProps := { display, copyText, hasIcon }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash Copy.javascriptHash <| Server.RpcEncodable.rpcEncode props)
-    m!"[click-to-copy]{if let some text := display.text? then m!" {text}\n" else m!" "}\
+    m!"[click-to-copy]{if let some display := display then m!" {display}\n" else m!" "}\
       {m!"(Will copy:{indentD copyText})"}"
 
 end ImportGraph.Widget
