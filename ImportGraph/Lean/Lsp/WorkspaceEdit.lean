@@ -81,6 +81,12 @@ def toDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
       changes? := none
       documentChanges? := some documentChanges }
 
+/-- All the changes of `edit`, as `DocumentChange`s: its `documentChanges?`, followed by its
+`changes?` as unversioned `TextDocumentEdit`s (see `toDocumentChanges`). The queries below read an
+edit through this, so that each handles one way of writing a change, not two. -/
+def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
+  edit.toDocumentChanges.documentChanges?.getD #[]
+
 /-- Annotates every change in `edit` with the change annotation `id`, which is given the `label`,
 `needsConfirmation` flag and `description?`. Overwrites any existing annotations of the changes.
 
@@ -152,25 +158,23 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
 /-- The files which `edit` creates without overwriting them, i.e. which the editor refuses to create
 if they already exist. -/
 def nonOverwritingCreates (edit : WorkspaceEdit) : Array DocumentUri :=
-  (edit.documentChanges?.getD #[]).filterMap fun
+  edit.allDocumentChanges.filterMap fun
     | .create c => if c.options?.any (fun o => o.overwrite || o.ignoreIfExists) then none else c.uri
     | _ => none
 
 /-- The files which `edit` touches, without duplicates: every file it edits, creates or deletes, and
 both the old and new names of every file it renames. -/
 def touchedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  let fromDocumentChanges := (edit.documentChanges?.getD #[]).flatMap fun
+  let all := edit.allDocumentChanges.flatMap fun
     | .edit e => #[e.textDocument.uri]
     | .create c => #[c.uri]
     | .rename r => #[r.oldUri, r.newUri]
     | .delete d => #[d.uri]
-  let all := edit.changes?.elim fromDocumentChanges fun changes =>
-    changes.foldl (init := fromDocumentChanges) fun acc uri _ => acc.push uri
   all.toList.eraseDups.toArray
 
 /-- The files which `edit` creates, with or without overwriting them. -/
 def createdFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  (edit.documentChanges?.getD #[]).filterMap fun
+  edit.allDocumentChanges.filterMap fun
     | .create c => some c.uri
     | _ => none
 
@@ -180,12 +184,9 @@ def _root_.Lean.Lsp.TextEdit.isTrivial (e : TextEdit) : Bool :=
 
 /-- The nontrivial text edits of `edit`, each with the URI of the file it edits. -/
 def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
-  let fromDocumentChanges := (edit.documentChanges?.getD #[]).flatMap fun
-    | .edit e => e.edits.map (e.textDocument.uri, ·)
+  edit.allDocumentChanges.flatMap fun
+    | .edit e => e.edits.filterMap fun te => if te.isTrivial then none else (e.textDocument.uri, te)
     | _ => #[]
-  let all := edit.changes?.elim fromDocumentChanges fun changes =>
-    changes.foldl (init := fromDocumentChanges) fun acc uri edits => acc ++ edits.map (uri, ·)
-  all.filter (!·.2.isTrivial)
 
 /-- The files whose text `edit` changes, without duplicates: those with a nontrivial text edit. -/
 def textEditedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
@@ -200,7 +201,7 @@ def lastEditedLines (edit : WorkspaceEdit) : Array (DocumentUri × Nat) :=
 
 /-- The files which `edit` creates, renames (by either name) or deletes, without duplicates. -/
 def resourceOperationFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  let all := (edit.documentChanges?.getD #[]).flatMap fun
+  let all := edit.allDocumentChanges.flatMap fun
     | .create c => #[c.uri]
     | .rename r => #[r.oldUri, r.newUri]
     | .delete d => #[d.uri]
