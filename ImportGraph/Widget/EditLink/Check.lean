@@ -26,7 +26,7 @@ them.) So the current document and the other files an edit touches are checked d
   arrive (see `Lean.Lsp.WorkspaceEdit.withVersion`).
 * Other files are checked on disk. Unsaved changes to them cannot be seen, and an edit which depends
   on their text may not fit them. So by default the user is asked to confirm such edits (see
-  `unseenFiles`).
+  `savedTextFiles`).
 * An edit to a file which is not open in the editor may leave its changes unsaved.
   (vscode-languageclient applies the edit with `workspace.applyEdit`, without marking it as a
   refactoring, and VS Code saves only the files of refactorings.) Comparing snapshots of the other
@@ -40,8 +40,8 @@ by comparing their URIs with the document's (see `ImportGraph.Lean.Lsp.DocumentU
 
 `precheck` refuses an edit which the editor cannot apply as intended, or which would create a file
 which already exists. Otherwise, it asks the user to confirm an edit if the part of a file which it
-depends on has changed since the link was made (see `Baseline`), or if it depends on the existing
-text of files other than the current document, which may have unsaved changes (see `unseenFiles`).
+depends on has changed since the link was made (see `Baseline`), or if it depends on the saved text
+of files, which may differ from the editor's copies (see `savedTextFiles`).
 
 What an edit depends on in a file (see `EditDependence` and `editDependencies`) is the whole file
 if the edit creates, renames or deletes it. If the edit only changes its text, it is the text before
@@ -57,7 +57,7 @@ A file can be named by URIs which escape its path differently: the editor spells
 document's URI its own way, while a metaprogram typically builds an edit's URIs with
 `System.Uri.pathToUri`. So URIs are normalized (see `ImportGraph.Lean.Lsp.DocumentUri.normalize`)
 before they are compared (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`) or used as keys, as by
-`editDependencies` and `unseenFiles`. The edit sent to the editor keeps the URIs it was given.
+`editDependencies` and `savedTextFiles`. The edit sent to the editor keeps the URIs it was given.
 
 Normalizing does not resolve `.` or `..` segments or symbolic links, so the URIs of two different
 paths to the same file still differ. That does not happen between the URI of the document and the
@@ -355,11 +355,12 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
   let names := ", ".intercalate (existing.map fileDisplayName).toList
   return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
 
-/-- The files other than the document `doc` on whose existing text `edit` depends (see
-`textDependencies`), by their normalized URIs. Neither the server nor the widget can see unsaved
-changes to them in the editor, which `edit` may not fit. (They exist only if the file is open.)
+/-- The files on whose saved text `edit` depends, by their normalized URIs: those other than the
+document `doc` on whose existing text `edit` depends (see `textDependencies`). The server knows the
+text of a file other than `doc` only as saved on disk, and neither it nor the widget can see the
+editor's copy, whose unsaved changes, if it has any, `edit` may not fit.
 
-For a file other than `doc`, by what `edit` does to it, it is in `unseenFiles`
+For a file other than `doc`, by what `edit` does to it, it is in `savedTextFiles`
 
 * if `edit` edits its text other than by inserting at its start, or `edit.dependsOn` names its text
   beyond its start;
@@ -372,10 +373,10 @@ For a file other than `doc`, by what `edit` does to it, it is in `unseenFiles`
   file renamed;
 * not if `edit` renames or deletes it without editing its text: nothing relies on its text.
 
-This holds whether or not it has a `file://` URI: one which does not, e.g. another untitled
-document, has no text but the editor's, which the server never sees. The document `doc` is never
-in `unseenFiles`, since the server sees its text. -/
-def unseenFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) : Array Lsp.DocumentUri :=
+This holds whether or not it has a `file://` URI. One which does not, e.g. another untitled
+document, has no saved text: the server knows none of its text. The document `doc` is never
+in `savedTextFiles`, since the server sees its text. -/
+def savedTextFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) : Array Lsp.DocumentUri :=
   (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
     if dependence.isNone || uri.normEq doc.uri then uris else uris.push uri
 
@@ -385,43 +386,44 @@ structure Concerns where
   /-- Whether the edit has already been applied from the same link. -/
   alreadyApplied : Bool := false
   /-- How what the edit depends on has changed since its link was made (see `Baseline.changes`). -/
-  changes : Array DependencyChange := #[]
-  /-- The files whose unsaved changes in the editor the edit may not fit (see `unseenFiles`). -/
-  unseen : Array Lsp.DocumentUri := #[]
+  dependencyChanges : Array DependencyChange := #[]
+  /-- The files on whose saved text the edit depends, which may differ from the editor's copies (see
+  `savedTextFiles`). -/
+  savedTextFiles : Array Lsp.DocumentUri := #[]
   deriving Inhabited, BEq, Repr
 
-/-- Which `Concerns` the user is asked to confirm an edit despite, before it is sent: one field
-for each. -/
+/-- When the user is asked to confirm an edit before it is sent, on account of its `Concerns`: one
+field for each kind of concern. -/
 structure ConfirmConfig where
-  /-- Whether to ask for confirmation before applying an edit again from the same link. -/
-  alreadyApplied : Bool := true
-  /-- Whether to ask for confirmation if what the edit depends on has changed since its link was
-  made. -/
-  changes : Bool := true
-  /-- Whether to ask for confirmation if the edit depends on the text of files whose unsaved
-  changes cannot be seen. -/
-  unseen : Bool := true
+  /-- Whether to ask if the edit has already been applied from the same link. -/
+  ifAlreadyApplied : Bool := true
+  /-- Whether to ask if what the edit depends on has changed since its link was made. -/
+  ifDependenciesChanged : Bool := true
+  /-- Whether to ask if the edit depends on the saved text of a file, which may differ from the
+  editor's copy (see `savedTextFiles`). -/
+  ifDependsOnSavedText : Bool := true
   deriving Inhabited, BEq, Repr
 
 namespace Concerns
 
 /-- Whether there are no concerns. -/
 def isEmpty (c : Concerns) : Bool :=
-  !c.alreadyApplied && c.changes.isEmpty && c.unseen.isEmpty
+  !c.alreadyApplied && c.dependencyChanges.isEmpty && c.savedTextFiles.isEmpty
 
 /-- The concerns of `c` which `cfg` says to confirm the edit despite. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
-  alreadyApplied := cfg.alreadyApplied && c.alreadyApplied
-  changes := if cfg.changes then c.changes else #[]
-  unseen := if cfg.unseen then c.unseen else #[]
+  alreadyApplied := cfg.ifAlreadyApplied && c.alreadyApplied
+  dependencyChanges := if cfg.ifDependenciesChanged then c.dependencyChanges else #[]
+  savedTextFiles := if cfg.ifDependsOnSavedText then c.savedTextFiles else #[]
 
 /-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
 def message (c : Concerns) : String := Id.run do
   let mut sentences := if c.alreadyApplied then #["This edit has already been applied."] else #[]
-  sentences := sentences ++ c.changes.map (·.message)
-  unless c.unseen.isEmpty do
-    let names := ", ".intercalate (c.unseen.map uriDisplayName).toList
-    sentences := sentences.push s!"If {names} {if c.unseen.size == 1 then "has" else "have"} \
+  sentences := sentences ++ c.dependencyChanges.map (·.message)
+  let files := c.savedTextFiles
+  unless files.isEmpty do
+    let names := ", ".intercalate (files.map uriDisplayName).toList
+    sentences := sentences.push s!"If {names} {if files.size == 1 then "has" else "have"} \
       unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
   return " ".intercalate sentences.toList
 
@@ -444,7 +446,7 @@ overwriting it which already exists. Otherwise, its concerns are
 * whether it has already been applied, as `alreadyApplied` says,
 * how what it depends on has changed since `baseline?` was taken, if it is given (see
   `Baseline.changes`), and
-* the files other than `doc` on whose existing text it depends (see `unseenFiles`).
+* the files other than `doc` on whose existing text it depends (see `savedTextFiles`).
 
 Which of them the user is asked to confirm the edit despite, and whether the user has already
 confirmed it, is for the caller to decide. -/
@@ -452,8 +454,8 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
     (baseline? : Option Baseline) (alreadyApplied : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   if let some reason ← existingCreatesReason? edit.toWorkspaceEdit then return .refuse reason
-  let changes ← baseline?.elim (pure #[]) (·.changes doc edit)
-  return .concerns { alreadyApplied, changes, unseen := unseenFiles doc edit }
+  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc edit)
+  return .concerns { alreadyApplied, dependencyChanges, savedTextFiles := savedTextFiles doc edit }
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
 does not say (VS Code never does), and `edit` creates no file which now exists (see
