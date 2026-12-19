@@ -246,7 +246,7 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 -- A document without a `file://` URI is checked by its text too.
 /--
 info: #[{ uri := "untitled:Untitled-1",
-    kind := ImportGraph.Widget.DependenceChangeKind.changed
+    kind := ImportGraph.Widget.DependencyChangeKind.changed
               (ImportGraph.Widget.EditDependence.upTo { line := 1, character := 0 }) }]
 -/
 #guard_msgs in #eval
@@ -388,5 +388,5 @@ info: "asks: This edit has already been applied. `old.txt` has changed above lin
 
 -- As LSP numbers them: `Created` is 1, `Changed` 2 and `Deleted` 3.
 /-- info: #[1, 3, 2] -/
-#guard_msgs in #eval #[DependenceChangeKind.created, .deleted, .changed .none].map
+#guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .none].map
   (toJson ·.toFileChangeType)
