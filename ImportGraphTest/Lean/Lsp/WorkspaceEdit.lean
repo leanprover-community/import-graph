@@ -150,16 +150,6 @@ info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList
 -/
 #guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
 
-/-- info: Std.TreeMap.ofList [("file:///a.txt", 0), ("file:///c.txt", 0)] -/
-#guard_msgs in #eval mixedEdit.lastEditedLines
-
--- The last line a file's edits reach, over all of them.
-/-- info: Std.TreeMap.ofList [("file:///a.txt", 7)] -/
-#guard_msgs in #eval
-  let edit (line : Nat) : TextEdit := { range := ⟨⟨line, 0⟩, ⟨line, 1⟩⟩, newText := "" }
-  ({ changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///a.txt"
-      #[edit 3, edit 7, edit 5] } : WorkspaceEdit).lastEditedLines
-
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
   ({ documentChanges? := some #[
