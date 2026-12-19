@@ -383,8 +383,8 @@ of them asks for confirmation (see `EditLinkData.applied`).
     clicked (see `Baseline` and `editDependencies`). For the current document, this is the Lean
     server's copy, which includes unsaved changes; for other files, it is the file on disk. Without
     it, the files are not read when the link is made;
-  * `ifDependsOnSavedText`: the edit depends on the saved text of files, which may differ from the
-    editor's copies (see `savedTextFiles`).
+  * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
+    editor buffer, if there is one, may differ from (see `diskTextDependencies`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 

@@ -43,7 +43,7 @@ meta def elsewhere : DocumentMeta :=
 
 /-! ## Files whose unsaved changes cannot be seen
 
-One case for each case of `savedTextFiles`'s documentation, in order. -/
+One case for each case of `diskTextDependencies`'s documentation, in order. -/
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
@@ -55,59 +55,62 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 -- Edits to text, or `dependsOn` text, beyond the start.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval savedTextFiles elsewhere (insertLineAt "file:///a.txt" 1)
+#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 1)
 
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval savedTextFiles elsewhere { dependsOn := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+#guard_msgs in #eval
+  diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
 
 -- Insertions at the start, and `dependsOn` only the start.
 /-- info: #[] -/
-#guard_msgs in #eval savedTextFiles elsewhere (insertLineAt "file:///a.txt" 0)
+#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
-#guard_msgs in #eval savedTextFiles elsewhere { dependsOn := #[("file:///a.txt", .none)] }
+#guard_msgs in #eval diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .none)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  savedTextFiles elsewhere
+  diskTextDependencies elsewhere
     (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
 
 /-- info: #[] -/
-#guard_msgs in #eval savedTextFiles elsewhere
+#guard_msgs in #eval diskTextDependencies elsewhere
   (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
     insertLineAt "file:///a.txt" 1)
 
 -- Creating a file unless it exists, then editing it.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval savedTextFiles elsewhere
+#guard_msgs in #eval diskTextDependencies elsewhere
   (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
 
 -- Renaming a file, then editing it under its new name.
 /-- info: #["file:///b.txt"] -/
-#guard_msgs in #eval savedTextFiles elsewhere
+#guard_msgs in #eval diskTextDependencies elsewhere
   (({ documentChanges? := some #[
       .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
     insertLineAt "file:///b.txt" 1)
 
 -- Renaming or deleting a file without editing its text.
 /-- info: #[] -/
-#guard_msgs in #eval savedTextFiles elsewhere
+#guard_msgs in #eval diskTextDependencies elsewhere
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
       .delete { uri := "file:///c.txt" }] }
 
 -- A document without a `file://` URI.
 /-- info: #["untitled:Untitled-2"] -/
-#guard_msgs in #eval savedTextFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
+#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "untitled:Untitled-2" 1)
 
 -- Never the current document, whatever URI names it.
 /-- info: #[] -/
-#guard_msgs in #eval savedTextFiles (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
+#guard_msgs in #eval
+  diskTextDependencies (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
 
 -- A file named by several URIs appears once.
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  savedTextFiles elsewhere (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
+  diskTextDependencies elsewhere
+    (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
 
@@ -349,7 +352,7 @@ info: "asks: If `old.txt` has unsaved changes in the editor, this edit may not f
 
 /-- info: "nothing to ask" -/
 #guard_msgs in #eval
-  precheckAfter (replaceFirstLine "old.txt") (confirmCfg := { ifDependsOnSavedText := false })
+  precheckAfter (replaceFirstLine "old.txt") (confirmCfg := { ifDependsOnDiskText := false })
 
 -- An insertion at the start of a file fits any unsaved changes to it.
 /-- info: "nothing to ask" -/
@@ -363,7 +366,7 @@ info: "asks: `old.txt` has changed above line 2 since this link was made. If `ol
 
 /-- info: "asks: This edit has already been applied." -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
-  (confirmCfg := { ifDependenciesChanged := false, ifDependsOnSavedText := false }) fun dir =>
+  (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }) fun dir =>
     IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- An edit applied before needs confirmation to be applied again, first of all.
@@ -371,7 +374,8 @@ info: "asks: `old.txt` has changed above line 2 since this link was made. If `ol
 info: "asks: This edit has already been applied. `old.txt` has changed above line 2 since this link was made."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
-  (confirmCfg := { ifDependsOnSavedText := false }) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+  (confirmCfg := { ifDependsOnDiskText := false }) fun dir =>
+    IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- Nothing lets an edit overwrite a file.
 /-- info: "refused: `new.txt` already exists." -/
