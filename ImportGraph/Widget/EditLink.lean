@@ -41,7 +41,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   whether its link's edit has been applied when it is mounted (`editLinkAppliedViaServer`), e.g.
   when the cursor comes back to its message, so that it shows the link as applied too.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
-  it. (VS Code shows a preview of the change against the editor's copies of the files.)
+  it. (VS Code shows a preview of the change against the editor's copies of the files.) A widget
+  can instead ask for this whenever it is clicked (`confirmInEditor`), so that of several widgets
+  for the same link, some can and some cannot (see `EditLinkData.widget`).
 
 VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses the reason from
 the edit itself; see `guessNotAppliedReason?`.
@@ -49,7 +51,7 @@ the edit itself; see `guessNotAppliedReason?`.
 ## Code actions
 
 An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
-`EditCodeAction`). The edit is checked with `precheck` when the user chooses the code action, as it
+`EditLinkData.codeAction`). The edit is checked with `precheck` when the user chooses the code action, as it
 would be when the link is clicked (see `codeActionEdit`). The editor then applies the edit itself,
 which leaves some things out:
 
@@ -141,10 +143,14 @@ structure ApplyEditParams where
   link : WithRpcRef EditLinkData
   /-- Whether to send the edit without asking for confirmation (see `precheck`). -/
   force : Bool := false
+  /-- Whether the editor should ask the user to confirm the edit before applying it (see
+  `EditLinkData.widget`). -/
+  confirmInEditor : Bool := false
   deriving RpcEncodable
 
 /-- Checks the edit of an edit link with `precheck`, and if it passes, asks the editor to apply it
-by sending it a `workspace/applyEdit` request.
+by sending it a `workspace/applyEdit` request. If `p.confirmInEditor`, the edit is marked with
+`Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -156,13 +162,17 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
+  let edit : CheckableWorkspaceEdit := if p.confirmInEditor then
+      let label := link.label?.getD "Apply edit"
+      { link.edit with toWorkspaceEdit := link.edit.requireConfirmation label }
+    else link.edit
   let status ← link.applied.get
   let opts := { confirmUnseen := link.confirmUnseen, applied := status, force := p.force }
-  match ← precheck caps doc link.edit link.baseline? opts with
+  match ← precheck caps doc edit link.baseline? opts with
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send =>
-  let edit := link.edit.withVersion (isDocumentUri doc) doc.version
+  let edit := edit.withVersion (isDocumentUri doc) doc.version
   -- To tell which of the other files whose text the edit changes it leaves unsaved.
   let others := edit.textEditedFiles.filter (!isDocumentUri doc ·)
   let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
@@ -278,12 +288,14 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
+* `confirmInEditor`: whether the editor should ask the user to confirm the edit before applying it.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : LinkDisplay
   icon : String
   hoverText : String
+  confirmInEditor : Bool
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
@@ -304,7 +316,7 @@ const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
 
-export default function ({ link, display, icon, hoverText }) {
+export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -345,7 +357,8 @@ export default function ({ link, display, icon, hoverText }) {
     setState({ kind: 'pending' })
     let outcome
     try {
-      outcome = await rs.call('ImportGraph.Widget.applyEditViaServer', { link, force })
+      outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
+        { link, force, confirmInEditor })
     } catch (e) {
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
@@ -398,24 +411,12 @@ export default function ({ link, display, icon, hoverText }) {
 }
 "#
 
-/-- Builds the edit link widget for `link`; see `editLink`. -/
-def mkEditLink (link : EditLinkData) (display : LinkDisplay) (icon hoverText : String) :
-    CoreM MessageData := do
-  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText }
-  return .ofWidget
-    (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
-      Server.RpcEncodable.rpcEncode props)
-    m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
+/-- The data of an edit link for `edit`, for one or more widgets (see `EditLinkData.widget`), which
+then share it: in particular, once the edit has been applied from one of them, applying it from any
+of them asks for confirmation (see `EditLinkData.applied`).
 
-/-- Builds a `MessageData` widget which applies `edit` when clicked, and then shows whether the
-editor applied it.
-
-* `display` is how the link is displayed (see `LinkDisplay`). A `String` is displayed as text
-  preceded by the codicon.
-* `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
-  has been applied.
-* `hoverText` is the text shown on hover while idle: by default, "Apply edit".
-* `label?` labels the edit in the editor's undo stack.
+* `label?` labels the edit in the editor's undo stack, and in its confirmation (see
+  `EditLinkData.widget`).
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
@@ -430,17 +431,13 @@ editor applied it.
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
-* If `codeAction?` is given, the edit is also offered as a code action, at the syntax it gives (see
-  `EditCodeAction` and `editLinkCodeActions`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits. -/
-def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (label? : Option String := none)
+def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true)
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
-    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
   let baseline? ← if checkUpToDate then
     let disk ← FileSnapshot.take (editDependencies edit)
@@ -448,10 +445,47 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
-  let link := { edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen, applied }
-  if let some { ref, title } := codeAction? then
-    let info : EditCodeActionInfo := { link, title }
-    Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
-  mkEditLink link display icon hoverText
+  return { edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen, applied }
+
+/-- Offers the edit of `link` as a code action titled `title`, at the syntax `ref`: whenever the
+cursor or selection is on one of its lines (see `editLinkCodeActions`). -/
+def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String) : CoreM Unit := do
+  let info : EditCodeActionInfo := { link, title }
+  Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
+
+/-- Builds a `MessageData` widget which applies the edit of `link` when clicked, and then shows
+whether the editor applied it. Several widgets can be built for the same `link`, e.g. with
+different values of `confirmInEditor`.
+
+* `display` is how the link is displayed (see `LinkDisplay`). A `String` is displayed as text
+  preceded by the codicon.
+* `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
+  has been applied.
+* `hoverText` is the text shown on hover while idle: by default, "Apply edit".
+* If `confirmInEditor` is true, the editor asks the user to confirm the edit before applying it,
+  as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a preview of the change.) -/
+def EditLinkData.widget (link : EditLinkData) (display : LinkDisplay) (icon := "edit")
+    (hoverText := "Apply edit") (confirmInEditor := false) : CoreM MessageData := do
+  let props : EditLinkProps :=
+    { link := ← WithRpcRef.mk link, display, icon, hoverText, confirmInEditor }
+  return .ofWidget
+    (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
+      Server.RpcEncodable.rpcEncode props)
+    m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
+
+/-- Builds a `MessageData` widget which applies `edit` when clicked, and then shows whether the
+editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose arguments it takes.
+If `codeAction?` is given, the edit is also offered as a code action (see
+`EditLinkData.codeAction`). -/
+def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+    (hoverText := "Apply edit") (label? : Option String := none)
+    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (checkUpToDate := true) (confirmUnseen := true)
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false)
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+  let link ← EditLinkData.new edit label? notAppliedHint? reveal checkUpToDate confirmUnseen
+    dependsOn
+  if let some { ref, title } := codeAction? then link.codeAction ref title
+  link.widget display icon hoverText confirmInEditor
 
 end ImportGraph.Widget

@@ -152,13 +152,18 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
     again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
     replaces one preview tab with the other.
-12. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 12)" appends a
-    comment to the end of this file. Move the cursor to the message and back: link 12 shows a check
+12. Two widgets for the same link, which inserts a line at the top of `new.txt`: the first applies
+    the edit directly, and `[…]` shows VS Code's preview first (`confirmInEditor := true`). Once the
+    edit has been applied from either, clicking either asks "This edit has already been applied."
+    The other shows the check mark only once it is mounted again, e.g. after moving the cursor away
+    from the message and back.
+13. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 13)" appends a
+    comment to the end of this file. Move the cursor to the message and back: link 13 shows a check
     mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
     Code's preview, which says "This edit has already been applied, as a code action."
     **Experiment:** record whether merely highlighting the quick fix in the menu already marks it as
     chosen.
-13. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 13)"
+14. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 14)"
     shows a warning that it cannot be applied as a code action, and changes nothing.
 -/
 
@@ -175,6 +180,11 @@ elab "#edit_link_demo" : command => liftCoreM do
   let fileMap ← getFileMap
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
+  -- Two widgets for the same link (see 12 below).
+  let link12 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
+    (confirmUnseen := false)
+  let preview12 ← link12.widget (.text "[…]" (hasIcon := false))
+    (hoverText := "Show the edit before applying it") (confirmInEditor := true)
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
@@ -196,11 +206,12 @@ elab "#edit_link_demo" : command => liftCoreM do
       "10. Append a comment to this file",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "11. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 12\n")
-      "12. Append a comment to this file (also a quick fix here)"
-      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 12)" }),
-    ← editLink (insert existingTxt) "13. Insert into existing.txt (its quick fix refuses)"
-      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 13)" }),
+    m!"{← link12.widget "12. Insert into new.txt"} {preview12}",
+    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 13\n")
+      "13. Append a comment to this file (also a quick fix here)"
+      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 13)" }),
+    ← editLink (insert existingTxt) "14. Insert into existing.txt (its quick fix refuses)"
+      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 14)" }),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
