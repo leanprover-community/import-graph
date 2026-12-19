@@ -7,21 +7,31 @@ open ImportGraph Lean
 
 /-! ## Cancelling calls -/
 
--- Calls are cancelled by number, whichever of the call and its cancellation comes first.
+-- Calls are cancelled by ID, whichever of the call and its cancellation comes first, and the
+-- cancellation of one call does not affect another.
 /-- info: [(false, true), (true, true), (false, false)] -/
 #guard_msgs in #eval show IO _ from do
   let c ← CallCancellation.new
-  -- Call 1 starts, then is cancelled.
-  let tk1 ← c.token 1
-  let before := ← tk1.isSet
-  c.cancel 1
-  -- Call 2 is cancelled before it starts.
-  c.cancel 2
-  let tk2 ← c.token 2
-  -- Call 3 starts; a late cancellation of call 2 does not affect it.
-  let tk3 ← c.token 3
-  c.cancel 2
-  return [(before, ← tk1.isSet), (← tk2.isSet, ← tk2.isSet), (← tk3.isSet, ← tk3.isSet)]
+  -- Call `a` starts, then is cancelled.
+  let tkA ← c.token "a"
+  let before := ← tkA.isSet
+  c.cancel "a"
+  -- Call `b` is cancelled before it starts.
+  c.cancel "b"
+  let tkB ← c.token "b"
+  -- Call `c` runs alongside; cancelling `b` again does not affect it.
+  let tkC ← c.token "c"
+  c.cancel "b"
+  return [(before, ← tkA.isSet), (← tkB.isSet, ← tkB.isSet), (← tkC.isSet, ← tkC.isSet)]
+
+-- Once a call has finished, its ID is forgotten: a new call with the same ID starts afresh.
+/-- info: (true, false) -/
+#guard_msgs in #eval show IO _ from do
+  let c ← CallCancellation.new
+  c.cancel "a"
+  let cancelled ← (← c.token "a").isSet
+  c.finish "a"
+  return (cancelled, ← (← c.token "a").isSet)
 
 /-! ## Deferred computations -/
 

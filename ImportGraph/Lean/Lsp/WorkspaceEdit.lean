@@ -178,14 +178,34 @@ def createdFiles (edit : WorkspaceEdit) : Array DocumentUri :=
 def _root_.Lean.Lsp.TextEdit.isTrivial (e : TextEdit) : Bool :=
   e.newText.isEmpty && e.range.start == e.range.end
 
+/-- The nontrivial text edits of `edit`, each with the URI of the file it edits. -/
+def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
+  let fromDocumentChanges := (edit.documentChanges?.getD #[]).flatMap fun
+    | .edit e => e.edits.map (e.textDocument.uri, ·)
+    | _ => #[]
+  let all := edit.changes?.elim fromDocumentChanges fun changes =>
+    changes.foldl (init := fromDocumentChanges) fun acc uri edits => acc ++ edits.map (uri, ·)
+  all.filter (!·.2.isTrivial)
+
 /-- The files whose text `edit` changes, without duplicates: those with a nontrivial text edit. -/
 def textEditedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  let fromDocumentChanges := (edit.documentChanges?.getD #[]).filterMap fun
-    | .edit e => if e.edits.all (·.isTrivial) then none else some e.textDocument.uri
-    | _ => none
-  let all := edit.changes?.elim fromDocumentChanges fun changes =>
-    changes.foldl (init := fromDocumentChanges) fun acc uri edits =>
-      if edits.all (·.isTrivial) then acc else acc.push uri
+  edit.textEdits.foldl (init := #[]) fun acc (uri, _) =>
+    if acc.contains uri then acc else acc.push uri
+
+/-- For each file whose text `edit` changes, the last line which its nontrivial text edits reach. -/
+def lastEditedLines (edit : WorkspaceEdit) : Array (DocumentUri × Nat) :=
+  edit.textEdits.foldl (init := #[]) fun acc (uri, e) =>
+    match acc.findIdx? (·.1 == uri) with
+    | some i => acc.modify i fun (uri, line) => (uri, max line e.range.end.line)
+    | none => acc.push (uri, e.range.end.line)
+
+/-- The files which `edit` creates, renames (by either name) or deletes, without duplicates. -/
+def resourceOperationFiles (edit : WorkspaceEdit) : Array DocumentUri :=
+  let all := (edit.documentChanges?.getD #[]).flatMap fun
+    | .create c => #[c.uri]
+    | .rename r => #[r.oldUri, r.newUri]
+    | .delete d => #[d.uri]
+    | .edit _ => #[]
   all.foldl (init := #[]) fun acc uri => if acc.contains uri then acc else acc.push uri
 
 /-- Gives every unversioned text edit to a document whose URI satisfies `isTarget` the version

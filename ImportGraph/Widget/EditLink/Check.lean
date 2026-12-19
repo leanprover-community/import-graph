@@ -33,9 +33,16 @@ widget cannot ask it for them.) So:
 ## Checks before sending an edit
 
 `precheck` refuses an edit which the editor cannot apply as intended, or which would create a file
-which already exists. Otherwise, it asks the user to confirm an edit if a file it touches has
-changed since the link was made (comparing with a `FileSnapshot` taken then), or if it changes the
-existing text of files other than the current document.
+which already exists. Otherwise, it asks the user to confirm an edit if the part of a file which it
+depends on has changed since the link was made (comparing with a `FileSnapshot` taken then), or if
+it changes the existing text of files other than the current document.
+
+The part of a file which an edit depends on (see `FileExtent`) is the whole file if the edit
+creates, renames or deletes it. If the edit only changes its text, it is the text up to the end of
+the last line the edit reaches: the edit's positions count lines and characters from the start, so
+nothing after that matters. In particular, an edit made by a command whose elaboration is reused
+after a later part of the document changes still passes, since the text up to that command has not
+changed.
 -/
 
 open Lean Server
@@ -79,14 +86,37 @@ namespace FileState
 def ofText (text : String) : FileState :=
   .present (hashText text)
 
-/-- The current state of the file at `path` on disk.
+end FileState
+
+/-- The part of a file which an edit depends on. -/
+inductive FileExtent where
+  /-- The whole file. -/
+  | whole
+  /-- The lines from the start of the file through line `line` (counting from `0`), including
+  that line's end. -/
+  | throughLine (line : Nat)
+  deriving Inhabited, BEq, Repr
+
+/-- The part `extent` of `text`. -/
+def FileExtent.restrict (extent : FileExtent) (text : String) : String :=
+  match extent with
+  | .whole => text
+  | .throughLine line => "\n".intercalate ((text.crlfToLf.splitOn "\n").take (line + 1))
+
+namespace FileState
+
+/-- The state of the part `extent` of a file whose contents are `text`. -/
+def ofTextIn (extent : FileExtent) (text : String) : FileState :=
+  .ofText (extent.restrict text)
+
+/-- The current state of the part `extent` of the file at `path` on disk.
 
 Contents which are valid UTF-8 are hashed with `hashText`, so that the state can be compared with
-the state of the Lean server's copy of a document. Other contents are hashed as bytes. -/
-def readDisk (path : System.FilePath) : IO FileState := do
+the state of the Lean server's copy of a document. Other contents are hashed whole, as bytes. -/
+def readDisk (path : System.FilePath) (extent : FileExtent := .whole) : IO FileState := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
-  return .present <| (String.fromUTF8? bytes).elim bytes.hash hashText
+  return (String.fromUTF8? bytes).elim (.present bytes.hash) (ofTextIn extent)
 
 /-- Whether a file in state `after` has the same contents as one in state `before`, or is empty
 having been absent. In other words, whether a text edit to the file has not reached it. -/
@@ -122,56 +152,102 @@ def isAtPath (doc : CurrentDocument) (path : System.FilePath) : Bool :=
 def isAt (doc : CurrentDocument) (uri : Lsp.DocumentUri) : Bool :=
   (System.Uri.fileUriToPath? uri).any doc.isAtPath
 
-/-- The state of the file at `path` as seen from `doc`: the server's copy if it is `doc`, and the
-file on disk otherwise. -/
-def read (doc : CurrentDocument) (path : System.FilePath) : IO FileState := do
-  if doc.isAtPath path then return .ofText doc.text
-  FileState.readDisk path
+/-- The state of the part `extent` of the file at `path` as seen from `doc`: the server's copy if it
+is `doc`, and the file on disk otherwise. -/
+def read (doc : CurrentDocument) (path : System.FilePath) (extent : FileExtent := .whole) :
+    IO FileState := do
+  if doc.isAtPath path then return .ofTextIn extent doc.text
+  FileState.readDisk path extent
 
 end CurrentDocument
 
-/-- The states of some files at some moment, as seen from the current document then (see
+/-- The state of a part of a file at some moment. -/
+structure FileRecord where
+  /-- The path of the file. -/
+  path : System.FilePath
+  /-- The part of the file. -/
+  extent : FileExtent
+  /-- The state of that part. -/
+  state : FileState
+  deriving Inhabited, BEq, Repr
+
+/-- The states of parts of some files at some moment, as seen from the current document then (see
 `CurrentDocument.read`). -/
 structure FileSnapshot where
-  /-- The files, with their states. -/
-  states : Array (System.FilePath × FileState) := #[]
+  /-- The parts of the files, with their states. -/
+  records : Array FileRecord := #[]
   deriving Inhabited, BEq, Repr
 
 namespace FileSnapshot
 
-/-- The states of the files `paths` as seen from `doc` now. -/
-def take (doc : CurrentDocument) (paths : Array System.FilePath) : IO FileSnapshot := do
-  return { states := ← paths.mapM fun path => return (path, ← doc.read path) }
+/-- The states of the parts `parts` of files, as seen from `doc` now. -/
+def take (doc : CurrentDocument) (parts : Array (System.FilePath × FileExtent)) :
+    IO FileSnapshot := do
+  return { records := ← parts.mapM fun (path, extent) =>
+    return { path, extent, state := ← doc.read path extent } }
 
-/-- Each file of `s`, with its state in `s` and its state as seen from `doc` now.
+/-- Each record of `s`, with the state of its part of its file as seen from `doc` now.
 
 Whether a file is the current document may differ between `s` and now. Its states can still be
 compared, since both hash its contents in the same way (see `FileState.readDisk`), so it is
 unchanged if its contents are the same. -/
-def compare (s : FileSnapshot) (doc : CurrentDocument) :
-    IO (Array (System.FilePath × FileState × FileState)) :=
-  s.states.mapM fun (path, before) => return (path, before, ← doc.read path)
+def compare (s : FileSnapshot) (doc : CurrentDocument) : IO (Array (FileRecord × FileState)) :=
+  s.records.mapM fun r => return (r, ← doc.read r.path r.extent)
 
-/-- How each file of `s` satisfying `only` has changed since `s` was taken, if it has. -/
-def changeReasons (s : FileSnapshot) (doc : CurrentDocument)
-    (only : System.FilePath → Bool := fun _ => true) : IO (Array String) := do
-  return (← s.compare doc).filterMap fun (path, before, now) => do
-    guard (only path && now != before)
-    let what := match before, now with
+/-- How each part of a file in `s` has changed since `s` was taken, if it has. -/
+def changeReasons (s : FileSnapshot) (doc : CurrentDocument) : IO (Array String) := do
+  return (← s.compare doc).filterMap fun (r, now) => do
+    guard (now != r.state)
+    let what := match r.state, now with
       | .absent, _ => "has been created"
       | _, .absent => "has been deleted"
-      | _, _ => "has changed"
-    return s!"{fileDisplayName path} {what} since this link was made."
+      | _, _ => match r.extent with
+        | .whole => "has changed"
+        | .throughLine 0 => "has changed in its first line"
+        | .throughLine line => s!"has changed in its first {line + 1} lines"
+    return s!"{fileDisplayName r.path} {what} since this link was made."
 
 /-- The files of `s` which have not changed since `s` was taken, counting a file which was absent
-and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken just before an edit
-which changes the text of its files was applied, these are the files whose changes are in the
+and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken of whole files just
+before an edit which changes their text was applied, these are the files whose changes are in the
 editor, but not yet saved. -/
 def unchangedFiles (s : FileSnapshot) (doc : CurrentDocument) : IO (Array System.FilePath) := do
-  return (← s.compare doc).filterMap fun (path, before, now) =>
-    if before.unchangedBy now then some path else none
+  return (← s.compare doc).filterMap fun (r, now) =>
+    if r.state.unchangedBy now then some r.path else none
 
 end FileSnapshot
+
+/-- The part of each file which `edit` touches that it depends on: the whole file if `edit`
+creates, renames or deletes it, and otherwise the lines through the last line its text edits reach.
+Files without `file://` URIs are left out. -/
+def fileExtents (edit : Lsp.WorkspaceEdit) : Array (System.FilePath × FileExtent) :=
+  let whole := filePaths edit.resourceOperationFiles
+  let lines := edit.lastEditedLines.filterMap fun (uri, line) =>
+    (System.Uri.fileUriToPath? uri).map (·, line)
+  (filePaths edit.touchedFiles).map fun path =>
+    if whole.any (·.normalize == path.normalize) then (path, .whole) else
+    match lines.find? (·.1.normalize == path.normalize) with
+    | some (_, line) => (path, .throughLine line)
+    | none => (path, .whole)
+
+/-- What an edit link expects of the files its edit touches, for `precheck`. -/
+inductive Expected where
+  /-- Nothing: the edit is not checked. -/
+  | nothing
+  /-- That the parts of files in `snapshot`, taken when the link was made, are unchanged. -/
+  | snapshot (snapshot : FileSnapshot)
+  /-- That the part of the current document which the edit depends on is as it was in `doc`, the
+  current document when the link was made. For edits which are not known until the link is
+  clicked. -/
+  | document (doc : CurrentDocument)
+  deriving Inhabited
+
+/-- The snapshot to compare with the files `edit` touches now. -/
+def Expected.snapshotFor (e : Expected) (edit : Lsp.WorkspaceEdit) : IO FileSnapshot :=
+  match e with
+  | .nothing => return {}
+  | .snapshot s => return s
+  | .document doc => FileSnapshot.take doc <| (fileExtents edit).filter (doc.isAtPath ·.1)
 
 /-- The files other than `doc` whose text `edit` changes. -/
 def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
@@ -200,18 +276,17 @@ The edit is refused if the editor cannot apply it as intended, or if it would cr
 overwriting it which already exists. Otherwise, unless `force` is true, the user is asked to confirm
 it if
 
-* a file of `expected` which the edit touches has changed since `expected` was taken, or
+* the part of a file which the edit depends on has changed since the link was made (see
+  `Expected`), or
 * `confirmUnseen` is true and the edit changes the existing text of files other than `doc` (see
   `unseenFiles`). -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit)
-    (expected : FileSnapshot) (confirmUnseen force : Bool) : IO Precheck := do
+    (expected : Expected) (confirmUnseen force : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
   unless existing.isEmpty do return .refuse (alreadyExistReason existing)
   if force then return .send
-  let touched := filePaths edit.touchedFiles
-  let mut concerns ← expected.changeReasons doc fun path =>
-    touched.any (·.normalize == path.normalize)
+  let mut concerns ← (← expected.snapshotFor edit).changeReasons doc
   let unseen := unseenFiles doc edit
   if confirmUnseen && !unseen.isEmpty then
     concerns := concerns.push s!"Unsaved changes to {fileDisplayNames unseen} in the editor \

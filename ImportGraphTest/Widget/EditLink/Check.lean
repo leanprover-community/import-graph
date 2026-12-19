@@ -55,14 +55,14 @@ meta def scratchDir : IO System.FilePath := do
   IO.FS.writeFile (dir / "old.txt") "old\n"
   return dir
 
-/-- Takes a snapshot of the files which `edit dir` touches as seen from `before dir`, runs
-`change dir`, and returns how they have changed as seen from `after dir`. -/
+/-- Takes a snapshot of the parts of the files which `edit dir` depends on as seen from
+`before dir`, runs `change dir`, and returns how they have changed as seen from `after dir`. -/
 meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ())
     (before after : System.FilePath → CurrentDocument := fun _ => elsewhere) :
     IO (Array String) := do
   let dir ← scratchDir
-  let snapshot ← FileSnapshot.take (before dir) (filePaths (edit dir).touchedFiles)
+  let snapshot ← FileSnapshot.take (before dir) (fileExtents (edit dir))
   change dir
   snapshot.changeReasons (after dir)
 
@@ -82,9 +82,29 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #guard_msgs in #eval changeReasons (insertInto "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "old\r\n"
 
-/-- info: #["`old.txt` has changed since this link was made."] -/
+/-- info: #["`old.txt` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
+
+-- An edit depends only on the text through the last line it reaches.
+/-- info: #[] -/
+#guard_msgs in #eval changeReasons (insertInto "old.txt") fun dir =>
+  IO.FS.writeFile (dir / "old.txt") "old\nappended\n"
+
+/-- An edit inserting at the start of line `line` of `file`. -/
+meta def insertAtLine (file : String) (line : Nat) (dir : System.FilePath) : WorkspaceEdit :=
+  .insertText (System.Uri.pathToUri (dir / file)) ⟨line, 0⟩ "inserted\n"
+
+/-- info: #["`old.txt` has changed in its first 2 lines since this link was made."] -/
+#guard_msgs in #eval changeReasons (insertAtLine "old.txt" 1) fun dir =>
+  IO.FS.writeFile (dir / "old.txt") "changed\n"
+
+-- Creating, renaming or deleting a file depends on all of it.
+/-- info: #["`old.txt` has changed since this link was made."] -/
+#guard_msgs in #eval changeReasons
+  (fun dir => { documentChanges? := some #[
+    .delete { uri := System.Uri.pathToUri (dir / "old.txt") }] })
+  fun dir => IO.FS.writeFile (dir / "old.txt") "old\nappended\n"
 
 /-- info: #["`old.txt` has been deleted since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") fun dir =>
@@ -108,7 +128,7 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 #guard_msgs in #eval changeReasons (insertInto "Doc.lean")
   (before := docWith "a\n") (after := docWith "a\n")
 
-/-- info: #["`Doc.lean` has changed since this link was made."] -/
+/-- info: #["`Doc.lean` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "Doc.lean")
   (before := docWith "a\n") (after := docWith "b\n")
 
@@ -117,7 +137,7 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
   { path := dir / "old.txt", text := "old\n" })
 
-/-- info: #["`old.txt` has changed since this link was made."] -/
+/-- info: #["`old.txt` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
   { path := dir / "old.txt", text := "unsaved\n" })
 
@@ -125,7 +145,7 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
   (before := fun dir => { path := dir / "old.txt", text := "old\n" })
 
-/-- info: #["`old.txt` has changed since this link was made."] -/
+/-- info: #["`old.txt` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
   (before := fun dir => { path := dir / "old.txt", text := "unsaved\n" })
 
@@ -135,7 +155,8 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 `new.txt`, which does not exist before, as unchanged if it is empty. -/
 meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array String) := do
   let dir ← scratchDir
-  let snapshot ← FileSnapshot.take elsewhere #[dir / "old.txt", dir / "new.txt"]
+  let snapshot ← FileSnapshot.take elsewhere
+    #[(dir / "old.txt", .whole), (dir / "new.txt", .whole)]
   change dir
   return (← snapshot.unchangedFiles elsewhere).filterMap (·.fileName)
 
@@ -160,7 +181,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (doc : System.FilePath → CurrentDocument := fun _ => elsewhere)
     (confirmUnseen := true) (force := false) : IO Precheck := do
   let dir ← scratchDir
-  let expected ← FileSnapshot.take (doc dir) (filePaths (edit dir).touchedFiles)
+  let expected := .snapshot (← FileSnapshot.take (doc dir) (fileExtents (edit dir)))
   change dir
   precheck vscodeCaps (doc dir) (edit dir) expected confirmUnseen force
 
@@ -181,7 +202,7 @@ info: ImportGraph.Widget.Precheck.confirm
 
 /--
 info: ImportGraph.Widget.Precheck.confirm
-  "`old.txt` has changed since this link was made. Unsaved changes to `old.txt` in the editor cannot be seen from here, and would put this edit in the wrong place."
+  "`old.txt` has changed in its first line since this link was made. Unsaved changes to `old.txt` in the editor cannot be seen from here, and would put this edit in the wrong place."
 -/
 #guard_msgs in #eval precheckAfter (insertInto "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
@@ -199,9 +220,24 @@ info: ImportGraph.Widget.Precheck.confirm
 /-- info: ImportGraph.Widget.Precheck.send -/
 #guard_msgs in #eval precheckAfter (insertInto "Doc.lean") (doc := docWith "a\n")
 
--- Files of the snapshot which the edit does not touch are not checked (as for `lazyEditLink`).
-/-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval do
+/-! ## Expecting the current document, for edits not known in advance -/
+
+/-- Decides whether to send `edit dir`, expecting the current document as it was with text
+`before`, when it now has text `after`. -/
+meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
+    IO Precheck := do
   let dir ← scratchDir
-  let expected ← FileSnapshot.take (docWith "a\n" dir) #[dir / "Doc.lean"]
-  precheck vscodeCaps (docWith "b\n" dir) (createIn "new.txt" dir) expected true false
+  precheck vscodeCaps (docWith after dir) (edit dir) (.document (docWith before dir)) true false
+
+-- An edit which does not touch the current document does not depend on it.
+/-- info: ImportGraph.Widget.Precheck.send -/
+#guard_msgs in #eval precheckDocument (createIn "new.txt") "a\n" "b\n"
+
+-- An edit to its first line depends only on that line.
+/-- info: ImportGraph.Widget.Precheck.send -/
+#guard_msgs in #eval precheckDocument (insertInto "Doc.lean") "a\nb\n" "a\nchanged\n"
+
+/--
+info: ImportGraph.Widget.Precheck.confirm "`Doc.lean` has changed in its first line since this link was made."
+-/
+#guard_msgs in #eval precheckDocument (insertInto "Doc.lean") "a\nb\n" "changed\nb\n"
