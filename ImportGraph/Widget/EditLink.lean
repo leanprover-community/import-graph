@@ -104,14 +104,13 @@ structure EditLinkData where
   /-- What the editor shows once the edit has been applied. -/
   reveal : RevealLocation
   /-- What the files the edit depends on were like when the link was made, if they are to be
-  checked (see `precheck`). -/
+  checked (see `precheck`): if `askAbout.changes`. -/
   baseline? : Option Baseline
   /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
   say. -/
   notAppliedHint : String
-  /-- Whether to ask for confirmation of edits which depend on the existing text of files other than
-  the current document (see `unseenFiles`). -/
-  confirmUnseen : Bool
+  /-- Which concerns about the edit to ask the user about before sending it (see `precheck`). -/
+  askAbout : AskAbout
   /-- How the widget cancels its calls to `applyEditViaServer`. -/
   cancellation : CallCancellation
   /-- Whether the edit has been applied from this link, by any widget showing it. -/
@@ -148,10 +147,11 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
   if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   k
 
-/-- Checks `edit`, the edit of the link `link`, with `precheck`, and if it passes, asks the editor
-to apply it by sending it a `workspace/applyEdit` request. If `confirmInEditor`, the edit is marked
-with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`. If `cancelTk`
-is set before the edit is sent, it is not sent.
+/-- Checks `edit`, the edit of the link `link`, with `precheck`. Unless it is refused, or has
+concerns which the link asks about (`EditLinkData.askAbout`) and the user has not confirmed
+(`force`), asks the editor to apply it by sending it a `workspace/applyEdit` request. If
+`confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled
+with the link's `label?`. If `cancelTk` is set before the edit is sent, it is not sent.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -168,11 +168,12 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       let label := link.label?.getD "Apply edit"
       { edit with toWorkspaceEdit := edit.requireConfirmation label }
     else edit
-  let opts := { confirmUnseen := link.confirmUnseen, alreadyApplied := ← link.applied.get, force }
-  match ← precheck caps doc edit link.baseline? opts with
+  match ← precheck caps doc edit link.baseline? (← link.applied.get) with
   | .refuse reason => return ServerTask.pure <| .ok (.refused reason)
-  | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
-  | .send => unlessCancelled cancelTk do
+  | .concerns found =>
+  let asked := found.filter link.askAbout
+  unless force || asked.isEmpty do return ServerTask.pure <| .ok (.unconfirmed asked.message)
+  unlessCancelled cancelTk do
   let edit := edit.withVersion (·.normEq doc.uri) doc.version
   -- To tell which of the other files whose text the edit changes it leaves unsaved.
   let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
@@ -194,7 +195,8 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
 structure ApplyEditParams where
   /-- The link whose edit to apply. -/
   link : WithRpcRef EditLinkData
-  /-- Whether to send the edit without asking for confirmation (see `precheck`). -/
+  /-- Whether the user has confirmed the edit, so that it is sent despite its concerns (see
+  `precheck`). -/
   force : Bool := false
   /-- Whether the editor should ask the user to confirm the edit before applying it (see
   `EditLinkData.widget`). -/
@@ -485,32 +487,34 @@ of them asks for confirmation (see `EditLinkData.applied`).
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
   first change (see `RevealLocation`). Before that, the files whose changes the edit left unsaved
   are opened, so that the user sees that they need saving (see `documentsToShow`).
-* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if what it
-  depends on in a file has changed by the time the link is clicked (see `Baseline` and
-  `editDependencies`). For the current document, this is the Lean server's copy, which includes
-  unsaved changes; for other files, it is the file on disk.
+* `askAbout` says which concerns the user is asked to confirm the edit despite (see `Concerns`); by
+  default, all of them:
+  * `alreadyApplied`: the edit has already been applied from this link;
+  * `changes`: what the edit depends on in a file has changed by the time the link is clicked (see
+    `Baseline` and `editDependencies`). For the current document, this is the Lean server's copy,
+    which includes unsaved changes; for other files, it is the file on disk. Without it, the files
+    are not read when the link is made;
+  * `unseen`: the edit depends on the existing text of files other than the current document,
+    whose unsaved changes cannot be seen (see `unseenFiles`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
-* If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it depends on
-  the existing text of files other than the current document, whose unsaved changes cannot be seen
-  (see `unseenFiles`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `EditLinkData.newLazy` for
 computing the edit when the link is clicked. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true)
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
+    (askAbout : AskAbout := {}) (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) :
+    CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
-  let baseline? ← if checkUpToDate then
+  let baseline? ← if askAbout.changes then
     let disk ← FileSnapshot.take (editDependencies edit)
     pure <| some { document := ← getFileMap, disk }
   else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
-  return { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
+  return { source := .eager edit, label?, reveal, baseline?, notAppliedHint, askAbout,
            cancellation, applied }
 
 /-- Builds a `MessageData` widget which applies the edit of `link` when clicked, and then shows
@@ -541,11 +545,9 @@ editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose a
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true)
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false) :
-    CoreM MessageData := do
-  let link ← EditLinkData.new edit label? notAppliedHint? reveal checkUpToDate confirmUnseen
-    dependsOn
+    (askAbout : AskAbout := {}) (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
+    (confirmInEditor := false) : CoreM MessageData := do
+  let link ← EditLinkData.new edit label? notAppliedHint? reveal askAbout dependsOn
   link.widget display icon hoverText confirmInEditor
 
 /-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
@@ -554,21 +556,21 @@ the edit is not applied, and the error is shown. While `mkEdit` runs, the link o
 
 The edit is computed from the files as they are on disk when the link is clicked, and so needs no
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
-when the link was made (e.g. through `getFileMap`). So if `checkUpToDate` is true (the default), the
-user is asked to confirm an edit to the current document if what the edit depends on in it has
+when the link was made (e.g. through `getFileMap`). So if `askAbout.changes` is true (the default),
+the user is asked to confirm an edit to the current document if what the edit depends on in it has
 changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what else it depends on
 there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it returns is coerced.
 -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) : CoreM EditLinkData := do
+    (askAbout : AskAbout := {}) : CoreM EditLinkData := do
   let baseline? : Option Baseline ←
-    if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
+    if askAbout.changes then pure <| some { document := ← getFileMap } else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
-  return { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
+  return { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, askAbout,
            cancellation, applied }
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
@@ -576,9 +578,8 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (icon := "edit") (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) (confirmInEditor := false) :
-    CoreM MessageData := do
-  let link ← EditLinkData.newLazy mkEdit label? notAppliedHint? reveal checkUpToDate confirmUnseen
+    (askAbout : AskAbout := {}) (confirmInEditor := false) : CoreM MessageData := do
+  let link ← EditLinkData.newLazy mkEdit label? notAppliedHint? reveal askAbout
   link.widget display icon hoverText confirmInEditor
 
 end ImportGraph.Widget
