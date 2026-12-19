@@ -73,8 +73,9 @@ structure EditLinkData where
   source : EditSource
   /-- A label for the edit in the editor's undo stack. -/
   label? : Option String
-  /-- What the edit expects of the files it touches (see `precheck`). -/
-  expected : Expected
+  /-- What the files the edit depends on were like when the link was made, if they are to be
+  checked (see `precheck`). -/
+  baseline? : Option Baseline
   /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
   say. -/
   notAppliedHint : String
@@ -124,19 +125,17 @@ editor applies the edit, reports which files it changed the text of without savi
 `guessNotAppliedReason?`, or else gives the link's `notAppliedHint`. -/
 def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
     (cancelTk : IO.CancelToken) : RequestM (RequestTask ApplyEditOutcome) := do
-  let docMeta := (← RequestM.readDoc).meta
-  let doc := CurrentDocument.ofMeta docMeta
+  let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
   let opts := { confirmUnseen := link.confirmUnseen, alreadyApplied := ← link.applied.get, force }
-  match ← precheck caps doc edit link.expected opts with
+  match ← precheck caps doc edit link.baseline? opts with
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send => unlessCancelled cancelTk do
-  let edit := edit.withVersion doc.isAt docMeta.version
-  -- To tell which files the edit leaves unsaved. The current document is left out: the server's
-  -- copy of it already has the editor's changes, so it cannot tell whether they are saved.
-  let before ← FileSnapshot.take doc <| (filePaths edit.textEditedFiles).filterMap fun path =>
-    if path == doc.path then none else some (path, .whole)
+  let edit := edit.withVersion (isDocumentUri doc) doc.version
+  -- To tell which of the other files whose text the edit changes it leaves unsaved.
+  let others := edit.textEditedFiles.filter (!isDocumentUri doc ·)
+  let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
   let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
   let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
     "workspace/applyEdit" params.toJsonWithNullVersions
@@ -144,7 +143,7 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
     | .success result => do
       if result.applied then
         link.applied.set true
-        return .applied <| (← before.unchangedFiles doc).map System.Uri.pathToUri
+        return .applied <| (← before.unchangedFiles).map System.Uri.pathToUri
       let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
@@ -404,10 +403,10 @@ editor applied it.
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
 * `reveal?` is a location to show in the editor once the edit has been applied.
-* If `checkUpToDate` is true (the default), a snapshot of the parts of the files the edit depends on
-  is taken now, and the user is asked to confirm the edit if any of them has changed by the time
-  the link is clicked (see `FileExtent` and `FileSnapshot`). For the current document, this is the
-  Lean server's copy, which includes unsaved changes; for other files, it is the file on disk.
+* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if a part of a
+  file which it depends on has changed by the time the link is clicked (see `Baseline` and
+  `FileExtent`). For the current document, this is the Lean server's copy, which includes unsaved
+  changes; for other files, it is the file on disk.
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
@@ -419,13 +418,15 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none)
     (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
-  let expected ← if checkUpToDate then
-    .snapshot <$> FileSnapshot.take (← CurrentDocument.get) (fileExtents edit) else pure .nothing
+  let baseline? ← if checkUpToDate then
+    pure <| some { document := ← getFileMap, disk := ← FileSnapshot.take (fileExtents edit) }
+  else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
   mkEditLink
-    { source := .eager edit, label?, expected, notAppliedHint, confirmUnseen, cancellation, applied }
+    { source := .eager edit, label?, baseline?, notAppliedHint, confirmUnseen, cancellation,
+      applied }
     display icon hoverText reveal?
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
@@ -436,19 +437,19 @@ The edit is computed from the files as they are on disk when the link is clicked
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
 when the link was made (e.g. through `getFileMap`). So if `checkUpToDate` is true (the default), the
 user is asked to confirm an edit to the current document if the part of it which the edit depends on
-has changed since then (see `Expected.document`). -/
+has changed since then (see `Baseline`). -/
 def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none)
     (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
-  let expected ←
-    if checkUpToDate then Expected.document <$> CurrentDocument.get else pure .nothing
+  let baseline? ← if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
   mkEditLink
-    { source := .lazy lazy, label?, expected, notAppliedHint, confirmUnseen, cancellation, applied }
+    { source := .lazy lazy, label?, baseline?, notAppliedHint, confirmUnseen, cancellation,
+      applied }
     display icon hoverText reveal?
 
 end ImportGraph.Widget

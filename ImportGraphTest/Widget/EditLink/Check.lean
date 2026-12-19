@@ -4,7 +4,7 @@ public meta import ImportGraph.Widget.EditLink.Check
 public meta import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 public meta import Lean.Elab.Command
 
-open ImportGraph Widget Lean Lsp
+open ImportGraph Widget Lean Server Lsp
 
 /-! ## Guessing why an edit was not applied -/
 
@@ -13,9 +13,13 @@ meta def thisFile : IO DocumentUri := do
   return System.Uri.pathToUri <|
     (← IO.currentDir) / "ImportGraphTest" / "Widget" / "EditLink" / "Check.lean"
 
+/-- The document with URI `uri` and text `text`, as the server sees it. -/
+meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
+  { (default : DocumentMeta) with uri, text := FileMap.ofString text }
+
 /-- A current document which none of the edits below touch, unless they say so. -/
-meta def elsewhere : CurrentDocument :=
-  { path := "/nonexistent/Elsewhere.lean", text := FileMap.ofString "" }
+meta def elsewhere : DocumentMeta :=
+  docAt "file:///nonexistent/Elsewhere.lean"
 
 /-- info: some "`Check.lean` already exists." -/
 #guard_msgs in #eval do guessNotAppliedReason? elsewhere (.createFile (← thisFile) "")
@@ -37,6 +41,12 @@ meta def elsewhere : CurrentDocument :=
 #guard_msgs in #eval
   guessNotAppliedReason? elsewhere (.insertText "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
 
+-- A document without a `file://` URI is recognized by its URI.
+/-- info: some "`untitled:Untitled-1` changed in the editor while the edit was being applied." -/
+#guard_msgs in #eval
+  guessNotAppliedReason? (docAt "untitled:Untitled-1")
+    (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
+
 /-! ## Files whose unsaved changes cannot be seen -/
 
 -- Neither created by the edit, nor the current document.
@@ -44,9 +54,9 @@ meta def elsewhere : CurrentDocument :=
 #guard_msgs in #eval (unseenFiles elsewhere mixedEdit).map toString
 
 /-- info: #[] -/
-#guard_msgs in #eval unseenFiles { path := "/c.txt", text := FileMap.ofString "" } mixedEdit
+#guard_msgs in #eval unseenFiles (docAt "file:///c.txt") mixedEdit
 
-/-! ## Snapshots of files -/
+/-! ## Changes since a link was made -/
 
 /-- An empty scratch directory for these tests, with a file `old.txt` in it. -/
 meta def scratchDir : IO System.FilePath := do
@@ -56,16 +66,21 @@ meta def scratchDir : IO System.FilePath := do
   IO.FS.writeFile (dir / "old.txt") "old\n"
   return dir
 
-/-- Takes a snapshot of the parts of the files which `edit dir` depends on as seen from
-`before dir`, runs `change dir`, and returns how they have changed as seen from `after dir`. -/
+/-- `Doc.lean` in `dir`, as the current document with text `text`. -/
+meta def docWith (text : String) (dir : System.FilePath) : DocumentMeta :=
+  docAt (System.Uri.pathToUri (dir / "Doc.lean")) text
+
+/-- Takes a baseline for `edit dir`, with `before` as the text of the current document `Doc.lean`,
+runs `change dir`, and returns how the parts of files which the edit depends on have changed, with
+`after` as the text of the current document. -/
 meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
-    (change : System.FilePath → IO Unit := fun _ => pure ())
-    (before after : System.FilePath → CurrentDocument := fun _ => elsewhere) :
+    (change : System.FilePath → IO Unit := fun _ => pure ()) (before after : String := "") :
     IO (Array String) := do
   let dir ← scratchDir
-  let snapshot ← FileSnapshot.take (before dir) (fileExtents (edit dir))
+  let baseline : Baseline :=
+    { document := FileMap.ofString before, disk := ← FileSnapshot.take (fileExtents (edit dir)) }
   change dir
-  snapshot.changeReasons (after dir)
+  baseline.changeReasons (docWith after dir) (edit dir)
 
 meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .insertText (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
@@ -120,36 +135,30 @@ meta def insertAtLine (file : String) (line : Nat) (dir : System.FilePath) : Wor
 #guard_msgs in
 #eval changeReasons (fun _ => .insertText "untitled:Untitled-1" ⟨0, 0⟩ "")
 
-/-- `Doc.lean` in `dir`, as the current document with text `text`. -/
-meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
-  { path := dir / "Doc.lean", text := FileMap.ofString text }
-
--- The current document is read from the server's copy, not from disk: here, there is no file.
+-- The current document is checked by its text: here, it has no file.
 /-- info: #[] -/
-#guard_msgs in #eval changeReasons (insertInto "Doc.lean")
-  (before := docWith "a\n") (after := docWith "a\n")
+#guard_msgs in #eval changeReasons (insertInto "Doc.lean") (before := "a\n") (after := "a\n")
 
 /-- info: #["`Doc.lean` has changed in its first line since this link was made."] -/
-#guard_msgs in #eval changeReasons (insertInto "Doc.lean")
-  (before := docWith "a\n") (after := docWith "b\n")
+#guard_msgs in #eval changeReasons (insertInto "Doc.lean") (before := "a\n") (after := "b\n")
 
--- A file which is the current document at one moment but not the other is compared by contents.
+-- Its file on disk does not count.
 /-- info: #[] -/
-#guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
-  { path := dir / "old.txt", text := FileMap.ofString "old\n" })
+#guard_msgs in #eval changeReasons (insertInto "Doc.lean") (before := "a\n") (after := "a\n")
+  fun dir => IO.FS.writeFile (dir / "Doc.lean") "on disk\n"
 
-/-- info: #["`old.txt` has changed in its first line since this link was made."] -/
-#guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
-  { path := dir / "old.txt", text := FileMap.ofString "unsaved\n" })
+-- A document without a `file://` URI is checked by its text too.
+/-- info: #["`untitled:Untitled-1` has changed in its first line since this link was made."] -/
+#guard_msgs in #eval
+  ({ document := FileMap.ofString "a\n" } : Baseline).changeReasons
+    (docAt "untitled:Untitled-1" "b\n") (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
 
-/-- info: #[] -/
-#guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
-  (before := fun dir => { path := dir / "old.txt", text := FileMap.ofString "old\n" })
-
-/-- info: #["`old.txt` has changed in its first line since this link was made."] -/
-#guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
-  (before := fun dir =>
-    { path := dir / "old.txt", text := FileMap.ofString "unsaved\n" })
+-- An edit which names the current document by two spellings of its URI depends on what each needs.
+/-- info: some (ImportGraph.Widget.FileExtent.throughLine 2) -/
+#guard_msgs in #eval
+  documentExtent? (docAt "file:///d/Doc.lean")
+    (.insertText "file:///d/Doc.lean" ⟨0, 0⟩ "x" ++
+      .insertText "file:///d/Doc%2Elean" ⟨2, 0⟩ "x")
 
 /-! ## Unsaved changes -/
 
@@ -157,18 +166,19 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 `new.txt`, which does not exist before, as unchanged if it is empty. -/
 meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array String) := do
   let dir ← scratchDir
-  let snapshot ← FileSnapshot.take elsewhere
-    #[(dir / "old.txt", .whole), (dir / "new.txt", .whole)]
+  let snapshot ← FileSnapshot.take <| Std.TreeMap.ofList <|
+    ["old.txt", "new.txt"].map fun (file : String) =>
+      (System.Uri.pathToUri (dir / file), FileExtent.whole)
   change dir
-  return (← snapshot.unchangedFiles elsewhere).filterMap (·.fileName)
+  return (← snapshot.unchangedFiles).filterMap (·.fileName)
 
-/-- info: #["old.txt", "new.txt"] -/
+/-- info: #["new.txt", "old.txt"] -/
 #guard_msgs in #eval unchangedAfter fun _ => pure ()
 
 /-- info: #["new.txt"] -/
 #guard_msgs in #eval unchangedAfter fun dir => IO.FS.writeFile (dir / "old.txt") "changed\n"
 
-/-- info: #["old.txt", "new.txt"] -/
+/-- info: #["new.txt", "old.txt"] -/
 #guard_msgs in #eval unchangedAfter fun dir => IO.FS.writeFile (dir / "new.txt") ""
 
 /-- info: #["old.txt"] -/
@@ -176,16 +186,16 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 
 /-! ## Deciding whether to send an edit -/
 
-/-- Takes a snapshot of the files which `edit dir` touches as seen from `doc dir`, runs
+/-- Takes a baseline for `edit dir`, with `Doc.lean` as the current document with text `doc`, runs
 `change dir`, and decides whether to send the edit. -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
-    (change : System.FilePath → IO Unit := fun _ => pure ())
-    (doc : System.FilePath → CurrentDocument := fun _ => elsewhere)
+    (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
     (confirmUnseen := true) (alreadyApplied := false) (force := false) : IO Precheck := do
   let dir ← scratchDir
-  let expected := .snapshot (← FileSnapshot.take (doc dir) (fileExtents (edit dir)))
+  let baseline : Baseline :=
+    { document := FileMap.ofString doc, disk := ← FileSnapshot.take (fileExtents (edit dir)) }
   change dir
-  precheck vscodeCaps (doc dir) (edit dir) expected { confirmUnseen, alreadyApplied, force }
+  precheck vscodeCaps (docWith doc dir) (edit dir) baseline { confirmUnseen, alreadyApplied, force }
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .createFile (System.Uri.pathToUri (dir / file)) "created\n"
@@ -228,16 +238,16 @@ info: ImportGraph.Widget.Precheck.confirm
 
 -- Edits to the current document need no confirmation, unless it has changed.
 /-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval precheckAfter (insertInto "Doc.lean") (doc := docWith "a\n")
+#guard_msgs in #eval precheckAfter (insertInto "Doc.lean") (doc := "a\n")
 
-/-! ## Expecting the current document, for edits not known in advance -/
+/-! ## Edits computed when the link is clicked -/
 
-/-- Decides whether to send `edit dir`, expecting the current document as it was with text
-`before`, when it now has text `after`. -/
+/-- Decides whether to send `edit dir`, computed only when the link is clicked against the current
+document as it was with text `before`, when it now has text `after`. -/
 meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
     IO Precheck := do
   let dir ← scratchDir
-  precheck vscodeCaps (docWith after dir) (edit dir) (.document (docWith before dir))
+  precheck vscodeCaps (docWith after dir) (edit dir) (some { document := FileMap.ofString before })
 
 -- An edit which does not touch the current document does not depend on it.
 /-- info: ImportGraph.Widget.Precheck.send -/
