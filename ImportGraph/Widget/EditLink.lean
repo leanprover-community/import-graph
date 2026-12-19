@@ -107,8 +107,12 @@ inductive ApplyEditOutcome where
   /-- The editor applied the edit. The widget then shows the documents `toShow`, in order (see
   `documentsToShow`). -/
   | applied (toShow : Array Lsp.ShowDocumentParams)
-  /-- The edit was not applied, because of `reason`. -/
+  /-- The edit was not applied, because of `reason`. Clicking the link again may apply it. -/
   | notApplied (reason : String)
+  /-- The edit cannot be applied as it is, because of `reason`, which no confirmation overrides:
+  the editor cannot apply it as intended, or it would create a file which exists (see `precheck`).
+  -/
+  | refused (reason : String)
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
@@ -137,8 +141,9 @@ by sending it a `workspace/applyEdit` request. If `p.confirmInEditor`, the edit 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
 editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
-not, and gives no reason, guesses the reason with `guessNotAppliedReason?`, or else gives the link's
-`notAppliedHint`. -/
+not, the edit was refused if it would create a file which now exists (see `existingCreatesReason?`).
+Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
+gives the link's `notAppliedHint`. -/
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
@@ -151,7 +156,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let alreadyApplied ← link.applied.get
   let opts := { confirmUnseen := link.confirmUnseen, alreadyApplied, force := p.force }
   match ← precheck caps doc edit link.baseline? opts with
-  | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
+  | .refuse reason => return ServerTask.pure <| .ok (.refused reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send =>
   let edit := edit.withVersion (·.normEq doc.uri) doc.version
@@ -166,7 +171,8 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       if result.applied then
         link.applied.set true
         return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-      let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
+      if let some reason ← existingCreatesReason? edit then return .refused reason
+      let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
@@ -263,6 +269,8 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
     notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
       color: warn },
+    refused:     { iconName: 'error', title: 'Edit cannot be applied; click to try again',
+      color: err },
     error:       { iconName: 'error', title: 'Could not apply the edit; click to try again',
       color: err },
   }
@@ -343,6 +351,7 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
       action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)),
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
     notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
+    refused: () => ({ severity: 'error', role: 'alert', actions: [] }),
     error: () => ({ severity: 'error', role: 'alert', actions: [] }),
   }[state.kind]?.()
   // A block of its own, so that it begins a line below the link.
