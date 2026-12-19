@@ -167,6 +167,49 @@ info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList
       .rename { oldUri := "file:///b.txt", newUri := "file:///c.txt" },
       .delete { uri := "file:///d.txt" }] } : WorkspaceEdit).resourceOperationFiles
 
+-- The topmost change to the first file changed: deleting a file does not change it, and trivial
+-- edits are not changes.
+/--
+info: {"uri": "file:///a.txt",
+ "range":
+ {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}}}
+-/
+#guard_msgs in #eval
+  let edit (line : Nat) (text := "x") : TextEdit :=
+    { range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := text }
+  toJson ({ documentChanges? := some #[
+      .delete { uri := "file:///d.txt" },
+      .edit { textDocument := { uri := "file:///a.txt" }, edits := #[edit 5, edit 0 "", edit 3] },
+      .create { uri := "file:///b.txt" }] } : WorkspaceEdit).firstEditLocation?
+
+/--
+info: {"uri": "file:///b.txt",
+ "range":
+ {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}
+-/
+#guard_msgs in #eval
+  let edit : WorkspaceEdit := { documentChanges? := some #[.create { uri := "file:///b.txt" }] }
+  toJson edit.firstEditLocation?
+
+/-- info: null -/
+#guard_msgs in #eval
+  let edit : WorkspaceEdit := { documentChanges? := some #[.delete { uri := "file:///d.txt" }] }
+  toJson edit.firstEditLocation?
+
+-- The topmost over all the edits to the file, including in later `TextDocumentEdit`s.
+/--
+info: {"uri": "file:///a.txt",
+ "range":
+ {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}
+-/
+#guard_msgs in #eval
+  let insertAt (line : Nat) : TextEdit := { range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := "x" }
+  let edit : WorkspaceEdit := { documentChanges? := some #[
+    .edit { textDocument := { uri := "file:///a.txt" }, edits := #[insertAt 4] },
+    .edit { textDocument := { uri := "file:///b.txt" }, edits := #[insertAt 0] },
+    .edit { textDocument := { uri := "file:///a.txt" }, edits := #[insertAt 2] }] }
+  toJson edit.firstEditLocation?
+
 -- Only the unversioned edits of the target get the version.
 /--
 info: {"documentChanges":

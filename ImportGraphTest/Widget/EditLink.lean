@@ -3,29 +3,70 @@ module
 public import ImportGraph.Widget.EditLink
 public import Lean.Elab.Command
 
-open ImportGraph Widget Lean Elab Command Lsp
+open ImportGraph Widget Lean Server Elab Command Lsp
 
 /-! ## Outcomes -/
 
 /--
-info: [{"applied": {"unsaved": ["file:///a.txt"]}},
+info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
  {"notApplied": {"reason": "r"}},
  {"unconfirmed": {"reason": "r"}},
  "cancelled"]
 -/
-#guard_msgs in #eval toJson [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied "r",
-  .unconfirmed "r", .cancelled]
+#guard_msgs in #eval toJson [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }],
+  .notApplied "r", .unconfirmed "r", .cancelled]
 
 /-- info: true -/
 #guard_msgs in #eval
-  let outcomes := [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied "r",
+  let outcomes := [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }], .notApplied "r",
     .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
+
+/-! ## What is shown once an edit is applied -/
+
+/-- A current document. -/
+meta def doc : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
+
+/-- An edit inserting at the start of line 2 of `a.txt`. -/
+meta def insertA : WorkspaceEdit := .insertText "file:///d/a.txt" ⟨2, 0⟩ "x"
+
+-- The unsaved files, then the start of the first change.
+/--
+info: [{"uri": "file:///d/b.txt"},
+ {"uri": "file:///d/a.txt",
+  "selection":
+  {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}]
+-/
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #["/d/b.txt"] .firstEdit
+
+/-- info: [] -/
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #[] .none
+
+-- The current document again, after the unsaved files.
+/-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
+#guard_msgs in #eval toJson <| documentsToShow doc insertA #["/d/b.txt"] .none
+
+/--
+info: [{"uri": "file:///d/c.txt",
+  "selection":
+  {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}]
+-/
+#guard_msgs in #eval toJson <|
+  documentsToShow doc insertA #[]
+    (.location { uri := "file:///d/c.txt", range := ⟨⟨1, 0⟩, ⟨1, 3⟩⟩ })
+
+-- An edit without a location to show, as with `.none`.
+/-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
+#guard_msgs in #eval toJson <|
+  documentsToShow doc { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
+    #["/d/b.txt"] .firstEdit
 
 /-! ## Manual checks
 
 Click the links in the infoview, in order. They edit files in `.lake/edit-link-demo/`; to start
-over, delete that directory and restart this file. Expected outcomes:
+over, delete that directory and restart this file. Unless a link says otherwise, once its edit is
+applied, the editor opens the files which the edit left unsaved, and then shows the start of the
+edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 
 1. Creates `new.txt`. The icon turns into a check mark, and the link stays clickable: clicking it
    again shows "`new.txt` already exists." (refusing to overwrite comes before asking whether to
@@ -33,9 +74,8 @@ over, delete that directory and restart this file. Expected outcomes:
 2. Does not overwrite `new.txt`: shows the warning "`new.txt` already exists."
    (The editor is not asked.)
 3. Asks to confirm inserting into `existing.txt` (which `#edit_link_demo` creates), since unsaved
-   changes to it cannot be seen. `[apply anyway]` inserts a line at the top. **Experiment:** if
-   VS Code leaves the change unsaved, the widget says "Not yet saved: `existing.txt`", and clicking
-   the name opens it. Record which happens.
+   changes to it cannot be seen. `[apply anyway]` inserts a line at the top, and shows it.
+   **Experiment:** record whether VS Code leaves the change unsaved.
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
    has been created since this link was made." (if link 1 was clicked), and the unsaved
    changes concern.
@@ -43,14 +83,15 @@ over, delete that directory and restart this file. Expected outcomes:
    `confirmUnseen := false`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was cancelled." Then click again and accept.
-7. Creates `revealed.txt` and opens it.
+7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
 8. A `new-file` codicon alone, with the hover text "Create icon.txt": creates `icon.txt`. While
    pending and once applied, the codicon is replaced by a spinner and then a check.
 9. Text without a codicon: creates `plain.txt`. A check appears before the text once applied.
-10. Appends a comment to the end of this file, without asking: it is the current document. Click
-    again: it asks "This edit has already been applied.", with `[apply anyway]` and `[cancel]`;
-    `[cancel]` returns to the check mark. Move the cursor away from the message and back, or reload
-    the infoview: the link still shows the check mark, and clicking it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
+10. Appends a comment to the end of this file, without asking: it is the current document. The
+    cursor moves to the comment. Click again: it asks "This edit has already been applied.", with
+    `[apply anyway]` and `[cancel]`; `[cancel]` returns to the check mark. Move the cursor away from
+    the message and back, or reload the infoview: the link still shows the check mark, and clicking
+    it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
     again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
     Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
@@ -62,13 +103,18 @@ over, delete that directory and restart this file. Expected outcomes:
 14. Lazy, slow and uninterruptible (about five seconds; it never checks for interruption): after
     `[cancel]`, it stays "Cancelling..." until the computation ends, then returns to the initial
     state without creating `stuck.txt`. `[stop waiting]` returns to the initial state at once.
+15. Asks to confirm inserting into `existing.txt` and `other.txt`. `[apply anyway]` inserts a line
+    at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
+    again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
+    replaces one preview tab with the other.
 -/
 
 elab "#edit_link_demo" : command => liftCoreM do
   let dir := (← IO.currentDir) / ".lake" / "edit-link-demo"
-  unless ← (dir / "existing.txt").pathExists do
-    IO.FS.createDirAll dir
-    IO.FS.writeFile (dir / "existing.txt") "existing\n"
+  IO.FS.createDirAll dir
+  for file in ["existing.txt", "other.txt"] do
+    unless ← (dir / file).pathExists do
+      IO.FS.writeFile (dir / file) "existing\n"
   let newTxt := System.Uri.pathToUri (dir / "new.txt")
   let existingTxt := System.Uri.pathToUri (dir / "existing.txt")
   let revealedTxt := System.Uri.pathToUri (dir / "revealed.txt")
@@ -86,8 +132,9 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
       "6. Insert into new.txt (unchecked, VS Code confirms)" (checkUpToDate := false)
       (confirmUnseen := false),
-    ← editLink (.createFile revealedTxt "revealed\n") "7. Create and open revealed.txt"
-      (reveal? := some { uri := revealedTxt, range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩ }),
+    ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
+      "7. Create revealed.txt and show its second line"
+      (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n") .iconOnly
       (icon := "new-file") (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
@@ -107,6 +154,8 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← lazyEditLink (display := "14. Create stuck.txt slowly, uninterruptibly (lazy)") do
       IO.sleep 5000
       return .createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
+    ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
+      "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 

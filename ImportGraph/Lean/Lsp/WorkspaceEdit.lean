@@ -13,8 +13,8 @@ public import Std.Data.TreeSet
 # Workspace edits
 
 Constructors of and queries about `Lean.Lsp.WorkspaceEdit`s, and the parts of the LSP protocol for
-applying them which Lean core lacks or gets wrong. Everything here is a candidate for upstreaming
-to Lean core; see the `TODO`s.
+applying them, and for showing their results, which Lean core lacks or gets wrong. Everything here
+is a candidate for upstreaming to Lean core; see the `TODO`s.
 -/
 
 open Lean
@@ -36,6 +36,23 @@ structure ApplyWorkspaceEditResult where
   /-- The index of the change in `documentChanges` that failed, if the client reports it. -/
   failedChange? : Option Nat := none
   deriving Inhabited, ToJson, FromJson
+
+/-- The parameters of a `window/showDocument` request, which asks the editor to show a document.
+The infoview's `EditorApi.showDocument` takes the same parameters.
+
+[reference](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showDocument)
+
+TODO: upstream to Lean core, which only has `ShowDocumentClientCapabilities`. -/
+structure ShowDocumentParams where
+  /-- The URI of the document to show. -/
+  uri : DocumentUri
+  /-- Whether to show the document in an external program, such as a web browser. -/
+  external? : Option Bool := none
+  /-- Whether the editor showing the document should take focus. -/
+  takeFocus? : Option Bool := none
+  /-- A range to select in the document, if it is a text document. -/
+  selection? : Option Range := none
+  deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- Annotates the given `DocumentChange` (and all of its edits, if applicable) with `id`.
 Overwrites any existing annotations. -/
@@ -198,6 +215,31 @@ def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
 def lastEditedLines (edit : WorkspaceEdit) : Std.TreeMap DocumentUri Nat :=
   edit.textEdits.foldl (init := ∅) fun lines (uri, e) =>
     lines.alter uri fun line? => some <| max (line?.getD 0) e.range.end.line
+
+/-- The start of the topmost change which `edit` makes to the first file it changes, if any: the
+start of the file if `edit` creates it or renames a file to it, and otherwise the topmost start of
+its nontrivial text edits to it. Deleting a file does not count as changing it.
+
+This is where the change starts in the file as it is after `edit`. Each `TextDocumentEdit` is
+applied to the text as it is after the changes before it, and a change starting at or below a
+position does not move it. -/
+def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
+  let changes := edit.allDocumentChanges
+  let uri ← changes.findSome? fun
+    | .edit e => if e.edits.any (!·.isTrivial) then some e.textDocument.uri else none
+    | .create c => some c.uri
+    | .rename r => some r.newUri
+    | .delete _ => none
+  let replaced := changes.any fun
+    | .create c => c.uri == uri
+    | .rename r => r.newUri == uri
+    | _ => false
+  let start ← if replaced then some ⟨0, 0⟩ else
+    edit.textEdits.foldl (init := none) fun start? (uri', e) =>
+      if uri' != uri then start? else
+      some <| start?.elim e.range.start fun start =>
+        if compare e.range.start start == .lt then e.range.start else start
+  return { uri, range := ⟨start, start⟩ }
 
 /-- The files which `edit` creates, renames (by either name) or deletes. -/
 def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=

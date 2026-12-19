@@ -66,6 +66,32 @@ inductive EditSource where
   /-- The edit is computed when the link is clicked. -/
   | lazy (edit : Deferred Lsp.WorkspaceEdit)
 
+/-- What the editor shows once an edit link's edit has been applied, after opening the files whose
+changes the edit left unsaved (see `documentsToShow`). -/
+inductive RevealLocation where
+  /-- Nothing: the current document is shown again, if other files were opened. -/
+  | none
+  /-- The start of the topmost change to the first file which the edit changes (see
+  `Lsp.WorkspaceEdit.firstEditLocation?`), or, if it changes none, nothing. -/
+  | firstEdit
+  /-- The location `loc`, in the files as they are after the edit. -/
+  | location (loc : Lsp.Location)
+  deriving Inhabited, BEq
+
+/-- The documents to show, in order, once `edit` has been applied from the document `doc`, leaving
+its changes to the files `unsaved` unsaved: first those files, so that the user sees that they need
+saving (the editor cannot be asked to save them), and then where `reveal` says. -/
+def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+    (unsaved : Array System.FilePath) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
+  let opened := unsaved.map fun path => { uri := System.Uri.pathToUri path }
+  let location? := match reveal with
+    | .none => none
+    | .firstEdit => edit.firstEditLocation?
+    | .location loc => some loc
+  match location? with
+  | some loc => opened.push { uri := loc.uri, selection? := loc.range }
+  | none => if opened.isEmpty then #[] else opened.push { uri := doc.uri }
+
 /-- What the server knows about an edit link. The widget refers to it with a `WithRpcRef`, without
 seeing it. -/
 structure EditLinkData where
@@ -73,6 +99,8 @@ structure EditLinkData where
   source : EditSource
   /-- A label for the edit in the editor's undo stack. -/
   label? : Option String
+  /-- What the editor shows once the edit has been applied. -/
+  reveal : RevealLocation
   /-- What the files the edit depends on were like when the link was made, if they are to be
   checked (see `precheck`). -/
   baseline? : Option Baseline
@@ -90,9 +118,9 @@ structure EditLinkData where
 
 /-- What became of an edit which the user asked to apply. -/
 inductive ApplyEditOutcome where
-  /-- The editor applied the edit. Its changes to the files `unsaved` are in the editor, but not
-  yet saved. -/
-  | applied (unsaved : Array Lsp.DocumentUri)
+  /-- The editor applied the edit. The widget then shows the documents `toShow`, in order (see
+  `documentsToShow`). -/
+  | applied (toShow : Array Lsp.ShowDocumentParams)
   /-- The edit was not applied, because of `reason`. -/
   | notApplied (reason : String)
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
@@ -143,7 +171,7 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
     | .success result => do
       if result.applied then
         link.applied.set true
-        return .applied <| (← before.unchangedFiles).map System.Uri.pathToUri
+        return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
       let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
@@ -215,14 +243,12 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
-* `reveal?`: if present, a location to show in the editor once the edit has been applied.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : LinkDisplay
   icon : String
   hoverText : String
-  reveal? : Option Lsp.Location := none
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
@@ -232,8 +258,9 @@ it shows
 * while the edit is being applied, a link to cancel it, and while cancelling, a link to stop
   waiting for the outcome;
 * why the edit needs confirmation, with links to apply it anyway or cancel it;
-* why the edit was not applied, if it was not; or
-* which files the edit changed without saving them, as links which open them. -/
+* why the edit was not applied, if it was not.
+
+Once the edit has been applied, it shows the documents which the server says to show. -/
 @[widget_module]
 def EditLink : Widget.Module where javascript := r#"
 import * as React from 'react'
@@ -244,15 +271,13 @@ const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
 
-const fileName = uri => decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1))
-
 // A random ID for a call to `applyEditViaServer`. It must differ from the IDs of other calls on the
 // same link, which other widgets showing the link may make too, so it cannot merely count.
 const newCallId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
     .join('')
 
-export default function ({ link, display, icon, hoverText, reveal }) {
+export default function ({ link, display, icon, hoverText }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -267,9 +292,8 @@ export default function ({ link, display, icon, hoverText, reveal }) {
   }
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
-  // The link's state: `{ kind }`, with `unsaved` (the URIs of the files the edit left unsaved) if
-  // `kind` is 'applied', and `reason` if it is 'unconfirmed', 'notApplied' or 'error'. Mostly an
-  // outcome of `applyEditViaServer`.
+  // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
+  // 'error'. Mostly an outcome of `applyEditViaServer`.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which cancelling returns to.
   const lastApplied = React.useRef(null)
@@ -285,7 +309,7 @@ export default function ({ link, display, icon, hoverText, reveal }) {
     rs.call('ImportGraph.Widget.editLinkAppliedViaServer', link)
       .then(applied => {
         if (!mounted || !applied) return
-        const appliedState = { kind: 'applied', unsaved: [] }
+        const appliedState = { kind: 'applied' }
         lastApplied.current ??= appliedState
         setState(current => current.kind === 'idle' ? appliedState : current)
       })
@@ -314,12 +338,9 @@ export default function ({ link, display, icon, hoverText, reveal }) {
     const [kind, args] = typeof outcome === 'string' ? [outcome, {}] : Object.entries(outcome)[0]
     outcome = { kind, ...args }
     if (outcome.kind === 'applied') {
-      lastApplied.current = outcome
-      setState(outcome)
-      if (reveal) {
-        const { line, character } = reveal.range.start
-        await ec.revealPosition({ uri: reveal.uri, line, character })
-      }
+      lastApplied.current = { kind: 'applied' }
+      setState(lastApplied.current)
+      for (const show of outcome.toShow) await ec.api.showDocument(show)
     } else if (outcome.kind === 'cancelled') {
       setState(settled())
     } else setState(outcome)
@@ -373,19 +394,15 @@ export default function ({ link, display, icon, hoverText, reveal }) {
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))],
     notApplied: () => [state.reason],
     error: () => [state.reason],
-    applied: () => state.unsaved.length === 0 ? [] : ['Not yet saved: ',
-      ...state.unsaved.flatMap((uri, i) => [i > 0 && ', ',
-        action(h('code', {}, fileName(uri)), 'Open ' + fileName(uri),
-          () => void ec.revealPosition({ uri, line: 0, character: 0 }))])],
   }[state.kind]?.() ?? []
   return h('span', {}, main, after.length > 0 && h('span', { style }, ' ', ...after))
 }
 "#
 
 /-- Builds the edit link widget for `link`; see `editLink`. -/
-def mkEditLink (link : EditLinkData) (display : LinkDisplay) (icon hoverText : String)
-    (reveal? : Option Lsp.Location) : CoreM MessageData := do
-  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText, reveal? }
+def mkEditLink (link : EditLinkData) (display : LinkDisplay) (icon hoverText : String) :
+    CoreM MessageData := do
+  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
@@ -402,7 +419,9 @@ editor applied it.
 * `label?` labels the edit in the editor's undo stack.
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
-* `reveal?` is a location to show in the editor once the edit has been applied.
+* `reveal` is what the editor shows once the edit has been applied: by default, the start of its
+  first change (see `RevealLocation`). Before that, the files whose changes the edit left unsaved
+  are opened, so that the user sees that they need saving (see `documentsToShow`).
 * If `checkUpToDate` is true (the default), the user is asked to confirm the edit if a part of a
   file which it depends on has changed by the time the link is clicked (see `Baseline` and
   `FileExtent`). For the current document, this is the Lean server's copy, which includes unsaved
@@ -416,7 +435,7 @@ See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 edit when the link is clicked. -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none)
+    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
   let baseline? ← if checkUpToDate then
     pure <| some { document := ← getFileMap, disk := ← FileSnapshot.take (fileExtents edit) }
@@ -425,9 +444,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
   mkEditLink
-    { source := .eager edit, label?, baseline?, notAppliedHint, confirmUnseen, cancellation,
+    { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen, cancellation,
       applied }
-    display icon hoverText reveal?
+    display icon hoverText
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
 context in which `lazyEditLink` is run (see `Deferred.ofCoreM`). If `mkEdit` throws, the edit is
@@ -440,7 +459,7 @@ user is asked to confirm an edit to the current document if the part of it which
 has changed since then (see `Baseline`). -/
 def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal? : Option Lsp.Location := none)
+    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
   let baseline? ← if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
   let lazy ← Deferred.ofCoreM mkEdit
@@ -448,8 +467,8 @@ def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (ico
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
   mkEditLink
-    { source := .lazy lazy, label?, baseline?, notAppliedHint, confirmUnseen, cancellation,
+    { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen, cancellation,
       applied }
-    display icon hoverText reveal?
+    display icon hoverText
 
 end ImportGraph.Widget
