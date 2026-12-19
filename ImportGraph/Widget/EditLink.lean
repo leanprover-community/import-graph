@@ -151,7 +151,10 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send => unlessCancelled cancelTk do
   let edit := edit.withVersion doc.isAt docMeta.version
-  let before ← FileSnapshot.take doc ((textEditedFiles doc edit).map (·, .whole))
+  -- To tell which files the edit leaves unsaved. The current document is left out: the server's
+  -- copy of it already has the editor's changes, so it cannot tell whether they are saved.
+  let before ← FileSnapshot.take doc <| (filePaths edit.textEditedFiles).filterMap fun path =>
+    if path == doc.path then none else some (path, .whole)
   let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
   let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
     "workspace/applyEdit" params.toJsonWithNullVersions

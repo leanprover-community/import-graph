@@ -73,10 +73,6 @@ def filePath? (uri : Lsp.DocumentUri) : Option System.FilePath :=
 def fileDisplayName (path : System.FilePath) : String :=
   s!"`{path.fileName.getD path.toString}`"
 
-/-- The names of the files `paths`, in backticks and separated by commas, for use in messages. -/
-def fileDisplayNames (paths : Array System.FilePath) : String :=
-  ", ".intercalate (paths.map fileDisplayName).toList
-
 /-- The paths of the `file://` URIs among `uris`, normalized (see `filePath?`). -/
 def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array System.FilePath :=
   uris.foldl (init := #[]) fun paths uri => (filePath? uri).elim paths paths.push
@@ -112,10 +108,6 @@ namespace FileState
 def ofText (text : FileMap) (extent : FileExtent := .whole) : FileState :=
   .present (hash (extent.slice text))
 
-/-- The state of an empty file. -/
-def empty : FileState :=
-  ofText (FileMap.ofString "")
-
 /-- The current state of the part `extent` of the file at `path` on disk.
 
 Contents which are valid UTF-8 are read as the Lean server reads a document, with `\r\n` line
@@ -130,7 +122,7 @@ def readDisk (path : System.FilePath) (extent : FileExtent := .whole) : IO FileS
 /-- Whether a file in state `after` has the same contents as one in state `before`, or is empty
 having been absent. In other words, whether a text edit to the file has not reached it. -/
 def unchangedBy (before after : FileState) : Bool :=
-  after == before || (before == .absent && after == .empty)
+  after == before || (before == .absent && after == ofText (FileMap.ofString ""))
 
 end FileState
 
@@ -259,11 +251,8 @@ refuse it. -/
 def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
   let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
   if existing.isEmpty then return none
-  return s!"{fileDisplayNames existing} already exist{if existing.size == 1 then "s" else ""}."
-
-/-- The files other than `doc` whose text `edit` changes. -/
-def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
-  (filePaths edit.textEditedFiles).filter (· != doc.path)
+  let names := ", ".intercalate (existing.map fileDisplayName).toList
+  return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
 
 /-- The files other than `doc` whose existing text `edit` changes: those it makes text edits to
 without creating them. Neither the server nor the widget can see unsaved changes to them in the
@@ -315,8 +304,9 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : CurrentDocument) (edit : Lsp
   concerns := concerns ++ (← (← expected.snapshotFor edit).changeReasons doc)
   let unseen := unseenFiles doc edit
   if opts.confirmUnseen && !unseen.isEmpty then
-    concerns := concerns.push s!"Unsaved changes to {fileDisplayNames unseen} in the editor \
-      cannot be seen from here, and would put this edit in the wrong place."
+    let names := ", ".intercalate (unseen.map fileDisplayName).toList
+    concerns := concerns.push s!"Unsaved changes to {names} in the editor cannot be seen from \
+      here, and would put this edit in the wrong place."
   return if concerns.isEmpty then .send else .confirm (" ".intercalate concerns.toList)
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
