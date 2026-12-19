@@ -189,8 +189,8 @@ structure FileRecord where
   deriving Inhabited, BEq, Repr
 
 /-- How what an edit depends on in a file has changed since its link was made (see
-`DependenceChange`). -/
-inductive DependenceChangeKind where
+`DependencyChange`). -/
+inductive DependencyChangeKind where
   /-- The file did not exist, and now does. -/
   | created
   /-- The file existed, and now does not. -/
@@ -202,21 +202,21 @@ inductive DependenceChangeKind where
 
 /-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
 where a change is. -/
-def DependenceChangeKind.toFileChangeType : DependenceChangeKind → Lsp.FileChangeType
+def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileChangeType
   | .created => .Created
   | .deleted => .Deleted
   | .changed _ => .Changed
 
 /-- A change, since an edit link was made, to what its edit depends on in the file at `uri`. -/
-structure DependenceChange where
+structure DependencyChange where
   /-- The file, by its normalized URI. -/
   uri : Lsp.DocumentUri
   /-- How it changed. -/
-  kind : DependenceChangeKind
+  kind : DependencyChangeKind
   deriving Inhabited, BEq, Repr
 
 /-- A sentence saying what `change` is, for messages. -/
-def DependenceChange.message (change : DependenceChange) : String :=
+def DependencyChange.message (change : DependencyChange) : String :=
   let what := match change.kind with
     | .created => "has been created"
     | .deleted => "has been deleted"
@@ -240,7 +240,7 @@ def take (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) : IO FileSna
   return { records }
 
 /-- How what each record of `s` is on has changed on disk since `s` was taken, if it has. -/
-def changes (s : FileSnapshot) : IO (Array DependenceChange) :=
+def changes (s : FileSnapshot) : IO (Array DependencyChange) :=
   s.records.filterMapM fun r => do
     let now ← FileState.readDisk r.path r.dependence
     if now == r.state then return none
@@ -336,9 +336,9 @@ structure Baseline where
 from the document `doc`: in the current document, in the server's copy of its text, and in other
 files, on disk. -/
 def Baseline.changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    IO (Array DependenceChange) := do
+    IO (Array DependencyChange) := do
   let uri := doc.uri.normalize
-  let documentChange? : Option DependenceChange := (editDependencies edit)[uri]? |>.bind
+  let documentChange? : Option DependencyChange := (editDependencies edit)[uri]? |>.bind
     fun dependence => do
       guard (dependence.slice b.document != dependence.slice doc.text)
       return { uri, kind := .changed dependence }
@@ -404,7 +404,7 @@ structure Concerns where
   /-- Whether, and how, the edit has already been applied from the same link. -/
   applied : AppliedStatus := .notApplied
   /-- How what the edit depends on has changed since its link was made (see `Baseline.changes`). -/
-  changes : Array DependenceChange := #[]
+  changes : Array DependencyChange := #[]
   /-- The files whose unsaved changes in the editor the edit may not fit (see `unseenFiles`). -/
   unseen : Array Lsp.DocumentUri := #[]
   deriving Inhabited, BEq, Repr
