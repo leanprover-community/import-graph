@@ -1,6 +1,7 @@
 module
 
 public import ImportGraph.Widget.EditLink
+public meta import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 public import Lean.Elab.Command
 
 open ImportGraph Widget Lean Server Elab Command Lsp
@@ -60,6 +61,59 @@ info: [{"uri": "file:///d/c.txt",
   documentsToShow doc { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
     #["/d/b.txt"] .firstEdit
 
+/-! ## Code actions -/
+
+/-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
+meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
+    IO EditLinkData := do
+  let disk ← FileSnapshot.take (fileExtents edit)
+  let baseline : Baseline := { document := doc.text, disk }
+  let applied ← IO.mkRef status
+  return { edit, label? := none, reveal := .none, baseline? := some baseline,
+           notAppliedHint := "", confirmUnseen := true, applied }
+
+/-- Prints the edit which the code action of `link` gives, or why it gives none. -/
+meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
+  match ← codeActionEdit vscodeCaps doc link "Title" with
+  | .ok edit => IO.println edit.toJsonWithNullVersions
+  | .error reason => IO.println reason
+
+-- An edit to the current document is given its version.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]}]}
+-/
+#guard_msgs in #eval do printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x"))
+
+-- An edit which needs confirmation asks for it in the editor, with the reason.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x",
+     "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changeAnnotations":
+ {"ImportGraph.needsConfirmation":
+  {"needsConfirmation": true,
+   "label": "Title",
+   "description": "This edit has already been applied."}}}
+-/
+#guard_msgs in #eval do
+  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
+
+-- An edit to the text of another file cannot be a code action yet.
+/--
+info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
+-/
+#guard_msgs in #eval do
+  printCodeActionEdit (← linkTo (.insertText "file:///d/a.txt" ⟨0, 0⟩ "x"))
+
 /-! ## Manual checks
 
 Click the links in the infoview, in order. They edit files in `.lake/edit-link-demo/`; to start
@@ -97,6 +151,14 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
     again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
     replaces one preview tab with the other.
+12. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 12)" appends a
+    comment to the end of this file. Move the cursor to the message and back: link 12 shows a check
+    mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
+    Code's preview, which says "This edit has already been applied, as a code action."
+    **Experiment:** record whether merely highlighting the quick fix in the menu already marks it as
+    chosen.
+13. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 13)"
+    shows a warning that it cannot be applied as a code action, and changes nothing.
 -/
 
 elab "#edit_link_demo" : command => liftCoreM do
@@ -133,6 +195,11 @@ elab "#edit_link_demo" : command => liftCoreM do
       "10. Append a comment to this file",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "11. Insert into existing.txt and other.txt, staying here" (reveal := .none),
+    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 12\n")
+      "12. Append a comment to this file (also a quick fix here)"
+      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 12)" }),
+    ← editLink (insert existingTxt) "13. Insert into existing.txt (its quick fix refuses)"
+      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 13)" }),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 

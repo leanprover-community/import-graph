@@ -190,12 +190,14 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 `change dir`, and decides whether to send the edit. -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
-    (confirmUnseen := true) (alreadyApplied := false) (force := false) : IO Precheck := do
+    (confirmUnseen := true) (status : AppliedStatus := .notApplied) (force := false) :
+    IO Precheck := do
   let dir ← scratchDir
   let baseline : Baseline :=
     { document := FileMap.ofString doc, disk := ← FileSnapshot.take (fileExtents (edit dir)) }
   change dir
-  precheck vscodeCaps (docWith doc dir) (edit dir) baseline { confirmUnseen, alreadyApplied, force }
+  let opts := { confirmUnseen, applied := status, force }
+  precheck vscodeCaps (docWith doc dir) (edit dir) baseline opts
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .createFile (System.Uri.pathToUri (dir / file)) "created\n"
@@ -228,8 +230,15 @@ info: ImportGraph.Widget.Precheck.confirm
 info: ImportGraph.Widget.Precheck.confirm
   "This edit has already been applied. `old.txt` has changed in its first line since this link was made."
 -/
-#guard_msgs in #eval precheckAfter (insertInto "old.txt") (alreadyApplied := true)
+#guard_msgs in #eval precheckAfter (insertInto "old.txt") (status := .applied)
   (confirmUnseen := false) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+
+-- An edit chosen as a code action may not have been applied, if the editor asked to confirm it.
+/--
+info: ImportGraph.Widget.Precheck.confirm "This edit may already have been applied, as a code action."
+-/
+#guard_msgs in #eval precheckAfter (insertInto "old.txt") (confirmUnseen := false)
+  (status := .chosenAsCodeAction (mayBeCancelled := true))
 
 -- Confirming does not let an edit overwrite a file.
 /-- info: ImportGraph.Widget.Precheck.refuse "`new.txt` already exists." -/

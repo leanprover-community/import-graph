@@ -7,6 +7,7 @@ module
 
 public meta import ImportGraph.Widget.EditLink.Check
 public meta import ImportGraph.Widget.LinkDisplay
+public meta import Lean.Server.CodeActions.Basic
 
 /-!
 # Edit links
@@ -44,6 +45,22 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
 
 VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses the reason from
 the edit itself; see `guessNotAppliedReason?`.
+
+## Code actions
+
+An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
+`EditCodeAction`). The edit is checked with `precheck` when the user chooses the code action, as it
+would be when the link is clicked (see `codeActionEdit`). The editor then applies the edit itself,
+which leaves some things out:
+
+* The user is asked to confirm an edit in the editor's own preview, with the reason as its
+  description, rather than in the widget.
+* The server is not told whether the editor applied the edit, so it records only that the code
+  action was chosen (see `AppliedStatus.chosenAsCodeAction`).
+* No documents are shown once the edit has been applied (see `RevealLocation`).
+* An edit which changes the text of files other than the current document cannot be a code action
+  yet: Lean core would send it without versions, and vscode-languageclient would reject it (see
+  `Lsp.WorkspaceEdit.hasUnversionedTextEdits`).
 -/
 
 open Lean Server
@@ -96,8 +113,9 @@ structure EditLinkData where
   /-- Whether to ask for confirmation of edits to the existing text of files other than the current
   document (see `precheck`). -/
   confirmUnseen : Bool
-  /-- Whether the edit has been applied from this link, by any widget showing it. -/
-  applied : IO.Ref Bool
+  /-- Whether, and how, the edit has been applied from this link, by any widget showing it or by its
+  code action. -/
+  applied : IO.Ref AppliedStatus
   deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
@@ -138,8 +156,8 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let alreadyApplied ← link.applied.get
-  let opts := { confirmUnseen := link.confirmUnseen, alreadyApplied, force := p.force }
+  let status ← link.applied.get
+  let opts := { confirmUnseen := link.confirmUnseen, applied := status, force := p.force }
   match ← precheck caps doc link.edit link.baseline? opts with
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
@@ -154,19 +172,104 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   RequestM.mapTaskCheap response fun
     | .success result => do
       if result.applied then
-        link.applied.set true
+        link.applied.set .applied
         return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
       let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
-/-- Whether the edit of the link `link` has been applied (see `EditLinkData.applied`), for a widget
-which has just been mounted: the infoview mounts a message's widgets afresh whenever it shows the
-message again, e.g. when the cursor comes back to it, and the widget's own state starts afresh. -/
+/-- The text shown on hover over a link whose edit has been applied as `status` says, if it has. -/
+def AppliedStatus.hoverText? : AppliedStatus → Option String
+  | .notApplied => none
+  | .applied => "Edit applied"
+  | .chosenAsCodeAction false => "Edit applied as a code action"
+  | .chosenAsCodeAction true =>
+    "Edit chosen as a code action; it may have been cancelled in the editor"
+
+/-- If the edit of the link `link` has been applied (see `EditLinkData.applied`), the text to show
+on hover over it. For a widget which has just been mounted: the infoview mounts a message's widgets
+afresh whenever it shows the message again, e.g. when the cursor comes back to it, and the widget's
+own state starts afresh. -/
 @[server_rpc_method]
 public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
-    RequestM (RequestTask Bool) := do
-  return ServerTask.pure <| .ok (← link.val.applied.get)
+    RequestM (RequestTask (Option String)) := do
+  return ServerTask.pure <| .ok (← link.val.applied.get).hoverText?
+
+/-- A code action which offers an edit link's edit, besides the link itself (see `editLink`). -/
+structure EditCodeAction where
+  /-- The syntax at which the code action is offered: whenever the cursor or selection is on one of
+  its lines. -/
+  ref : Syntax
+  /-- The title of the code action. -/
+  title : String
+
+/-- The info tree entry for an `EditCodeAction`, which `editLinkCodeActions` looks for. -/
+structure EditCodeActionInfo where
+  /-- The link whose edit the code action offers. -/
+  link : EditLinkData
+  /-- The title of the code action. -/
+  title : String
+  deriving TypeName
+
+/-- The edit which the code action of `link`, titled `title`, gives the editor to apply from the
+document `doc` when the user chooses it, or why it gives none.
+
+The edit is checked with `precheck`, as when the link is clicked. If it needs confirmation, it is
+marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
+with the reason as its description. It is refused if the editor cannot ask, or if it changes the
+text of files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
+def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
+    (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
+  let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
+  if (versioned link.edit).hasUnversionedTextEdits then
+    return .error "This edit cannot be applied as a code action, since it changes the text of \
+      files other than the current document; click its link instead."
+  let opts := { confirmUnseen := link.confirmUnseen, applied := ← link.applied.get }
+  match ← precheck caps doc link.edit link.baseline? opts with
+  | .refuse reason => return .error reason
+  | .send => return .ok (versioned link.edit)
+  | .confirm reason =>
+    let edit := link.edit.requireConfirmation title reason
+    if let some unsupported := edit.unsupportedReason? caps then
+      return .error s!"{reason} {unsupported}"
+    return .ok (versioned edit)
+
+/-- Offers the code actions of the edit links whose syntax (see `EditCodeAction.ref`) is on the
+lines of `params.range`.
+
+When one is chosen, `codeActionEdit` gives its edit, and the link records that its code action was
+chosen (see `AppliedStatus.chosenAsCodeAction`). If it gives none, the editor is asked to show
+why, with a `window/showMessageRequest` request whose response is not awaited. Lean computes the
+code actions again when one is chosen (see `Lean.Server.handleCodeActionResolve`), so the document
+is then as it is at that moment. -/
+@[code_action_provider]
+def editLinkCodeActions : CodeActionProvider := fun params snap => do
+  let rc ← read
+  let doc := rc.doc.meta
+  let caps := rc.initParams.capabilities
+  let infos := snap.infoTree.foldInfo (init := #[]) fun _ info infos => Id.run do
+    let .ofCustomInfo { stx, value } := info | infos
+    let some codeAction := value.get? EditCodeActionInfo | infos
+    let some range := stx.getRange? | infos
+    let range := doc.text.utf8RangeToLspRange range
+    let overlaps :=
+      range.start.line ≤ params.range.end.line && params.range.start.line ≤ range.end.line
+    unless overlaps do return infos
+    infos.push codeAction
+  return infos.map fun { link, title } => {
+    eager := { title, kind? := "quickfix" }
+    lazy? := some do
+      match ← codeActionEdit caps doc link title with
+      | .ok edit =>
+        link.applied.set (.chosenAsCodeAction edit.needsConfirmation)
+        return { title, kind? := "quickfix", edit? := edit }
+      | .error reason =>
+        let message : Lsp.ShowMessageRequestParams :=
+          { type := .warning, message := reason, actions? := none }
+        let request := RequestM.sendServerRequest Lsp.ShowMessageRequestParams Json
+          "window/showMessageRequest" message
+        discard <| EIO.toIO (fun e => .userError e.message) (request.run rc)
+        return { title, kind? := "quickfix" } }
 
 /--
 Props for the edit link widget.
@@ -223,13 +326,14 @@ export default function ({ link, display, icon, hoverText }) {
   const settled = () => lastApplied.current ?? { kind: 'idle' }
 
   // When mounted, asks the server whether the edit has been applied already, from this or another
-  // widget showing the link. Changes nothing if the user has clicked in the meantime.
+  // widget showing the link, or as a code action, and if so, what to say on hover. Changes nothing
+  // if the user has clicked in the meantime.
   React.useEffect(() => {
     let mounted = true
     rs.call('ImportGraph.Widget.editLinkAppliedViaServer', link)
-      .then(applied => {
-        if (!mounted || !applied) return
-        const appliedState = { kind: 'applied' }
+      .then(title => {
+        if (!mounted || title == null) return
+        const appliedState = { kind: 'applied', title }
         lastApplied.current ??= appliedState
         setState(current => current.kind === 'idle' ? appliedState : current)
       })
@@ -262,7 +366,9 @@ export default function ({ link, display, icon, hoverText }) {
   // again.
   const onClick = () => void apply(false)
 
-  const { iconName, title, color } = looks[state.kind]
+  // The state may say what to show on hover instead.
+  const { iconName, color } = looks[state.kind]
+  const title = state.title ?? looks[state.kind].title
   const iconClass = 'font-codicon codicon codicon-' + iconName
   const style = color ? { color } : undefined
   // While pending, the link cannot be clicked.
@@ -322,19 +428,25 @@ editor applied it.
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
+* If `codeAction?` is given, the edit is also offered as a code action, at the syntax it gives (see
+  `EditCodeAction` and `editLinkCodeActions`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits. -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
+    (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
+    CoreM MessageData := do
   let baseline? ← if checkUpToDate then
     pure <| some { document := ← getFileMap, disk := ← FileSnapshot.take (fileExtents edit) }
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
-  let applied ← IO.mkRef false
-  mkEditLink { edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen, applied }
-    display icon hoverText
+  let applied ← IO.mkRef .notApplied
+  let link := { edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen, applied }
+  if let some { ref, title } := codeAction? then
+    let info : EditCodeActionInfo := { link, title }
+    Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
+  mkEditLink link display icon hoverText
 
 end ImportGraph.Widget

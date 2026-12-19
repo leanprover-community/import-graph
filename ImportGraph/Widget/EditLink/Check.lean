@@ -280,14 +280,34 @@ inductive Precheck where
   | confirm (reason : String)
   deriving Inhabited, BEq, Repr
 
+/-- Whether, and how, an edit link's edit has been applied. -/
+inductive AppliedStatus where
+  /-- It has not been applied. -/
+  | notApplied
+  /-- The editor applied it when the link was clicked. -/
+  | applied
+  /-- The user chose the link's code action, so the editor was given the edit to apply. The server
+  is not told whether it applied it. If `mayBeCancelled`, the editor asked the user to confirm the
+  edit first, so that it may well not have; otherwise, it almost certainly did. -/
+  | chosenAsCodeAction (mayBeCancelled : Bool)
+  deriving Inhabited, BEq, Repr
+
+/-- Why applying an edit again needs confirmation, if it does, given that it has been applied as
+`status` says. -/
+def AppliedStatus.concern? : AppliedStatus → Option String
+  | .notApplied => none
+  | .applied => "This edit has already been applied."
+  | .chosenAsCodeAction false => "This edit has already been applied, as a code action."
+  | .chosenAsCodeAction true => "This edit may already have been applied, as a code action."
+
 /-- What `precheck` asks the user to confirm, besides changes to the files an edit depends on. -/
 structure PrecheckOptions where
   /-- Whether to ask for confirmation of edits to the existing text of files other than the current
   document, whose unsaved changes cannot be seen (see `unseenFiles`). -/
   confirmUnseen : Bool := true
   /-- Whether the edit has already been applied from the same link, so that applying it again needs
-  confirmation. -/
-  alreadyApplied : Bool := false
+  confirmation (see `AppliedStatus.concern?`). -/
+  applied : AppliedStatus := .notApplied
   /-- Whether to send the edit without asking for any confirmation, e.g. because the user has just
   given it. -/
   force : Bool := false
@@ -299,7 +319,7 @@ The edit is refused if the editor cannot apply it as intended, or if it would cr
 overwriting it which already exists. Otherwise, unless `opts.force` is true, the user is asked to
 confirm it if
 
-* it has already been applied (`opts.alreadyApplied`),
+* it has already been applied (`opts.applied`),
 * the part of a file which the edit depends on has changed since `baseline?` was taken, if it is
   given (see `Baseline.changeReasons`), or
 * `opts.confirmUnseen` is true and the edit changes the existing text of files other than `doc`
@@ -309,7 +329,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Lsp.Wo
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   if let some reason ← existingCreatesReason? edit then return .refuse reason
   if opts.force then return .send
-  let mut concerns := if opts.alreadyApplied then #["This edit has already been applied."] else #[]
+  let mut concerns := opts.applied.concern?.toArray
   if let some baseline := baseline? then
     concerns := concerns ++ (← baseline.changeReasons doc edit)
   let unseen := unseenFiles doc edit
