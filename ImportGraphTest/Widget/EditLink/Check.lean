@@ -66,7 +66,8 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 #guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
-#guard_msgs in #eval diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .none)] }
+#guard_msgs in #eval
+  diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .mereExistence)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
@@ -388,5 +389,5 @@ info: "asks: This edit has already been applied. `old.txt` has changed above lin
 
 -- As LSP numbers them: `Created` is 1, `Changed` 2 and `Deleted` 3.
 /-- info: #[1, 3, 2] -/
-#guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .none].map
+#guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .mereExistence].map
   (toJson ·.toFileChangeType)

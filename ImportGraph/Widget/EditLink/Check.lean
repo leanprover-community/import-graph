@@ -95,19 +95,20 @@ inductive EditDependence where
   /-- All of the file, e.g. because the edit creates, renames or deletes it. -/
   | whole
   /-- The text before the position `pos`, and whether the file exists. In particular,
-  `upTo ⟨0, 0⟩` is only whether the file exists (see `EditDependence.none`). -/
+  `upTo ⟨0, 0⟩` is only whether the file exists (see `EditDependence.mereExistence`). -/
   | upTo (pos : Lsp.Position)
   deriving Inhabited, BEq, Repr
 
 namespace EditDependence
 
-/-- Nothing in the text of the file, only whether it exists: the text before its start. E.g. an
-insertion at the start of a file depends on nothing else. -/
-def none : EditDependence := .upTo ⟨0, 0⟩
+/-- Whether the file exists, and nothing in its text: the text before its start. E.g. an insertion
+at the start of a file depends on nothing else. Unlike depending on nothing at all, this depends on
+the file not having been created or deleted. -/
+def mereExistence : EditDependence := .upTo ⟨0, 0⟩
 
-/-- Whether `dependence` is on nothing in the text of the file, only on whether it exists (see
-`EditDependence.none`). -/
-def isNone : EditDependence → Bool
+/-- Whether `dependence` is only on whether the file exists, and on nothing in its text (see
+`EditDependence.mereExistence`). -/
+def isMereExistence : EditDependence → Bool
   | .upTo ⟨0, 0⟩ => true
   | _ => false
 
@@ -382,7 +383,7 @@ in `diskTextDependencies`, since the server sees its text. -/
 def diskTextDependencies (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     Array Lsp.DocumentUri :=
   (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
-    if dependence.isNone || uri.normEq doc.uri then uris else uris.push uri
+    if dependence.isMereExistence || uri.normEq doc.uri then uris else uris.push uri
 
 /-- What `precheck` finds which the user may be asked to confirm an edit despite, before it is
 sent. -/
