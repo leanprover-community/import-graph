@@ -136,8 +136,8 @@ structure ApplyEditParams where
 
 /-- Checks the edit of an edit link with `precheck`. Unless it is refused, or has concerns which
 the link asks about (`EditLinkData.askAbout`) and the user has not confirmed (`p.force`), asks the
-editor to apply it by sending it a `workspace/applyEdit` request. If `p.confirmInEditor`, the edit is
-marked with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`.
+editor to apply it by sending it a `workspace/applyEdit` request. If `p.confirmInEditor`, the edit
+is marked with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
