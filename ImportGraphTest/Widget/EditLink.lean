@@ -134,6 +134,11 @@ info: {"documentChanges":
 #guard_msgs in #eval do
   printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
 
+-- An edit which is being applied from its link gives no code action edit.
+/-- info: This edit is already being applied. -/
+#guard_msgs in #eval do
+  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (applying := true))
+
 -- An edit to the text of another file cannot be a code action yet.
 /--
 info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
