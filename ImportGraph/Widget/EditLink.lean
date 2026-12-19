@@ -142,8 +142,12 @@ inductive ApplyEditOutcome where
   /-- The editor applied the edit. The widget then shows the documents `toShow`, in order (see
   `documentsToShow`). -/
   | applied (toShow : Array Lsp.ShowDocumentParams)
-  /-- The edit was not applied, because of `reason`. -/
+  /-- The edit was not applied, because of `reason`. Clicking the link again may apply it. -/
   | notApplied (reason : String)
+  /-- The edit cannot be applied as it is, because of `reason`, which no confirmation overrides:
+  the editor cannot apply it as intended, or it would create a file which exists (see `precheck`).
+  -/
+  | refused (reason : String)
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
@@ -171,8 +175,9 @@ is set before the edit is sent, it is not sent.
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
 editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
-not, and gives no reason, guesses the reason with `guessNotAppliedReason?`, or else gives the link's
-`notAppliedHint`. -/
+not, the edit was refused if it would create a file which now exists (see `existingCreatesReason?`).
+Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
+gives the link's `notAppliedHint`. -/
 def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     (force confirmInEditor : Bool) (cancelTk : IO.CancelToken) :
     RequestM (RequestTask ApplyEditOutcome) := do
@@ -185,7 +190,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
   let status ← link.applied.get
   let opts := { confirmUnseen := link.confirmUnseen, applied := status, force }
   match ← precheck caps doc edit link.baseline? opts with
-  | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
+  | .refuse reason => return ServerTask.pure <| .ok (.refused reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send => unlessCancelled cancelTk do
   let edit := edit.withVersion (·.normEq doc.uri) doc.version
@@ -200,7 +205,8 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       if result.applied then
         link.applied.set .applied
         return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-      let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
+      if let some reason ← existingCreatesReason? edit then return .refused reason
+      let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
@@ -420,12 +426,15 @@ structure EditLinkProps where
 /-- The edit link widget. Renders `display` as a link which applies an edit via
 `applyEditViaServer`. With `.iconOnly`, the codicon is itself the link. The codicon shows the link's
 status, e.g. a check once the edit has been applied; whenever the status is not idle, the codicon is
-shown, even with `.text s (hasIcon := false)`. After the link, it shows
+shown, even with `.text s (hasIcon := false)`. Only the codicon takes the color of a warning or an
+error, not the link's text. Below the link, on a line of its own which begins with a `warning` or
+`error` codicon, it shows
 
-* while the edit is being applied, a link to cancel it, and while cancelling, a link to stop
-  waiting for the outcome;
 * why the edit needs confirmation, with links to apply it anyway or cancel it;
 * why the edit was not applied, if it was not.
+
+While the edit is being applied, the link is followed by a link to cancel it, and while cancelling,
+by a link to stop waiting for the outcome.
 
 Once the edit has been applied, it shows the documents which the server says to show. -/
 @[widget_module]
@@ -454,6 +463,8 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
     notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
       color: warn },
+    refused:     { iconName: 'error', title: 'Edit cannot be applied; click to try again',
+      color: err },
     error:       { iconName: 'error', title: 'Could not apply the edit; click to try again',
       color: err },
   }
@@ -536,37 +547,48 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   // The state may say what to show on hover instead.
   const { iconName, color } = looks[state.kind]
   const title = state.title ?? looks[state.kind].title
-  const iconClass = 'font-codicon codicon codicon-' + iconName
-  const style = color ? { color } : undefined
+  const codicon = name => 'font-codicon codicon codicon-' + name
+  // The color of a warning or an error, which only codicons and the response's text take.
+  const tone = color ? { color } : undefined
   // While pending or cancelling, the link cannot be clicked.
   const busy = state.kind === 'pending' || state.kind === 'cancelling'
   const [tag, linkProps] = busy
-    ? ['span', { title, style, className: '' }]
-    : ['a', { onClick, title, style, className: 'link pointer dim ' }]
+    ? ['span', { title, className: '' }]
+    : ['a', { onClick, title, className: 'link pointer dim ' }]
 
   // Icon-only: the codicon is the link. Otherwise, the link text is preceded by the codicon if
   // asked for, or if there is a state to show.
   const showIcon = display === 'iconOnly' || display.hasIcon || state.kind !== 'idle'
   const main = display === 'iconOnly'
-    ? h(tag, { ...linkProps, className: linkProps.className + iconClass })
+    ? h(tag, { ...linkProps, style: tone, className: linkProps.className + codicon(iconName) })
     : h(tag, linkProps,
-        showIcon && h('span', { className: iconClass }), showIcon && ' ', display.text)
+        showIcon && h('span', { className: codicon(iconName), style: tone }), showIcon && ' ',
+        display.text)
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
-  // What is shown after the link, in each kind of state.
-  const after = {
+  // Controls shown right after the link while the edit is being applied.
+  const controls = {
     pending: () => [action('[cancel]',
       'Cancel the edit, unless it has already been sent to the editor', cancel)],
     cancelling: () => ['Cancelling... ', action('[stop waiting]',
       'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting)],
-    unconfirmed: () => [state.reason, ' ',
-      action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)), ' ',
-      action('[cancel]', 'Do not apply the edit', () => setState(settled()))],
-    notApplied: () => [state.reason],
-    error: () => [state.reason],
   }[state.kind]?.() ?? []
-  return h('span', {}, main, after.length > 0 && h('span', { style }, ' ', ...after))
+  // The response shown below the link in some kinds of state: the codicon which begins it, its
+  // ARIA role, and links after the reason.
+  const response = {
+    unconfirmed: () => ({ severity: 'warning', role: 'status', actions: [
+      action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)),
+      action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
+    notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
+    refused: () => ({ severity: 'error', role: 'alert', actions: [] }),
+    error: () => ({ severity: 'error', role: 'alert', actions: [] }),
+  }[state.kind]?.()
+  // A block of its own, so that it begins a line below the link.
+  const responseLine = response && h('span', { role: response.role, style: { display: 'block' } },
+    h('span', { className: codicon(response.severity), style: tone }), ' ',
+    h('span', { style: tone }, state.reason), ...response.actions.flatMap(a => [' ', a]))
+  return h('span', {}, main, ...controls.flatMap(c => [' ', c]), responseLine)
 }
 "#
 

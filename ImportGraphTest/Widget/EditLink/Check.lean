@@ -22,13 +22,7 @@ meta def elsewhere : DocumentMeta :=
   docAt "file:///nonexistent/Elsewhere.lean"
 
 /-- info: some "`Check.lean` already exists." -/
-#guard_msgs in #eval do guessNotAppliedReason? elsewhere (.createFile (← thisFile) "")
-
--- An existing file takes precedence over confirmation.
-/-- info: some "`Check.lean` already exists." -/
-#guard_msgs in #eval do
-  guessNotAppliedReason? elsewhere
-    ((WorkspaceEdit.createFile (← thisFile) "").requireConfirmation "")
+#guard_msgs in #eval do existingCreatesReason? (.createFile (← thisFile) "")
 
 /-- info: some "The edit was cancelled." -/
 #guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate

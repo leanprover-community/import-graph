@@ -11,16 +11,17 @@ open ImportGraph Widget Lean Server Elab Command Lsp
 /--
 info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
  {"notApplied": {"reason": "r"}},
+ {"refused": {"reason": "r"}},
  {"unconfirmed": {"reason": "r"}},
  "cancelled"]
 -/
 #guard_msgs in #eval toJson [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }],
-  .notApplied "r", .unconfirmed "r", .cancelled]
+  .notApplied "r", .refused "r", .unconfirmed "r", .cancelled]
 
 /-- info: true -/
 #guard_msgs in #eval
   let outcomes := [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }], .notApplied "r",
-    .unconfirmed "r", .cancelled]
+    .refused "r", .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
 /-! ## What is shown once an edit is applied -/
@@ -149,10 +150,10 @@ applied, the editor opens the files which the edit left unsaved, and then shows 
 edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 
 1. Creates `new.txt`. The icon turns into a check mark, and the link stays clickable: clicking it
-   again shows "`new.txt` already exists." (refusing to overwrite comes before asking whether to
-   apply the edit again).
-2. Does not overwrite `new.txt`: shows the warning "`new.txt` already exists."
-   (The editor is not asked.)
+   again shows the error "`new.txt` already exists." (refusing to overwrite comes before asking
+   whether to apply the edit again).
+2. Does not overwrite `new.txt`: shows the error "`new.txt` already exists.", with no way to apply
+   it anyway. (The editor is not asked.)
 3. Asks to confirm inserting into `existing.txt` (which `#edit_link_demo` creates), since unsaved
    changes to it cannot be seen. `[apply anyway]` inserts a line at the top, and shows it.
    **Experiment:** record whether VS Code leaves the change unsaved.
