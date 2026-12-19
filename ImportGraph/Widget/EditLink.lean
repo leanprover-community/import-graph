@@ -435,8 +435,8 @@ structure EditLinkProps where
 `applyEditViaServer`. With `.iconOnly`, the codicon is itself the link. The codicon shows the link's
 status, e.g. a check once the edit has been applied; whenever the status is not idle, the codicon is
 shown, even with `.text s (hasIcon := false)`. Only the codicon takes the color of a warning or an
-error, not the link's text. Below the link, on a line of its own which begins with a `warning` or
-`error` codicon, it shows
+error, not the link's text. Below the link, on a line of its own which starts under the link's text,
+it shows
 
 * why the edit needs confirmation, with links to apply it anyway or cancel it;
 * why the edit was not applied, if it was not.
@@ -582,20 +582,23 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     cancelling: () => ['Cancelling... ', action('[stop waiting]',
       'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting)],
   }[state.kind]?.() ?? []
-  // The response shown below the link in some kinds of state: the codicon which begins it, its
-  // ARIA role, and links after the reason.
+  // The response shown below the link in some kinds of state: its ARIA role, and links after the
+  // reason. The link's codicon already shows the kind of state.
   const response = {
-    unconfirmed: () => ({ severity: 'warning', role: 'status', actions: [
+    unconfirmed: () => ({ role: 'status', actions: [
       action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)),
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
-    notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
-    refused: () => ({ severity: 'error', role: 'alert', actions: [] }),
-    error: () => ({ severity: 'error', role: 'alert', actions: [] }),
+    notApplied: () => ({ role: 'status', actions: [] }),
+    refused: () => ({ role: 'alert', actions: [] }),
+    error: () => ({ role: 'alert', actions: [] }),
   }[state.kind]?.()
-  // A block of its own, so that it begins a line below the link.
+  // A block of its own, so that it begins a line below the link, indented by an invisible copy of
+  // the link's codicon so that it starts under the link's text.
+  const indent = h('span',
+    { className: codicon(iconName), style: { visibility: 'hidden' }, 'aria-hidden': true })
   const responseLine = response && h('span', { role: response.role, style: { display: 'block' } },
-    h('span', { className: codicon(response.severity), style: tone }), ' ',
-    h('span', { style: tone }, state.reason), ...response.actions.flatMap(a => [' ', a]))
+    indent, ' ', h('span', { style: tone }, state.reason),
+    ...response.actions.flatMap(a => [' ', a]))
   return h('span', {}, main, ...controls.flatMap(c => [' ', c]), responseLine)
 }
 "#
