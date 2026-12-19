@@ -42,6 +42,11 @@ def implicitInitNeeds (env : Environment) (base : Needs) : Needs := Id.run do
   let some initIdx := env.getModuleIdx? `Init | base
   return base.union .pub {initIdx} |>.union .metaPub {initIdx}
 
+/-- The transitive closure of the implicit `Init` imports added to every non-`prelude` file behind
+the scenes. NOTE: This assumes `Init` can be found. It will be empty in e.g. a `prelude` file. -/
+@[inline] def transInitNeeds (env : Environment) (transDeps : ArrayHierarchy) : Needs :=
+  transDeps⟦env.implicitInitNeeds ∅⟧
+
 /-- Computes the transitive closure of a set of imports with respect to an import hierarchy
 `transDeps`, as far as the environment allows. -/
 def transitiveClosureOf (env : Environment)
@@ -101,7 +106,7 @@ def importNeedsOfExtraModUses (env : Environment) (uses : List ExtraModUse)
     (init : ImportNeeds := ∅) : ImportNeeds :=
   uses.foldl (init := init) fun needs use => Id.run do
     let some idx := env.getModuleIdx? use.module | needs
-    needs.union { use with allowMeta := true } {idx}
+    needs.union { use with meta? := if use.isMeta then true else none } {idx}
 
 /-- Like `DeclNeeds.toSimultaneousImportNeeds`, but uses the environment's notion of `ModuleIdx`
 instead of a workspace model's. -/
@@ -131,7 +136,7 @@ def toSimultaneousImportNeeds (env : Environment)
               let some modIdx := env.getModuleIdx? modName | continue
               trace[ImportGraph.Shake] "indirect usage of `{modName}`"
               declImportNeeds := declImportNeeds.union
-                { isExported := false, isMeta := false, allowMeta := true } {modIdx}
+                { isExported := false, meta? := none } {modIdx}
           else
             let k := stance.toImportNeedsKind k usedStance
             declImportNeeds := declImportNeeds.union k {modIdx}
