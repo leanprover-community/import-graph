@@ -354,7 +354,7 @@ meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #guard_msgs in #eval precheckAfter (createIn "new.txt")
 
 /--
-info: "asks: If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+info: "asks: This edit ignores any unsaved changes to `old.txt`."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt")
 
@@ -367,7 +367,7 @@ info: "asks: If `old.txt` has unsaved changes in the editor, this edit may not f
 #guard_msgs in #eval precheckAfter (insertInto "old.txt")
 
 /--
-info: "asks: `old.txt` has changed above line 2 since this link was made. If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+info: "asks: `old.txt` has changed above line 2 since this link was made. This edit ignores any unsaved changes to `old.txt`."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
