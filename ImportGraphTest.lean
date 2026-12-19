@@ -5,6 +5,7 @@ import ImportGraphTest.FindHome.Viewpoint
 import ImportGraphTest.FromSource
 import ImportGraphTest.Html
 import ImportGraphTest.Imports
+import ImportGraphTest.Lean.Lsp.DocumentUri
 import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 import ImportGraphTest.ImportPretty
 import ImportGraphTest.MinImports.Basic

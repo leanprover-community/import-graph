@@ -5,6 +5,7 @@ Authors: Thomas R. Murrills
 -/
 module
 
+public import ImportGraph.Lean.Lsp.DocumentUri
 public import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Server.Utils
 
@@ -50,49 +51,39 @@ after a later part of the document changes still passes, since the text up to th
 changed. The edit's caller can add to this, e.g. the declaration below an insertion (see
 `CheckableWorkspaceEdit`).
 
-## Paths
+## URIs
 
-Paths of files are normalized with `System.FilePath.normalize` where they enter, from a URI (see
-`filePath?`), and are compared with `==` everywhere else.
+A file can be named by URIs which escape its path differently: the editor spells the current
+document's URI its own way, while a metaprogram typically builds an edit's URIs with
+`System.Uri.pathToUri`. So URIs are normalized (see `ImportGraph.Lean.Lsp.DocumentUri.normalize`)
+before they are compared, as by `isDocumentUri` and `unseenFiles`, or used as keys, as by
+`editDependencies`. The edit sent to the editor keeps the URIs it was given.
 
-`System.FilePath.normalize` only makes the drive letter and the path separators uniform, on Windows.
-It does not resolve `.` or `..` segments or symbolic links, so two paths to the same file can still
-differ. That does not happen between the URIs the editor sends and the paths the server derives
-from them, which spell a document's path the same way. It can happen for an edit whose URI a
-metaprogram built from another spelling of a path to the same file, e.g. through a symbolic link.
-If that file is the current document, the edit's changes to it are treated as changes to another
-file: they are checked on disk, the user is asked to confirm them, and they do not carry the
-document's version.
+Normalizing does not resolve `.` or `..` segments or symbolic links, so the URIs of two different
+paths to the same file still differ. That does not happen between the URI of the document and the
+URIs a metaprogram derives from its file name, which spell the same path. It can happen for an edit
+whose URI a metaprogram built from another path to the same file, e.g. through a symbolic link. If
+that file is the current document, the edit's changes to it are treated as changes to another file:
+they are checked on disk, the user is asked to confirm them, and they do not carry the document's
+version.
 -/
 
-open Lean Server
+open ImportGraph Lean Server
 
 public section
 
 namespace ImportGraph.Widget
 
-/-- The path of the `file://` URI `uri`, if it is one, normalized (see "Paths" in the module
-documentation). -/
-def filePath? (uri : Lsp.DocumentUri) : Option System.FilePath :=
-  (System.Uri.fileUriToPath? uri).map (·.normalize)
-
-/-- The paths of the `file://` URIs among `uris`, normalized (see `filePath?`). -/
+/-- The paths of the `file://` URIs among `uris`. -/
 def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array System.FilePath :=
-  uris.foldl (init := #[]) fun paths uri => (filePath? uri).elim paths paths.push
+  uris.foldl (init := #[]) fun paths uri => (System.Uri.fileUriToPath? uri).elim paths paths.push
 
-/-- Whether the file at `path` is the document `doc`: whether the URI of `doc` is a `file://` URI of
-`path`. -/
-def isDocumentPath (doc : DocumentMeta) (path : System.FilePath) : Bool :=
-  filePath? doc.uri == some path
-
-/-- Whether `uri` names the document `doc`: whether it is a `file://` URI of the file of `doc` (see
-`isDocumentPath`), or otherwise is the URI of `doc` itself, as for an unsaved, untitled document.
+/-- Whether `uri` names the document `doc`: whether it is the URI of `doc`, once both are normalized
+(see "URIs" in the module documentation).
 
 This is where the files an edit touches are told apart from the current document. -/
 def isDocumentUri (doc : DocumentMeta) (uri : Lsp.DocumentUri) : Bool :=
-  match filePath? uri with
-  | some path => isDocumentPath doc path
-  | none => uri == doc.uri
+  uri.normalize == doc.uri.normalize
 
 /-- The name of the file at `path`, in backticks, for use in messages. -/
 def fileDisplayName (path : System.FilePath) : String :=
@@ -101,7 +92,7 @@ def fileDisplayName (path : System.FilePath) : String :=
 /-- The name of the document `doc`, in backticks, for use in messages: the name of its file, or its
 URI if it is not a `file://` URI. -/
 def documentDisplayName (doc : DocumentMeta) : String :=
-  (filePath? doc.uri).elim s!"`{doc.uri}`" fileDisplayName
+  (System.Uri.fileUriToPath? doc.uri).elim s!"`{doc.uri}`" fileDisplayName
 
 /-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
 to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
@@ -174,7 +165,9 @@ end FileState
 
 /-- The state on disk of what a dependence is on in a file, at some moment. -/
 structure FileRecord where
-  /-- The path of the file, normalized (see "Paths" in the module documentation). -/
+  /-- The URI of the file. -/
+  uri : Lsp.DocumentUri
+  /-- The path of the file, which `uri` is a `file://` URI of. -/
   path : System.FilePath
   /-- What is recorded of the file. -/
   dependence : EditDependence
@@ -194,8 +187,8 @@ namespace FileSnapshot
 without `file://` URIs are left out. -/
 def take (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) : IO FileSnapshot := do
   let records ← dependences.foldlM (init := #[]) fun records uri dependence => do
-    let some path := filePath? uri | return records
-    return records.push { path, dependence, state := ← FileState.readDisk path dependence }
+    let some path := System.Uri.fileUriToPath? uri | return records
+    return records.push { uri, path, dependence, state := ← FileState.readDisk path dependence }
   return { records }
 
 /-- How what each record of `s` is on has changed on disk since `s` was taken, if it has. -/
@@ -213,10 +206,10 @@ def changeReasons (s : FileSnapshot) : IO (Array String) :=
 absent and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken of whole files
 just before an edit which changes their text was applied, these are the files whose changes are in
 the editor, but not yet saved. -/
-def unchangedFiles (s : FileSnapshot) : IO (Array System.FilePath) :=
+def unchangedFiles (s : FileSnapshot) : IO (Array Lsp.DocumentUri) :=
   s.records.filterMapM fun r => do
     let now ← FileState.readDisk r.path r.dependence
-    return if r.state.unchangedBy now then some r.path else none
+    return if r.state.unchangedBy now then some r.uri else none
 
 end FileSnapshot
 
@@ -231,7 +224,9 @@ instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit
 
 /-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
 file which it creates, renames or deletes, and otherwise the text before the end of its
-last-ending change to the file, together with what `edit.dependsOn` names.
+last-ending change to the file, together with what `edit.dependsOn` names. Files are given by their
+normalized URIs (see "URIs" in the module documentation), so that a file named by several URIs has
+one entry.
 
 This assumes that each file's text is changed in at most one `TextDocumentEdit`, as LSP intends
 (`documentChanges` expresses "changes to n different text documents"), or at least that the
@@ -240,7 +235,7 @@ the positions of a later `TextDocumentEdit` to the same file refer to. -/
 def editDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
   let add (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) uri dependence :=
-    dependences.alter uri (max · (some dependence))
+    dependences.alter uri.normalize (max · (some dependence))
   let own := edit.allDocumentChanges.foldl (init := ∅) fun dependences change =>
     match change with
     | .edit e => e.edits.foldl (init := dependences) fun dependences textEdit =>
@@ -252,12 +247,10 @@ def editDependencies (edit : CheckableWorkspaceEdit) :
   edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
     add dependences uri dependence
 
-/-- What `edit` depends on in the document `doc`, if anything (see `editDependencies`). If `edit`
-names `doc` by several URIs, this covers what it depends on through each of them. -/
+/-- What `edit` depends on in the document `doc`, if anything (see `editDependencies`). -/
 def documentDependence? (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     Option EditDependence :=
-  (editDependencies edit).foldl (init := none) fun dependence? uri dependence =>
-    if isDocumentUri doc uri then max dependence? (some dependence) else dependence?
+  (editDependencies edit)[doc.uri.normalize]?
 
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
 to compare with what they are like when it is clicked. -/
@@ -279,7 +272,7 @@ def Baseline.changeReasons (b : Baseline) (doc : DocumentMeta) (edit : Checkable
     guard (dependence.slice b.document != dependence.slice doc.text)
     return s!"{documentDisplayName doc} has changed{dependence.changeLocation} since this link \
       was made."
-  let others : FileSnapshot := { records := b.disk.records.filter (!isDocumentPath doc ·.path) }
+  let others : FileSnapshot := { records := b.disk.records.filter (!isDocumentUri doc ·.uri) }
   return documentReason?.toArray ++ (← others.changeReasons)
 
 /-- If `edit` would create files without overwriting them (see
@@ -295,8 +288,10 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
 edits to without creating them. Neither the server nor the widget can see unsaved changes to them in
 the editor. -/
 def unseenFiles (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
-  let created := edit.createdFiles
-  filePaths <| edit.textEditedFiles.filter fun uri =>
+  let normalized (uris : Std.TreeSet Lsp.DocumentUri) :=
+    uris.foldl (init := (∅ : Std.TreeSet Lsp.DocumentUri)) (·.insert ·.normalize)
+  let created := normalized edit.createdFiles
+  filePaths <| (normalized edit.textEditedFiles).filter fun uri =>
     !created.contains uri && !isDocumentUri doc uri
 
 /-- What happens to an edit before it is sent to the editor. -/

@@ -13,6 +13,7 @@ public import ImportGraph.Imports.Unused
 public import ImportGraph.Lean.EnvExtension
 public import ImportGraph.Lean.Environment
 public import ImportGraph.Lean.Json
+public import ImportGraph.Lean.Lsp.DocumentUri
 public import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import ImportGraph.Lean.Name
 public import ImportGraph.Lean.Syntax

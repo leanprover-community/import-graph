@@ -56,6 +56,14 @@ meta def elsewhere : DocumentMeta :=
 /-- info: #[] -/
 #guard_msgs in #eval unseenFiles (docAt "file:///c.txt") mixedEdit
 
+-- Whatever URIs name them.
+/-- info: #[] -/
+#guard_msgs in #eval unseenFiles (docAt "file:///c%2Etxt") mixedEdit
+
+/-- info: #[] -/
+#guard_msgs in #eval
+  unseenFiles elsewhere (.createFile "file:///a.txt" "" ++ .insertText "file:///a%2Etxt" ⟨0, 0⟩ "x")
+
 /-! ## Changes since a link was made -/
 
 /-- An empty scratch directory for these tests, with a file `old.txt` in it. -/
@@ -183,6 +191,13 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #eval changeReasons (replaceFirstLine "Doc.lean") (before := "a\n") (after := "a\n")
   fun dir => IO.FS.writeFile (dir / "Doc.lean") "on disk\n"
 
+-- Whatever URI the edit names it by.
+/-- info: #[] -/
+#guard_msgs in
+#eval changeReasons (before := "a\n") (after := "a\n")
+  (fun dir => replaceFirstLineAt ((System.Uri.pathToUri (dir / "Doc.lean")).replace "." "%2E"))
+  fun dir => IO.FS.writeFile (dir / "Doc.lean") "on disk\n"
+
 -- A document without a `file://` URI is checked by its text too.
 /-- info: #["`untitled:Untitled-1` has changed above line 2 since this link was made."] -/
 #guard_msgs in #eval
@@ -220,7 +235,16 @@ info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.up
     .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] }]
   dependsOn := #[("file:///a.txt", .upTo ⟨5, 0⟩), ("file:///b.txt", .upTo ⟨0, 0⟩)] }
 
--- An edit which names the current document by two spellings of its URI depends on what each needs.
+-- A file named by several URIs has one entry, under its normalized URI.
+/--
+info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.upTo { line := 5, character := 0 })]
+-/
+#guard_msgs in #eval editDependencies {
+  documentChanges? := some #[
+    .edit { textDocument := { uri := "file:///a%2Etxt" }, edits := #[deleteAt 3 0] }]
+  dependsOn := #[("file:///a.txt", .upTo ⟨5, 0⟩)] }
+
+-- An edit which names the current document by two URIs depends on what each needs.
 /--
 info: some (ImportGraph.Widget.EditDependence.upTo { line := 2, character := 0 })
 -/
@@ -239,7 +263,8 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
     ["old.txt", "new.txt"].map fun (file : String) =>
       (System.Uri.pathToUri (dir / file), EditDependence.whole)
   change dir
-  return (← snapshot.unchangedFiles).filterMap (·.fileName)
+  return (← snapshot.unchangedFiles).filterMap fun uri =>
+    (System.Uri.fileUriToPath? uri).bind (·.fileName)
 
 /-- info: #["new.txt", "old.txt"] -/
 #guard_msgs in #eval unchangedAfter fun _ => pure ()
