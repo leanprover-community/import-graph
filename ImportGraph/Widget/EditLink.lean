@@ -51,9 +51,9 @@ the edit itself; see `guessNotAppliedReason?`.
 ## Code actions
 
 An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
-`EditLinkData.codeAction`). The edit is checked with `precheck` when the user chooses the code action, as it
-would be when the link is clicked (see `codeActionEdit`). The editor then applies the edit itself,
-which leaves some things out:
+`EditLinkData.codeAction`). The edit is checked with `precheck` when the user chooses the code
+action, as it would be when the link is clicked (see `codeActionEdit`). The editor then applies the
+edit itself, which leaves some things out:
 
 * The user is asked to confirm an edit in the editor's own preview, with the reason as its
   description, rather than in the widget.
