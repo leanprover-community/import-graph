@@ -56,10 +56,11 @@ the edit itself; see `guessNotAppliedReason?`.
 ## Code actions
 
 An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
-`EditCodeAction`). The edit is checked with `precheck` when the user chooses the code action, as it
-would be when the link is clicked (see `codeActionEdit`). The editor then applies the edit itself,
-which leaves some things out:
+`EditCodeAction`). When the user chooses the code action, a lazy edit is computed, and the edit is
+checked with `precheck`, as when the link is clicked (see `codeActionEdit`). The editor then applies
+the edit itself, which leaves some things out:
 
+* The editor offers no way to cancel the code action while its edit is being computed.
 * The user is asked to confirm an edit in the editor's own preview, with the reason as its
   description, rather than in the widget.
 * The server is not told whether the editor applied the edit, so it records only that the code
@@ -281,27 +282,37 @@ structure EditCodeActionInfo where
   deriving TypeName
 
 /-- The edit which the code action of `link`, titled `title`, gives the editor to apply from the
-document `doc` when the user chooses it, or why it gives none. The link's edit is `edit`.
+document `doc` when the user chooses it, or why it gives none.
 
-The edit is checked with `precheck`, as when the link is clicked. If it needs confirmation, it is
-marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
-with the reason as its description. It is refused if the editor cannot ask, or if it changes the
-text of files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
+A lazy edit is computed first, without a way to cancel it. The edit is then checked with `precheck`,
+as when the link is clicked. If it needs confirmation, it is marked with
+`Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it, with the
+reason as its description. It is refused if the editor cannot ask, or if it changes the text of
+files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
-    (edit : Lsp.WorkspaceEdit) (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
-  let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
-  if (versioned edit).hasUnversionedTextEdits then
-    return .error "This edit cannot be applied as a code action, since it changes the text of \
-      files other than the current document; click its link instead."
-  let opts := { confirmUnseen := link.confirmUnseen, applied := ← link.applied.get }
-  match ← precheck caps doc edit link.baseline? opts with
-  | .refuse reason => return .error reason
-  | .send => return .ok (versioned edit)
-  | .confirm reason =>
-    let edit := edit.requireConfirmation title reason
-    if let some unsupported := edit.unsupportedReason? caps then
-      return .error s!"{reason} {unsupported}"
-    return .ok (versioned edit)
+    (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
+  match link.source with
+  | .eager edit => check edit
+  | .lazy lazy =>
+    match ← lazy.run (← IO.CancelToken.new) with
+    | .ok edit => check edit
+    | .error msg => return .error s!"Could not compute the edit: {msg}"
+where
+  /-- Checks the edit `edit` of `link`, as above. -/
+  check (edit : Lsp.WorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
+    let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
+    if (versioned edit).hasUnversionedTextEdits then
+      return .error "This edit cannot be applied as a code action, since it changes the text of \
+        files other than the current document; click its link instead."
+    let opts := { confirmUnseen := link.confirmUnseen, applied := ← link.applied.get }
+    match ← precheck caps doc edit link.baseline? opts with
+    | .refuse reason => return .error reason
+    | .send => return .ok (versioned edit)
+    | .confirm reason =>
+      let edit := edit.requireConfirmation title reason
+      if let some unsupported := edit.unsupportedReason? caps then
+        return .error s!"{reason} {unsupported}"
+      return .ok (versioned edit)
 
 /-- Offers the code actions of the edit links whose syntax (see `EditCodeAction.ref`) is on the
 lines of `params.range`.
@@ -319,17 +330,16 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
   let infos := snap.infoTree.foldInfo (init := #[]) fun _ info infos => Id.run do
     let .ofCustomInfo { stx, value } := info | infos
     let some codeAction := value.get? EditCodeActionInfo | infos
-    let .eager edit := codeAction.link.source | infos
     let some range := stx.getRange? | infos
     let range := doc.text.utf8RangeToLspRange range
     let overlaps :=
       range.start.line ≤ params.range.end.line && params.range.start.line ≤ range.end.line
     unless overlaps do return infos
-    infos.push (codeAction, edit)
-  return infos.map fun ({ link, title }, edit) => {
+    infos.push codeAction
+  return infos.map fun { link, title } => {
     eager := { title, kind? := "quickfix" }
     lazy? := some do
-      match ← codeActionEdit caps doc link edit title with
+      match ← codeActionEdit caps doc link title with
       | .ok edit =>
         link.applied.set (.chosenAsCodeAction edit.needsConfirmation)
         return { title, kind? := "quickfix", edit? := edit }
@@ -569,20 +579,26 @@ The edit is computed from the files as they are on disk when the link is clicked
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
 when the link was made (e.g. through `getFileMap`). So if `checkUpToDate` is true (the default), the
 user is asked to confirm an edit to the current document if the part of it which the edit depends on
-has changed since then (see `Baseline`). -/
+has changed since then (see `Baseline`).
+
+If `codeAction?` is given, the edit is also offered as a code action, which computes it when chosen
+(see `codeActionEdit`). -/
 def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) : CoreM MessageData := do
+    (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
+    CoreM MessageData := do
   let baseline? ← if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
-  mkEditLink
-    { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen, cancellation,
-      applied }
-    display icon hoverText
+  let link := { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
+                cancellation, applied }
+  if let some { ref, title } := codeAction? then
+    let info : EditCodeActionInfo := { link, title }
+    Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
+  mkEditLink link display icon hoverText
 
 
 end ImportGraph.Widget

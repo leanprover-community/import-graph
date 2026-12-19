@@ -64,21 +64,27 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
-/-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
-meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
+/-- A link to the edit from `source`, made from `doc`, whose edit has been applied as `status` says.
+-/
+meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied) :
     IO EditLinkData := do
-  let disk ← FileSnapshot.take (fileExtents edit)
+  let disk ← match source with
+    | .eager edit => FileSnapshot.take (fileExtents edit)
+    | .lazy _ => pure {}
   let baseline : Baseline := { document := doc.text, disk }
   let applied ← IO.mkRef status
   let cancellation ← CallCancellation.new
-  return { source := .eager edit, label? := none, reveal := .none, baseline? := some baseline,
+  return { source, label? := none, reveal := .none, baseline? := some baseline,
            notAppliedHint := "", confirmUnseen := true, cancellation, applied }
 
-/-- Prints the edit which the code action of `link`, whose edit is eager, gives, or why it gives
-none. -/
+/-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
+meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
+    IO EditLinkData :=
+  linkFrom (.eager edit) status
+
+/-- Prints the edit which the code action of `link` gives, or why it gives none. -/
 meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
-  let .eager edit := link.source | throw <| .userError "not an eager link"
-  match ← codeActionEdit vscodeCaps doc link edit "Title" with
+  match ← codeActionEdit vscodeCaps doc link "Title" with
   | .ok edit => IO.println edit.toJsonWithNullVersions
   | .error reason => IO.println reason
 
@@ -117,6 +123,23 @@ info: This edit cannot be applied as a code action, since it changes the text of
 -/
 #guard_msgs in #eval do
   printCodeActionEdit (← linkTo (.insertText "file:///d/a.txt" ⟨0, 0⟩ "x"))
+
+-- A lazy edit is computed when the code action is chosen, and checked as an eager one is.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]}]}
+-/
+#guard_msgs in #eval do
+  let edit : WorkspaceEdit := .insertText doc.uri ⟨0, 0⟩ "x"
+  printCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) }))
+
+/-- info: Could not compute the edit: boom -/
+#guard_msgs in #eval do
+  printCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") }))
 
 /-! ## Manual checks
 
@@ -172,6 +195,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     chosen.
 17. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 17)"
     shows a warning that it cannot be applied as a code action, and changes nothing.
+18. Lazy: the link, and the quick fix "Append the time (link 18)" on `#edit_link_demo`, each append
+    a comment to the end of this file, saying when the edit was computed.
 -/
 
 elab "#edit_link_demo" : command => liftCoreM do
@@ -226,6 +251,10 @@ elab "#edit_link_demo" : command => liftCoreM do
       (codeAction? := some { ref := ← getRef, title := "Append a comment (link 16)" }),
     ← editLink (insert existingTxt) "17. Insert into existing.txt (its quick fix refuses)"
       (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 17)" }),
+    ← lazyEditLink (display := "18. Append the time to this file (lazy, also a quick fix here)")
+      (codeAction? := some { ref := ← getRef, title := "Append the time (link 18)" }) do
+      let comment := s!"\n-- appended by link 18, {← IO.monoMsNow} ms after an arbitrary moment\n"
+      return .insertText thisFile endOfThisFile comment,
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
