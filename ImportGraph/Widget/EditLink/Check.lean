@@ -43,6 +43,19 @@ the last line the edit reaches: the edit's positions count lines and characters 
 nothing after that matters. In particular, an edit made by a command whose elaboration is reused
 after a later part of the document changes still passes, since the text up to that command has not
 changed.
+
+## Paths
+
+Paths of files are normalized with `System.FilePath.normalize` where they enter, from a URI (see
+`filePath?`) or from the server's name for the current document (see `CurrentDocument`), and are
+compared with `==` everywhere else.
+
+`System.FilePath.normalize` only makes the drive letter and the path separators uniform, on Windows.
+It does not resolve `.` or `..` segments or symbolic links, so two paths to the same file can still
+differ. That does not happen between the URIs the editor sends and the paths the server derives
+from them, which spell a document's path the same way. It can happen for an edit whose URI a
+metaprogram built from another spelling of a path to the same file, e.g. through a symbolic link,
+if that file is the current document.
 -/
 
 open Lean Server
@@ -51,50 +64,22 @@ public section
 
 namespace ImportGraph.Widget
 
-/-- The path of a file, normalized with `System.FilePath.normalize` where it enters (from a URI or
-a file name), and compared with `==` everywhere else.
-
-`System.FilePath.normalize` only makes the drive letter and the path separators uniform, on Windows.
-It does not resolve `.` or `..` segments or symbolic links, so two paths to the same file can still
-differ. That does not happen between the URIs the editor sends and the paths the server derives
-from them, which spell a document's path the same way. It can happen for an edit whose URI a
-metaprogram built from another spelling of a path to the same file, e.g. through a symbolic link,
-if that file is the current document. -/
-structure NormalPath where
-  private mk ::
-  /-- The path. -/
-  path : System.FilePath
-  deriving Inhabited, BEq, Hashable, Repr
-
-namespace NormalPath
-
-/-- The path `path`, normalized. -/
-def of (path : System.FilePath) : NormalPath :=
-  ⟨path.normalize⟩
-
-instance : ToString NormalPath := ⟨(toString ·.path)⟩
-
-/-- The path of the `file://` URI `uri`, if it is one. -/
-def ofUri? (uri : Lsp.DocumentUri) : Option NormalPath :=
-  (System.Uri.fileUriToPath? uri).map of
-
-/-- The `file://` URI of the file at `p`. -/
-def toUri (p : NormalPath) : Lsp.DocumentUri :=
-  System.Uri.pathToUri p.path
-
-end NormalPath
+/-- The path of the `file://` URI `uri`, if it is one, normalized (see "Paths" in the module
+documentation). -/
+def filePath? (uri : Lsp.DocumentUri) : Option System.FilePath :=
+  (System.Uri.fileUriToPath? uri).map (·.normalize)
 
 /-- The name of the file at `path`, in backticks, for use in messages. -/
-def fileDisplayName (path : NormalPath) : String :=
-  s!"`{path.path.fileName.getD path.path.toString}`"
+def fileDisplayName (path : System.FilePath) : String :=
+  s!"`{path.fileName.getD path.toString}`"
 
 /-- The names of the files `paths`, in backticks and separated by commas, for use in messages. -/
-def fileDisplayNames (paths : Array NormalPath) : String :=
+def fileDisplayNames (paths : Array System.FilePath) : String :=
   ", ".intercalate (paths.map fileDisplayName).toList
 
-/-- The paths of the `file://` URIs among `uris`. -/
-def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array NormalPath :=
-  uris.foldl (init := #[]) fun paths uri => (NormalPath.ofUri? uri).elim paths paths.push
+/-- The paths of the `file://` URIs among `uris`, normalized (see `filePath?`). -/
+def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array System.FilePath :=
+  uris.foldl (init := #[]) fun paths uri => (filePath? uri).elim paths paths.push
 
 /-- The part of a file which an edit depends on. -/
 inductive FileExtent where
@@ -151,8 +136,8 @@ end FileState
 
 /-- The document a link is in, as the Lean server sees it. -/
 structure CurrentDocument where
-  /-- The path of the document. -/
-  path : NormalPath
+  /-- The path of the document, normalized (see "Paths" in the module documentation). -/
+  path : System.FilePath
   /-- The text of the document, including changes which have not been saved in the editor, with
   `\r\n` line endings as `\n` (as in `Lean.Server.DocumentMeta.text`). -/
   text : FileMap
@@ -162,34 +147,30 @@ namespace CurrentDocument
 
 /-- The document being elaborated. -/
 def get : CoreM CurrentDocument :=
-  return { path := .of (← getFileName), text := ← getFileMap }
+  return { path := System.FilePath.normalize (← getFileName), text := ← getFileMap }
 
 /-- The document `doc`, as `Lean.Server.DocumentMeta.mkInputContext` names it. -/
 def ofMeta (doc : DocumentMeta) : CurrentDocument where
-  path := .of <| (System.Uri.fileUriToPath? doc.uri).getD doc.uri
+  path := ((System.Uri.fileUriToPath? doc.uri).getD doc.uri).normalize
   text := doc.text
-
-/-- Whether `path` is the path of `doc`. -/
-def isAtPath (doc : CurrentDocument) (path : NormalPath) : Bool :=
-  doc.path == path
 
 /-- Whether `uri` is the URI of `doc`. -/
 def isAt (doc : CurrentDocument) (uri : Lsp.DocumentUri) : Bool :=
-  (NormalPath.ofUri? uri).any doc.isAtPath
+  (filePath? uri).any (· == doc.path)
 
 /-- The state of the part `extent` of the file at `path` as seen from `doc`: the server's copy if it
 is `doc`, and the file on disk otherwise. -/
-def read (doc : CurrentDocument) (path : NormalPath) (extent : FileExtent := .whole) :
+def read (doc : CurrentDocument) (path : System.FilePath) (extent : FileExtent := .whole) :
     IO FileState := do
-  if doc.isAtPath path then return .ofText doc.text extent
-  FileState.readDisk path.path extent
+  if path == doc.path then return .ofText doc.text extent
+  FileState.readDisk path extent
 
 end CurrentDocument
 
 /-- The state of a part of a file at some moment. -/
 structure FileRecord where
-  /-- The path of the file. -/
-  path : NormalPath
+  /-- The path of the file, normalized (see "Paths" in the module documentation). -/
+  path : System.FilePath
   /-- The part of the file. -/
   extent : FileExtent
   /-- The state of that part. -/
@@ -206,7 +187,7 @@ structure FileSnapshot where
 namespace FileSnapshot
 
 /-- The states of the parts `parts` of files, as seen from `doc` now. -/
-def take (doc : CurrentDocument) (parts : Array (NormalPath × FileExtent)) :
+def take (doc : CurrentDocument) (parts : Array (System.FilePath × FileExtent)) :
     IO FileSnapshot := do
   return { records := ← parts.mapM fun (path, extent) =>
     return { path, extent, state := ← doc.read path extent } }
@@ -236,7 +217,7 @@ def changeReasons (s : FileSnapshot) (doc : CurrentDocument) : IO (Array String)
 and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken of whole files just
 before an edit which changes their text was applied, these are the files whose changes are in the
 editor, but not yet saved. -/
-def unchangedFiles (s : FileSnapshot) (doc : CurrentDocument) : IO (Array NormalPath) := do
+def unchangedFiles (s : FileSnapshot) (doc : CurrentDocument) : IO (Array System.FilePath) := do
   return (← s.compare doc).filterMap fun (r, now) =>
     if r.state.unchangedBy now then some r.path else none
 
@@ -245,13 +226,13 @@ end FileSnapshot
 /-- The part of each file which `edit` touches that it depends on: the whole file if `edit`
 creates, renames or deletes it, and otherwise the lines through the last line its text edits reach.
 Files without `file://` URIs are left out. -/
-def fileExtents (edit : Lsp.WorkspaceEdit) : Array (NormalPath × FileExtent) :=
+def fileExtents (edit : Lsp.WorkspaceEdit) : Array (System.FilePath × FileExtent) :=
   let whole := edit.resourceOperationFiles
   let lines := edit.lastEditedLines
   edit.touchedFiles.foldl (init := #[]) fun extents uri =>
     let extent : FileExtent :=
       if whole.contains uri then .whole else lines[uri]?.elim .whole .throughLine
-    (NormalPath.ofUri? uri).elim extents fun path => extents.push (path, extent)
+    (filePath? uri).elim extents fun path => extents.push (path, extent)
 
 /-- What an edit link expects of the files its edit touches, for `precheck`. -/
 inductive Expected where
@@ -270,26 +251,26 @@ def Expected.snapshotFor (e : Expected) (edit : Lsp.WorkspaceEdit) : IO FileSnap
   match e with
   | .nothing => return {}
   | .snapshot s => return s
-  | .document doc => FileSnapshot.take doc <| (fileExtents edit).filter (doc.isAtPath ·.1)
+  | .document doc => FileSnapshot.take doc <| (fileExtents edit).filter (·.1 == doc.path)
 
 /-- If `edit` would create files without overwriting them (see
 `Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
 refuse it. -/
 def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
+  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
   if existing.isEmpty then return none
   return s!"{fileDisplayNames existing} already exist{if existing.size == 1 then "s" else ""}."
 
 /-- The files other than `doc` whose text `edit` changes. -/
-def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
-  (filePaths edit.textEditedFiles).filter (!doc.isAtPath ·)
+def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
+  (filePaths edit.textEditedFiles).filter (· != doc.path)
 
 /-- The files other than `doc` whose existing text `edit` changes: those it makes text edits to
 without creating them. Neither the server nor the widget can see unsaved changes to them in the
 editor. -/
-def unseenFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
+def unseenFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
   let created := edit.createdFiles
-  (filePaths (edit.textEditedFiles.filter (!created.contains ·))).filter (!doc.isAtPath ·)
+  (filePaths (edit.textEditedFiles.filter (!created.contains ·))).filter (· != doc.path)
 
 /-- What happens to an edit before it is sent to the editor. -/
 inductive Precheck where

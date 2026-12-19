@@ -159,7 +159,7 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
     | .success result => do
       if result.applied then
         link.applied.set true
-        return .applied <| (← before.unchangedFiles doc).map (·.toUri)
+        return .applied <| (← before.unchangedFiles doc).map System.Uri.pathToUri
       let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
       return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
