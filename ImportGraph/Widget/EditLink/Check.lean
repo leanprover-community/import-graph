@@ -93,8 +93,8 @@ def fileDisplayNames (paths : Array NormalPath) : String :=
   ", ".intercalate (paths.map fileDisplayName).toList
 
 /-- The paths of the `file://` URIs among `uris`. -/
-def filePaths (uris : Array Lsp.DocumentUri) : Array NormalPath :=
-  uris.filterMap NormalPath.ofUri?
+def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array NormalPath :=
+  uris.foldl (init := #[]) fun paths uri => (NormalPath.ofUri? uri).elim paths paths.push
 
 /-- The part of a file which an edit depends on. -/
 inductive FileExtent where
@@ -246,14 +246,12 @@ end FileSnapshot
 creates, renames or deletes it, and otherwise the lines through the last line its text edits reach.
 Files without `file://` URIs are left out. -/
 def fileExtents (edit : Lsp.WorkspaceEdit) : Array (NormalPath × FileExtent) :=
-  let whole := filePaths edit.resourceOperationFiles
-  let lines := edit.lastEditedLines.filterMap fun (uri, line) =>
-    (NormalPath.ofUri? uri).map (·, line)
-  (filePaths edit.touchedFiles).map fun path =>
-    if whole.contains path then (path, .whole) else
-    match lines.find? (·.1 == path) with
-    | some (_, line) => (path, .throughLine line)
-    | none => (path, .whole)
+  let whole := edit.resourceOperationFiles
+  let lines := edit.lastEditedLines
+  edit.touchedFiles.foldl (init := #[]) fun extents uri =>
+    let extent : FileExtent :=
+      if whole.contains uri then .whole else lines[uri]?.elim .whole .throughLine
+    (NormalPath.ofUri? uri).elim extents fun path => extents.push (path, extent)
 
 /-- What an edit link expects of the files its edit touches, for `precheck`. -/
 inductive Expected where
@@ -290,8 +288,8 @@ def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array N
 without creating them. Neither the server nor the widget can see unsaved changes to them in the
 editor. -/
 def unseenFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
-  let created := filePaths edit.createdFiles
-  (textEditedFiles doc edit).filter (!created.contains ·)
+  let created := edit.createdFiles
+  (filePaths (edit.textEditedFiles.filter (!created.contains ·))).filter (!doc.isAtPath ·)
 
 /-- What happens to an edit before it is sent to the editor. -/
 inductive Precheck where

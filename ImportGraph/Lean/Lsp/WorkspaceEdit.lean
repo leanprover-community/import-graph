@@ -6,6 +6,8 @@ Authors: Thomas R. Murrills
 module
 
 public import Lean.Data.Lsp
+public import Std.Data.TreeMap
+public import Std.Data.TreeSet
 
 /-!
 # Workspace edits
@@ -157,26 +159,26 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
 
 /-- The files which `edit` creates without overwriting them, i.e. which the editor refuses to create
 if they already exist. -/
-def nonOverwritingCreates (edit : WorkspaceEdit) : Array DocumentUri :=
-  edit.allDocumentChanges.filterMap fun
-    | .create c => if c.options?.any (fun o => o.overwrite || o.ignoreIfExists) then none else c.uri
-    | _ => none
+def nonOverwritingCreates (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .create c => if c.options?.any (fun o => o.overwrite || o.ignoreIfExists) then files else
+        files.insert c.uri
+    | _ => files
 
-/-- The files which `edit` touches, without duplicates: every file it edits, creates or deletes, and
-both the old and new names of every file it renames. -/
-def touchedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  let all := edit.allDocumentChanges.flatMap fun
-    | .edit e => #[e.textDocument.uri]
-    | .create c => #[c.uri]
-    | .rename r => #[r.oldUri, r.newUri]
-    | .delete d => #[d.uri]
-  all.toList.eraseDups.toArray
+/-- The files which `edit` touches: every file it edits, creates or deletes, and both the old and
+new names of every file it renames. -/
+def touchedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .edit e => files.insert e.textDocument.uri
+    | .create c => files.insert c.uri
+    | .rename r => (files.insert r.oldUri).insert r.newUri
+    | .delete d => files.insert d.uri
 
 /-- The files which `edit` creates, with or without overwriting them. -/
-def createdFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  edit.allDocumentChanges.filterMap fun
-    | .create c => some c.uri
-    | _ => none
+def createdFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .create c => files.insert c.uri
+    | _ => files
 
 /-- Whether `e` changes nothing: it inserts nothing, and replaces nothing. -/
 def _root_.Lean.Lsp.TextEdit.isTrivial (e : TextEdit) : Bool :=
@@ -188,25 +190,22 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
     | .edit e => e.edits.filterMap fun te => if te.isTrivial then none else (e.textDocument.uri, te)
     | _ => #[]
 
-/-- The files whose text `edit` changes, without duplicates: those with a nontrivial text edit. -/
-def textEditedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  (edit.textEdits.map (·.1)).toList.eraseDups.toArray
+/-- The files whose text `edit` changes: those with a nontrivial text edit. -/
+def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
 
 /-- For each file whose text `edit` changes, the last line which its nontrivial text edits reach. -/
-def lastEditedLines (edit : WorkspaceEdit) : Array (DocumentUri × Nat) :=
-  edit.textEdits.foldl (init := #[]) fun acc (uri, e) =>
-    match acc.findIdx? (·.1 == uri) with
-    | some i => acc.modify i fun (uri, line) => (uri, max line e.range.end.line)
-    | none => acc.push (uri, e.range.end.line)
+def lastEditedLines (edit : WorkspaceEdit) : Std.TreeMap DocumentUri Nat :=
+  edit.textEdits.foldl (init := ∅) fun lines (uri, e) =>
+    lines.alter uri fun line? => some <| max (line?.getD 0) e.range.end.line
 
-/-- The files which `edit` creates, renames (by either name) or deletes, without duplicates. -/
-def resourceOperationFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  let all := edit.allDocumentChanges.flatMap fun
-    | .create c => #[c.uri]
-    | .rename r => #[r.oldUri, r.newUri]
-    | .delete d => #[d.uri]
-    | .edit _ => #[]
-  all.toList.eraseDups.toArray
+/-- The files which `edit` creates, renames (by either name) or deletes. -/
+def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .create c => files.insert c.uri
+    | .rename r => (files.insert r.oldUri).insert r.newUri
+    | .delete d => files.insert d.uri
+    | .edit _ => files
 
 /-- Gives every unversioned text edit to a document whose URI satisfies `isTarget` the version
 `version`, after moving `changes?` into `documentChanges?` (see `toDocumentChanges`).

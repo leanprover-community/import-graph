@@ -126,7 +126,7 @@ public meta def confirmedCreate : WorkspaceEdit :=
 
 /-! ## Which files an edit touches -/
 
-/-- info: #["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
+/-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
   ({ changesOnly with documentChanges? := some #[
       .create { uri := "file:///a.txt" },
@@ -145,20 +145,22 @@ public meta def mixedEdit : WorkspaceEdit :=
       .create { uri := "file:///b.txt" }, insert "file:///b.txt" "",
       insert "file:///c.txt" "c", insert "file:///d.txt" ""] }
 
-/-- info: (#["file:///a.txt", "file:///b.txt"], #["file:///a.txt", "file:///c.txt"]) -/
+/--
+info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList ["file:///a.txt", "file:///c.txt"])
+-/
 #guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
 
-/-- info: #[("file:///a.txt", 0), ("file:///c.txt", 0)] -/
+/-- info: Std.TreeMap.ofList [("file:///a.txt", 0), ("file:///c.txt", 0)] -/
 #guard_msgs in #eval mixedEdit.lastEditedLines
 
 -- The last line a file's edits reach, over all of them.
-/-- info: #[("file:///a.txt", 7)] -/
+/-- info: Std.TreeMap.ofList [("file:///a.txt", 7)] -/
 #guard_msgs in #eval
   let edit (line : Nat) : TextEdit := { range := ⟨⟨line, 0⟩, ⟨line, 1⟩⟩, newText := "" }
   ({ changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///a.txt"
       #[edit 3, edit 7, edit 5] } : WorkspaceEdit).lastEditedLines
 
-/-- info: #["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
+/-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
   ({ documentChanges? := some #[
       .create { uri := "file:///a.txt" },
