@@ -104,11 +104,11 @@ def cmp : EditDependence → EditDependence → Ordering
 @[inline] def le (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLE
 @[inline] def lt (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLT
 
-def max : EditDependence → EditDependence → EditDependence
+protected def max : EditDependence → EditDependence → EditDependence
   | .upTo pos₁, .upTo pos₂ => .upTo (if pos₁ ≤ pos₂ then pos₂ else pos₁)
   | _, _ => .whole
 
-instance : Max EditDependence := ⟨max⟩
+instance : Max EditDependence := ⟨EditDependence.max⟩
 
 /-- The text in `text` which `dependence` is on.
 
