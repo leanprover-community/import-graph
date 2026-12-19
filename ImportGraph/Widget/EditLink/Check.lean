@@ -51,9 +51,15 @@ public section
 
 namespace ImportGraph.Widget
 
-/-- The path of a file, in normal form (see `System.FilePath.normalize`), so that paths to the same
-file are equal. Paths are normalized where they enter, from URIs or file names, and compared with
-`==` everywhere else. -/
+/-- The path of a file, normalized with `System.FilePath.normalize` where it enters (from a URI or
+a file name), and compared with `==` everywhere else.
+
+`System.FilePath.normalize` only makes the drive letter and the path separators uniform, on Windows.
+It does not resolve `.` or `..` segments or symbolic links, so two paths to the same file can still
+differ. That does not happen between the URIs the editor sends and the paths the server derives
+from them, which spell a document's path the same way. It can happen for an edit whose URI a
+metaprogram built from another spelling of a path to the same file, e.g. through a symbolic link,
+if that file is the current document. -/
 structure NormalPath where
   private mk ::
   /-- The path. -/
