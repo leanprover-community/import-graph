@@ -150,7 +150,7 @@ meta def insertAtLine (file : String) (line : Nat) (dir : System.FilePath) : Wor
 -- A document without a `file://` URI is checked by its text too.
 /-- info: #["`untitled:Untitled-1` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval
-  ({ document := FileMap.ofString "a\n", disk := {} } : Baseline).changeReasons
+  ({ document := FileMap.ofString "a\n" } : Baseline).changeReasons
     (docAt "untitled:Untitled-1" "b\n") (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
 
 -- An edit which names the current document by two spellings of its URI depends on what each needs.
@@ -239,3 +239,25 @@ info: ImportGraph.Widget.Precheck.confirm
 -- Edits to the current document need no confirmation, unless it has changed.
 /-- info: ImportGraph.Widget.Precheck.send -/
 #guard_msgs in #eval precheckAfter (insertInto "Doc.lean") (doc := "a\n")
+
+/-! ## Edits computed when the link is clicked -/
+
+/-- Decides whether to send `edit dir`, computed only when the link is clicked against the current
+document as it was with text `before`, when it now has text `after`. -/
+meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
+    IO Precheck := do
+  let dir ← scratchDir
+  precheck vscodeCaps (docWith after dir) (edit dir) (some { document := FileMap.ofString before })
+
+-- An edit which does not touch the current document does not depend on it.
+/-- info: ImportGraph.Widget.Precheck.send -/
+#guard_msgs in #eval precheckDocument (createIn "new.txt") "a\n" "b\n"
+
+-- An edit to its first line depends only on that line.
+/-- info: ImportGraph.Widget.Precheck.send -/
+#guard_msgs in #eval precheckDocument (insertInto "Doc.lean") "a\nb\n" "a\nchanged\n"
+
+/--
+info: ImportGraph.Widget.Precheck.confirm "`Doc.lean` has changed in its first line since this link was made."
+-/
+#guard_msgs in #eval precheckDocument (insertInto "Doc.lean") "a\nb\n" "changed\nb\n"
