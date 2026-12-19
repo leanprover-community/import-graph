@@ -26,8 +26,10 @@ them.) So the current document and the other files an edit touches are checked d
   it also carry its version, so that the editor refuses them if it has changed by the time they
   arrive (see `Lean.Lsp.WorkspaceEdit.withVersion`).
 * Other files are checked on disk. If one is open in an editor buffer, the server cannot see the
-  buffer, and an edit which depends on the file's text may not fit its unsaved changes, if it has
-  any. So by default the user is asked to confirm such edits (see `diskTextDependencies`).
+  buffer, but the editor applies an edit to the buffer's text. If that has unsaved changes, an edit
+  which depends on the file's text may then land elsewhere than meant, since its positions were
+  computed from the text on disk, or no longer make sense. So by default the user is asked to
+  confirm such edits (see `diskTextDependencies`).
 * An edit to a file which is not open in the editor may leave its changes unsaved.
   (vscode-languageclient applies the edit with `workspace.applyEdit`, without marking it as a
   refactoring, and VS Code saves only the files of refactorings.) Comparing snapshots of the other
@@ -368,14 +370,16 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
 /-- The files on whose text, as the server reads it from disk, `edit` depends, by their normalized
 URIs: those other than the document `doc` on whose existing text `edit` depends (see
 `textDependencies`). The server knows the text of a file other than `doc` only from disk. If the
-file is open in an editor buffer, neither the server nor the widget can see the buffer, whose
-unsaved changes, if it has any, `edit` may not fit.
+file is open in an editor buffer, neither the server nor the widget can see the buffer, but the
+editor applies `edit` to the buffer's text: if that has unsaved changes, `edit`'s positions,
+computed from the text on disk, may point elsewhere than meant, and what it depends on may have
+changed.
 
 For a file other than `doc`, by what `edit` does to it, it is in `diskTextDependencies`
 
 * if `edit` edits its text other than by inserting at its start, or `edit.dependsOn` names its text
   beyond its start;
-* not if `edit` only inserts at its start: the insertions fit any text;
+* not if `edit` only inserts at its start: the start of a file is the same, whatever its text;
 * not if `edit` creates it, without `ignoreIfExists` or with `overwrite`, and then edits its text:
   the edits are to its new text;
 * if `edit` creates it with `ignoreIfExists` and without `overwrite`, and then edits its text beyond
