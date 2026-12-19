@@ -679,8 +679,8 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
 is given, the edit is also offered as a code action, which computes it when chosen (see
 `EditLinkData.codeAction` and `codeActionEdit`). -/
-def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (label? : Option String := none)
+def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
+    (icon := "edit") (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true) (confirmInEditor := false)
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
