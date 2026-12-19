@@ -8,6 +8,7 @@ module
 public import ImportGraph.Lean.Lsp.DocumentUri
 public import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Server.Utils
+import Lean.Elab.ErrorUtils
 
 /-!
 # Checking edit links' edits against the files they touch
@@ -74,7 +75,7 @@ they are checked on disk, the user is asked to confirm them, and they do not car
 version.
 -/
 
-open ImportGraph Lean Server
+open ImportGraph Lean Server Lean.Internal.ErrorUtils
 
 public section
 
@@ -361,7 +362,7 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
   let existing ← edit.nonOverwritingCreates.toArray.filterMap System.Uri.fileUriToPath?
     |>.filterM (·.pathExists)
   if existing.isEmpty then return none
-  let names := ", ".intercalate (existing.map fileDisplayName).toList
+  let names := (existing.map fileDisplayName).toList.toOxford
   return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
 
 /-- The files on whose text, as the server reads it from disk, `edit` depends, by their normalized
@@ -454,9 +455,8 @@ def message (c : Concerns) : String := Id.run do
   sentences := sentences ++ c.dependencyChanges.map (·.message)
   let files := c.diskTextDependencies
   unless files.isEmpty do
-    let names := ", ".intercalate (files.map uriDisplayName).toList
-    sentences := sentences.push s!"If {names} {if files.size == 1 then "has" else "have"} \
-      unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+    let names := (files.map uriDisplayName).toList.toOxford
+    sentences := sentences.push s!"This edit ignores any unsaved changes to {names}."
   return " ".intercalate sentences.toList
 
 end Concerns

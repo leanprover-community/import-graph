@@ -155,9 +155,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 2. Does not overwrite `new.txt`: shows the error "`new.txt` already exists.", with no way to apply
    it anyway. (The editor is not asked.)
 3. Asks to confirm replacing the first line of `existing.txt` (which `#edit_link_demo` creates):
-   "If `existing.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be
-   seen from here." `[apply anyway]` replaces it, and shows it. **Experiment:** record whether
-   VS Code leaves the change unsaved.
+   "This edit ignores any unsaved changes to `existing.txt`." `[apply anyway]` replaces it, and
+   shows it. **Experiment:** record whether VS Code leaves the change unsaved.
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
    has been created since this link was made." (if link 1 was clicked). An insertion at the top of
    a file fits any unsaved changes to it, so it asks nothing else.
