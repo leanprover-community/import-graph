@@ -48,7 +48,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   outcome, so that if the edit had already been sent, it learns what the editor did with it. If the
   computation cannot be interrupted, the user may stop waiting instead.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
-  it. (VS Code shows a preview of the change against the editor's copies of the files.)
+  it. (VS Code shows a preview of the change against the editor's copies of the files.) A widget
+  can instead ask for this whenever it is clicked (`confirmInEditor`), so that of several widgets
+  for the same link, some can and some cannot (see `EditLinkData.widget`).
 
 VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses the reason from
 the edit itself; see `guessNotAppliedReason?`.
@@ -56,7 +58,7 @@ the edit itself; see `guessNotAppliedReason?`.
 ## Code actions
 
 An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
-`EditCodeAction`). When the user chooses the code action, a lazy edit is computed, and the edit is
+`EditLinkData.codeAction`). When the user chooses the code action, a lazy edit is computed, and the edit is
 checked with `precheck`, as when the link is clicked (see `codeActionEdit`). The editor then applies
 the edit itself, which leaves some things out:
 
@@ -162,18 +164,24 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
   k
 
 /-- Checks `edit`, the edit of the link `link`, with `precheck`, and if it passes, asks the editor
-to apply it by sending it a `workspace/applyEdit` request. If `cancelTk` is set before the edit is
-sent, it is not sent.
+to apply it by sending it a `workspace/applyEdit` request. If `confirmInEditor`, the edit is marked
+with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`. If `cancelTk`
+is set before the edit is sent, it is not sent.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
-editor applies the edit, reports which files it changed the text of without saving them (see
-`FileSnapshot.unchangedFiles`). If it does not, and gives no reason, guesses the reason with
-`guessNotAppliedReason?`, or else gives the link's `notAppliedHint`. -/
-def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (force : Bool)
-    (cancelTk : IO.CancelToken) : RequestM (RequestTask ApplyEditOutcome) := do
+editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
+not, and gives no reason, guesses the reason with `guessNotAppliedReason?`, or else gives the link's
+`notAppliedHint`. -/
+def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
+    (force confirmInEditor : Bool) (cancelTk : IO.CancelToken) :
+    RequestM (RequestTask ApplyEditOutcome) := do
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
+  let edit : CheckableWorkspaceEdit := if confirmInEditor then
+      let label := link.label?.getD "Apply edit"
+      { edit with toWorkspaceEdit := edit.requireConfirmation label }
+    else edit
   let status ← link.applied.get
   let opts := { confirmUnseen := link.confirmUnseen, applied := status, force }
   match ← precheck caps doc edit link.baseline? opts with
@@ -202,6 +210,9 @@ structure ApplyEditParams where
   link : WithRpcRef EditLinkData
   /-- Whether to send the edit without asking for confirmation (see `precheck`). -/
   force : Bool := false
+  /-- Whether the editor should ask the user to confirm the edit before applying it (see
+  `EditLinkData.widget`). -/
+  confirmInEditor : Bool := false
   /-- The ID the widget gave this call, for cancelling it (see `CallCancellation`). -/
   call : String
   deriving RpcEncodable
@@ -218,12 +229,12 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let cancelTk ← link.cancellation.token p.call
   let outcome ← unlessCancelled cancelTk do
     match link.source with
-    | .eager edit => applyChecked link edit p.force cancelTk
+    | .eager edit => applyChecked link edit p.force p.confirmInEditor cancelTk
     | .lazy lazy =>
       let computed ← RequestM.asTask (lazy.run cancelTk : IO _)
       RequestM.bindRequestTaskCheap computed fun result => unlessCancelled cancelTk do
         match result with
-        | .ok edit => applyChecked link edit p.force cancelTk
+        | .ok edit => applyChecked link edit p.force p.confirmInEditor cancelTk
         | .error msg =>
           return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
@@ -358,12 +369,14 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
+* `confirmInEditor`: whether the editor should ask the user to confirm the edit before applying it.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : LinkDisplay
   icon : String
   hoverText : String
+  confirmInEditor : Bool
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
@@ -392,7 +405,7 @@ const newCallId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
     .join('')
 
-export default function ({ link, display, icon, hoverText }) {
+export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -439,7 +452,8 @@ export default function ({ link, display, icon, hoverText }) {
     setState({ kind: 'pending' })
     let outcome
     try {
-      outcome = await rs.call('ImportGraph.Widget.applyEditViaServer', { link, force, call: id })
+      outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
+        { link, force, confirmInEditor, call: id })
     } catch (e) {
       if (id !== call.current) return
       call.current = null
@@ -517,24 +531,12 @@ export default function ({ link, display, icon, hoverText }) {
 }
 "#
 
-/-- Builds the edit link widget for `link`; see `editLink`. -/
-def mkEditLink (link : EditLinkData) (display : LinkDisplay) (icon hoverText : String) :
-    CoreM MessageData := do
-  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText }
-  return .ofWidget
-    (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
-      Server.RpcEncodable.rpcEncode props)
-    m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
+/-- The data of an edit link for `edit`, for one or more widgets (see `EditLinkData.widget`), which
+then share it: in particular, once the edit has been applied from one of them, applying it from any
+of them asks for confirmation (see `EditLinkData.applied`).
 
-/-- Builds a `MessageData` widget which applies `edit` when clicked, and then shows whether the
-editor applied it.
-
-* `display` is how the link is displayed (see `LinkDisplay`). A `String` is displayed as text
-  preceded by the codicon.
-* `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
-  has been applied.
-* `hoverText` is the text shown on hover while idle: by default, "Apply edit".
-* `label?` labels the edit in the editor's undo stack.
+* `label?` labels the edit in the editor's undo stack, and in its confirmation (see
+  `EditLinkData.widget`).
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
@@ -549,18 +551,14 @@ editor applied it.
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
-* If `codeAction?` is given, the edit is also offered as a code action, at the syntax it gives (see
-  `EditCodeAction` and `editLinkCodeActions`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
-`Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `lazyEditLink` for computing the
-edit when the link is clicked. -/
-def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (label? : Option String := none)
+`Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `EditLinkData.newLazy` for
+computing the edit when the link is clicked. -/
+def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true)
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
-    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
   let baseline? ← if checkUpToDate then
     let disk ← FileSnapshot.take (editDependencies edit)
@@ -569,16 +567,53 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
-  let link := { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
-                cancellation, applied }
-  if let some { ref, title } := codeAction? then
-    let info : EditCodeActionInfo := { link, title }
-    Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
-  mkEditLink link display icon hoverText
+  return { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
+           cancellation, applied }
 
-/-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
-context in which `lazyEditLink` is run (see `Deferred.ofCoreM`). If `mkEdit` throws, the edit is
-not applied, and the error is shown. While `mkEdit` runs, the link offers to cancel it.
+/-- Offers the edit of `link` as a code action titled `title`, at the syntax `ref`: whenever the
+cursor or selection is on one of its lines (see `editLinkCodeActions`). -/
+def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String) : CoreM Unit := do
+  let info : EditCodeActionInfo := { link, title }
+  Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
+
+/-- Builds a `MessageData` widget which applies the edit of `link` when clicked, and then shows
+whether the editor applied it. Several widgets can be built for the same `link`, e.g. with
+different values of `confirmInEditor`.
+
+* `display` is how the link is displayed (see `LinkDisplay`). A `String` is displayed as text
+  preceded by the codicon.
+* `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
+  has been applied.
+* `hoverText` is the text shown on hover while idle: by default, "Apply edit".
+* If `confirmInEditor` is true, the editor asks the user to confirm the edit before applying it,
+  as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a preview of the change.) -/
+def EditLinkData.widget (link : EditLinkData) (display : LinkDisplay) (icon := "edit")
+    (hoverText := "Apply edit") (confirmInEditor := false) : CoreM MessageData := do
+  let props : EditLinkProps :=
+    { link := ← WithRpcRef.mk link, display, icon, hoverText, confirmInEditor }
+  return .ofWidget
+    (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
+      Server.RpcEncodable.rpcEncode props)
+    m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
+
+/-- Builds a `MessageData` widget which applies `edit` when clicked, and then shows whether the
+editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose arguments it takes.
+If `codeAction?` is given, the edit is also offered as a code action (see
+`EditLinkData.codeAction`). -/
+def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+    (hoverText := "Apply edit") (label? : Option String := none)
+    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (checkUpToDate := true) (confirmUnseen := true)
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false)
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+  let link ← EditLinkData.new edit label? notAppliedHint? reveal checkUpToDate confirmUnseen
+    dependsOn
+  if let some { ref, title } := codeAction? then link.codeAction ref title
+  link.widget display icon hoverText confirmInEditor
+
+/-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
+in the context in which `EditLinkData.newLazy` is run (see `Deferred.ofCoreM`). If `mkEdit` throws,
+the edit is not applied, and the error is shown. While `mkEdit` runs, the link offers to cancel it.
 
 The edit is computed from the files as they are on disk when the link is clicked, and so needs no
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
@@ -586,25 +621,30 @@ when the link was made (e.g. through `getFileMap`). So if `checkUpToDate` is tru
 user is asked to confirm an edit to the current document if what the edit depends on in it has
 changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what else it depends on
 there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it returns is coerced.
-
-If `codeAction?` is given, the edit is also offered as a code action, which computes it when chosen
-(see `codeActionEdit`). -/
-def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : LinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (label? : Option String := none)
+-/
+def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
-    CoreM MessageData := do
-  let baseline? ← if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
+    (checkUpToDate := true) (confirmUnseen := true) : CoreM EditLinkData := do
+  let baseline? : Option Baseline ←
+    if checkUpToDate then pure <| some { document := ← getFileMap } else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
-  let link := { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
-                cancellation, applied }
-  if let some { ref, title } := codeAction? then
-    let info : EditCodeActionInfo := { link, title }
-    Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
-  mkEditLink link display icon hoverText
+  return { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmUnseen,
+           cancellation, applied }
 
+/-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
+`EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
+is given, the edit is also offered as a code action, which computes it when chosen (see
+`EditLinkData.codeAction` and `codeActionEdit`). -/
+def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+    (hoverText := "Apply edit") (label? : Option String := none)
+    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (checkUpToDate := true) (confirmUnseen := true) (confirmInEditor := false)
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+  let link ← EditLinkData.newLazy mkEdit label? notAppliedHint? reveal checkUpToDate confirmUnseen
+  if let some { ref, title } := codeAction? then link.codeAction ref title
+  link.widget display icon hoverText confirmInEditor
 
 end ImportGraph.Widget

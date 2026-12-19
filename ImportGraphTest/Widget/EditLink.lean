@@ -188,15 +188,20 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
     again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
     replaces one preview tab with the other.
-16. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 16)" appends a
-    comment to the end of this file. Move the cursor to the message and back: link 16 shows a check
+16. Two widgets for the same link, which inserts a line at the top of `new.txt`: the first applies
+    the edit directly, and `[…]` shows VS Code's preview first (`confirmInEditor := true`). Once the
+    edit has been applied from either, clicking either asks "This edit has already been applied."
+    The other shows the check mark only once it is mounted again, e.g. after moving the cursor away
+    from the message and back.
+17. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 17)" appends a
+    comment to the end of this file. Move the cursor to the message and back: link 17 shows a check
     mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
     Code's preview, which says "This edit has already been applied, as a code action."
     **Experiment:** record whether merely highlighting the quick fix in the menu already marks it as
     chosen.
-17. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 17)"
+18. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 18)"
     shows a warning that it cannot be applied as a code action, and changes nothing.
-18. Lazy: the link, and the quick fix "Append the time (link 18)" on `#edit_link_demo`, each append
+19. Lazy: the link, and the quick fix "Append the time (link 19)" on `#edit_link_demo`, each append
     a comment to the end of this file, saying when the edit was computed.
 -/
 
@@ -213,6 +218,11 @@ elab "#edit_link_demo" : command => liftCoreM do
   let fileMap ← getFileMap
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
+  -- Two widgets for the same link (see 16 below).
+  let link16 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
+    (confirmUnseen := false)
+  let preview16 ← link16.widget (.text "[…]" (hasIcon := false))
+    (hoverText := "Show the edit before applying it") (confirmInEditor := true)
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
@@ -247,14 +257,15 @@ elab "#edit_link_demo" : command => liftCoreM do
       return WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 16\n")
-      "16. Append a comment to this file (also a quick fix here)"
-      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 16)" }),
-    ← editLink (insert existingTxt) "17. Insert into existing.txt (its quick fix refuses)"
-      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 17)" }),
-    ← lazyEditLink (display := "18. Append the time to this file (lazy, also a quick fix here)")
-      (codeAction? := some { ref := ← getRef, title := "Append the time (link 18)" }) do
-      let comment := s!"\n-- appended by link 18, {← IO.monoMsNow} ms after an arbitrary moment\n"
+    m!"{← link16.widget "16. Insert into new.txt"} {preview16}",
+    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 17\n")
+      "17. Append a comment to this file (also a quick fix here)"
+      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 17)" }),
+    ← editLink (insert existingTxt) "18. Insert into existing.txt (its quick fix refuses)"
+      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 18)" }),
+    ← lazyEditLink (display := "19. Append the time to this file (lazy, also a quick fix here)")
+      (codeAction? := some { ref := ← getRef, title := "Append the time (link 19)" }) do
+      let comment := s!"\n-- appended by link 19, {← IO.monoMsNow} ms after an arbitrary moment\n"
       return WorkspaceEdit.insertText thisFile endOfThisFile comment,
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
