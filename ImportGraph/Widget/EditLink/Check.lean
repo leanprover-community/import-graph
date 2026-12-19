@@ -188,6 +188,41 @@ structure FileRecord where
   state : FileState
   deriving Inhabited, BEq, Repr
 
+/-- How what an edit depends on in a file has changed since its link was made (see
+`DependenceChange`). -/
+inductive DependenceChangeKind where
+  /-- The file did not exist, and now does. -/
+  | created
+  /-- The file existed, and now does not. -/
+  | deleted
+  /-- The file exists, as it did, but the part of its text which the edit depends on, `dependence`,
+  is different. -/
+  | changed (dependence : EditDependence)
+  deriving Inhabited, BEq, Repr
+
+/-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
+where a change is. -/
+def DependenceChangeKind.toFileChangeType : DependenceChangeKind → Lsp.FileChangeType
+  | .created => .Created
+  | .deleted => .Deleted
+  | .changed _ => .Changed
+
+/-- A change, since an edit link was made, to what its edit depends on in the file at `uri`. -/
+structure DependenceChange where
+  /-- The file, by its normalized URI. -/
+  uri : Lsp.DocumentUri
+  /-- How it changed. -/
+  kind : DependenceChangeKind
+  deriving Inhabited, BEq, Repr
+
+/-- A sentence saying what `change` is, for messages. -/
+def DependenceChange.message (change : DependenceChange) : String :=
+  let what := match change.kind with
+    | .created => "has been created"
+    | .deleted => "has been deleted"
+    | .changed dependence => s!"has changed{dependence.changeLocation}"
+  s!"{uriDisplayName change.uri} {what} since this link was made."
+
 /-- The states on disk of what dependences are on in some files, at some moment. -/
 structure FileSnapshot where
   /-- The parts of the files, with their states. -/
@@ -205,15 +240,15 @@ def take (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) : IO FileSna
   return { records }
 
 /-- How what each record of `s` is on has changed on disk since `s` was taken, if it has. -/
-def changeReasons (s : FileSnapshot) : IO (Array String) :=
+def changes (s : FileSnapshot) : IO (Array DependenceChange) :=
   s.records.filterMapM fun r => do
     let now ← FileState.readDisk r.path r.dependence
     if now == r.state then return none
-    let what := match r.state, now with
-      | .absent, _ => "has been created"
-      | _, .absent => "has been deleted"
-      | _, _ => s!"has changed{r.dependence.changeLocation}"
-    return s!"{fileDisplayName r.path} {what} since this link was made."
+    let kind := match r.state, now with
+      | .absent, _ => .created
+      | _, .absent => .deleted
+      | _, _ => .changed r.dependence
+    return some { uri := r.uri.normalize, kind }
 
 /-- The files of `s` which have not changed on disk since `s` was taken, counting a file which was
 absent and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken of whole files
@@ -300,14 +335,15 @@ structure Baseline where
 /-- How what `edit` depends on has changed since `b` was taken, as seen when the link is clicked
 from the document `doc`: in the current document, in the server's copy of its text, and in other
 files, on disk. -/
-def Baseline.changeReasons (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    IO (Array String) := do
-  let documentReason? := (editDependencies edit)[doc.uri.normalize]? |>.bind fun dependence => do
-    guard (dependence.slice b.document != dependence.slice doc.text)
-    return s!"{documentDisplayName doc} has changed{dependence.changeLocation} since this link \
-      was made."
+def Baseline.changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
+    IO (Array DependenceChange) := do
+  let uri := doc.uri.normalize
+  let documentChange? : Option DependenceChange := (editDependencies edit)[uri]? |>.bind
+    fun dependence => do
+      guard (dependence.slice b.document != dependence.slice doc.text)
+      return { uri, kind := .changed dependence }
   let others : FileSnapshot := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
-  return documentReason?.toArray ++ (← others.changeReasons)
+  return documentChange?.toArray ++ (← others.changes)
 
 /-- If `edit` would create files without overwriting them (see
 `Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
@@ -343,16 +379,6 @@ def unseenFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) : Array Lsp
   (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
     if dependence.isNone || uri.normEq doc.uri then uris else uris.push uri
 
-/-- What happens to an edit before it is sent to the editor. -/
-inductive Precheck where
-  /-- The edit is sent. -/
-  | send
-  /-- The edit cannot be sent, because of `reason`. -/
-  | refuse (reason : String)
-  /-- The edit is sent only if the user confirms it, because of `reason`. -/
-  | confirm (reason : String)
-  deriving Inhabited, BEq, Repr
-
 /-- Whether, and how, an edit link's edit has been applied. -/
 inductive AppliedStatus where
   /-- It has not been applied. -/
@@ -373,44 +399,78 @@ def AppliedStatus.concern? : AppliedStatus → Option String
   | .chosenAsCodeAction false => "This edit has already been applied, as a code action."
   | .chosenAsCodeAction true => "This edit may already have been applied, as a code action."
 
-/-- What `precheck` asks the user to confirm, besides changes to the files an edit depends on. -/
-structure PrecheckOptions where
-  /-- Whether to ask for confirmation of edits which depend on the existing text of files other than
-  the current document, whose unsaved changes cannot be seen (see `unseenFiles`). -/
-  confirmUnseen : Bool := true
-  /-- Whether the edit has already been applied from the same link, so that applying it again needs
-  confirmation (see `AppliedStatus.concern?`). -/
+/-- What `precheck` finds which the user may be asked about before an edit is sent. -/
+structure Concerns where
+  /-- Whether, and how, the edit has already been applied from the same link. -/
   applied : AppliedStatus := .notApplied
-  /-- Whether to send the edit without asking for any confirmation, e.g. because the user has just
-  given it. -/
-  force : Bool := false
-  deriving Inhabited, Repr
+  /-- How what the edit depends on has changed since its link was made (see `Baseline.changes`). -/
+  changes : Array DependenceChange := #[]
+  /-- The files whose unsaved changes in the editor the edit may not fit (see `unseenFiles`). -/
+  unseen : Array Lsp.DocumentUri := #[]
+  deriving Inhabited, BEq, Repr
 
-/-- Decides whether to send `edit` to an editor with capabilities `caps`, from the document `doc`.
+/-- Which `Concerns` the user is asked about before an edit is sent: one field for each. -/
+structure AskAbout where
+  /-- Whether to ask before applying an edit again from the same link. -/
+  alreadyApplied : Bool := true
+  /-- Whether to ask if what the edit depends on has changed since its link was made. -/
+  changes : Bool := true
+  /-- Whether to ask if the edit depends on the text of files whose unsaved changes cannot be seen.
+  -/
+  unseen : Bool := true
+  deriving Inhabited, BEq, Repr
+
+namespace Concerns
+
+/-- Whether there are no concerns. -/
+def isEmpty (c : Concerns) : Bool :=
+  c.applied == .notApplied && c.changes.isEmpty && c.unseen.isEmpty
+
+/-- The concerns of `c` which `ask` says to ask about. -/
+def filter (c : Concerns) (ask : AskAbout) : Concerns where
+  applied := if ask.alreadyApplied then c.applied else .notApplied
+  changes := if ask.changes then c.changes else #[]
+  unseen := if ask.unseen then c.unseen else #[]
+
+/-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
+def message (c : Concerns) : String := Id.run do
+  let mut sentences := c.applied.concern?.toArray
+  sentences := sentences ++ c.changes.map (·.message)
+  unless c.unseen.isEmpty do
+    let names := ", ".intercalate (c.unseen.map uriDisplayName).toList
+    sentences := sentences.push s!"If {names} {if c.unseen.size == 1 then "has" else "have"} \
+      unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
+  return " ".intercalate sentences.toList
+
+end Concerns
+
+/-- What `precheck` finds about an edit. -/
+inductive Precheck where
+  /-- The edit cannot be sent, because of `reason`; no confirmation overrides it. -/
+  | refuse (reason : String)
+  /-- The edit can be sent, and `found` is what the user may be asked about first; it may be empty.
+  -/
+  | concerns (found : Concerns)
+  deriving Inhabited, BEq, Repr
+
+/-- Checks `edit`, to be sent to an editor with capabilities `caps` from the document `doc`.
 
 The edit is refused if the editor cannot apply it as intended, or if it would create a file without
-overwriting it which already exists. Otherwise, unless `opts.force` is true, the user is asked to
-confirm it if
+overwriting it which already exists. Otherwise, its concerns are
 
-* it has already been applied (`opts.applied`),
-* the part of a file which the edit depends on has changed since `baseline?` was taken, if it is
-  given (see `Baseline.changeReasons`), or
-* `opts.confirmUnseen` is true and the edit depends on the existing text of files other than `doc`
-  (see `unseenFiles`). -/
+* whether, and how, it has already been applied, as `applied` says,
+* how what it depends on has changed since `baseline?` was taken, if it is given (see
+  `Baseline.changes`), and
+* the files other than `doc` on whose existing text it depends (see `unseenFiles`).
+
+Which of them to ask the user about, and whether the user has already confirmed the edit, is for
+the caller to decide. -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
-    (baseline? : Option Baseline) (opts : PrecheckOptions := {}) : IO Precheck := do
+    (baseline? : Option Baseline) (applied : AppliedStatus) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   if let some reason ← existingCreatesReason? edit.toWorkspaceEdit then return .refuse reason
-  if opts.force then return .send
-  let mut concerns := opts.applied.concern?.toArray
-  if let some baseline := baseline? then
-    concerns := concerns ++ (← baseline.changeReasons doc edit)
-  let unseen := unseenFiles doc edit
-  if opts.confirmUnseen && !unseen.isEmpty then
-    let names := ", ".intercalate (unseen.map uriDisplayName).toList
-    concerns := concerns.push s!"If {names} {if unseen.size == 1 then "has" else "have"} unsaved \
-      changes in the editor, this edit may not fit them: they cannot be seen from here."
-  return if concerns.isEmpty then .send else .confirm (" ".intercalate concerns.toList)
+  let changes ← baseline?.elim (pure #[]) (·.changes doc edit)
+  return .concerns { applied, changes, unseen := unseenFiles doc edit }
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
 does not say (VS Code never does), and `edit` creates no file which now exists (see
