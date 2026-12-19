@@ -45,12 +45,16 @@ server read from disk, which an editor buffer, if there is one, may differ from 
 `diskTextDependencies`).
 
 What an edit depends on in a file (see `EditDependence` and `editDependencies`) is the whole file
-if the edit creates, renames or deletes it. If the edit only changes its text, it is the text before
-the end of its last change: the edit's positions count lines and characters from the start, so
+if the edit renames or deletes it. If the edit changes its existing text, it is the text before the
+end of its last change: the edit's positions count lines and characters from the start, so
 nothing after that matters. In particular, an edit made by a command whose elaboration is reused
 after a later part of the document changes still passes, since the text up to that command has not
 changed. The edit's caller can add to this, e.g. the declaration below an insertion (see
 `CheckableWorkspaceEdit`).
+
+A file which the edit creates is not depended on: what creating it needs is that it does not exist
+when the edit is sent, not that it is as it was when the link was made, and `precheck` checks that
+directly (see `existingCreatesReason?`).
 
 ## URIs
 
@@ -92,7 +96,7 @@ def documentDisplayName (doc : DocumentMeta) : String :=
 /-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
 to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
 inductive EditDependence where
-  /-- All of the file, e.g. because the edit creates, renames or deletes it. -/
+  /-- All of the file, e.g. because the edit renames or deletes it. -/
   | whole
   /-- The text before the position `pos`, and whether the file exists. In particular,
   `upTo ⟨0, 0⟩` is only whether the file exists (see `EditDependence.mereExistence`). -/
@@ -313,14 +317,16 @@ def textDependencies (edit : CheckableWorkspaceEdit) :
     addDependence dependences uri dependence
 
 /-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
-file which it creates, renames or deletes, and otherwise what it depends on in the file's text (see
-`textDependencies`). Files are given by their normalized URIs. -/
+file which it renames or deletes, and otherwise what it depends on in the file's text (see
+`textDependencies`). Files are given by their normalized URIs.
+
+Creating a file depends on nothing: the file must not exist when the edit is sent, whatever it was
+like when the link was made, which `existingCreatesReason?` checks. -/
 def editDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
   edit.allDocumentChanges.foldl (init := textDependencies edit) fun dependences change =>
     match change with
-    | .edit _ => dependences
-    | .create c => addDependence dependences c.uri .whole
+    | .edit _ | .create _ => dependences
     | .rename r => addDependence (addDependence dependences r.oldUri .whole) r.newUri .whole
     | .delete d => addDependence dependences d.uri .whole
 

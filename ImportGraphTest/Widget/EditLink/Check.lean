@@ -190,12 +190,19 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #guard_msgs in #eval changeReasons (insertInto "new.txt") fun dir =>
   IO.FS.writeFile (dir / "new.txt") "new\n"
 
--- Creating, renaming or deleting a file depends on all of it.
+-- Renaming or deleting a file depends on all of it.
 /-- info: #["`old.txt` has changed since this link was made."] -/
 #guard_msgs in #eval changeReasons
   (fun dir => { documentChanges? := some #[
     .delete { uri := System.Uri.pathToUri (dir / "old.txt") }] })
   fun dir => IO.FS.writeFile (dir / "old.txt") "old\nappended\n"
+
+-- Creating a file depends on nothing: that it exists is refused when the link is clicked, and that
+-- it existed when the link was made does not matter.
+/-- info: #[] -/
+#guard_msgs in #eval changeReasons
+  (fun dir => WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "old.txt")) "created\n")
+  fun dir => IO.FS.removeFile (dir / "old.txt")
 
 -- The edit's caller can say what else it depends on, e.g. text after an insertion.
 /-- info: #["`old.txt` has changed above line 2 since this link was made."] -/
