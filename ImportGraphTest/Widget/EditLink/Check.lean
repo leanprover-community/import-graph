@@ -322,10 +322,10 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 
 /-- Takes a baseline for `edit dir`, with `Doc.lean` as the current document with text `doc`, runs
 `change dir`, and prechecks the edit: whether it is refused, and otherwise what the user would be
-asked about, as `ask` selects. -/
+asked to confirm, as `confirmCfg` selects. -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
-    (alreadyApplied := false) (ask : AskAbout := {}) : IO String := do
+    (alreadyApplied := false) (confirmCfg : ConfirmConfig := {}) : IO String := do
   let dir ← scratchDir
   let disk ← FileSnapshot.take (editDependencies (edit dir))
   let baseline : Baseline := { document := FileMap.ofString doc, disk }
@@ -333,8 +333,8 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
   return match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline alreadyApplied with
     | .refuse reason => s!"refused: {reason}"
     | .concerns found =>
-      let asked := found.filter ask
-      if asked.isEmpty then "nothing to ask" else s!"asks: {asked.message}"
+      let toConfirm := found.filter confirmCfg
+      if toConfirm.isEmpty then "nothing to ask" else s!"asks: {toConfirm.message}"
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .createFile (System.Uri.pathToUri (dir / file)) "created\n"
@@ -348,7 +348,7 @@ info: "asks: If `old.txt` has unsaved changes in the editor, this edit may not f
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt")
 
 /-- info: "nothing to ask" -/
-#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (ask := { unseen := false })
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (confirmCfg := { unseen := false })
 
 -- An insertion at the start of a file fits any unsaved changes to it.
 /-- info: "nothing to ask" -/
@@ -362,7 +362,7 @@ info: "asks: `old.txt` has changed above line 2 since this link was made. If `ol
 
 /-- info: "asks: This edit has already been applied." -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
-  (ask := { changes := false, unseen := false }) fun dir =>
+  (confirmCfg := { changes := false, unseen := false }) fun dir =>
     IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- An edit applied before needs confirmation to be applied again, first of all.
@@ -370,7 +370,7 @@ info: "asks: `old.txt` has changed above line 2 since this link was made. If `ol
 info: "asks: This edit has already been applied. `old.txt` has changed above line 2 since this link was made."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
-  (ask := { unseen := false }) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+  (confirmCfg := { unseen := false }) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- Nothing lets an edit overwrite a file.
 /-- info: "refused: `new.txt` already exists." -/
