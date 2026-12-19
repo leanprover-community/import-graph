@@ -22,6 +22,7 @@ import ImportGraphTest.MinImports.UseSyntax
 import ImportGraphTest.NormImports
 import ImportGraphTest.NoLakeAxioms
 import ImportGraphTest.Shake.Algebra
+import ImportGraphTest.Shake.AutoDecl
 import ImportGraphTest.Shake.Workspace
 import ImportGraphTest.TableMessage
 import ImportGraphTest.ToTarget
