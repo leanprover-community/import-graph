@@ -229,31 +229,28 @@ structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
-/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`:
+/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
+file which it creates, renames or deletes, and otherwise the text before the end of its
+last-ending change to the file, together with what `edit.dependsOn` names.
 
-* all of a file which it creates, renames or deletes, or changes the text of in more than one
-  `TextDocumentEdit` (whose positions refer to the text after the ones before, and so cannot be
-  compared with the text before the edit), and
-* otherwise the text before the end of its last-ending change to a file,
-
-together with what `edit.dependsOn` names. -/
+This assumes that each file's text is changed in at most one `TextDocumentEdit`, as LSP intends
+(`documentChanges` expresses "changes to n different text documents"), or at least that the
+positions of all the text edits to a file refer to its text before `edit`. LSP does not say what
+the positions of a later `TextDocumentEdit` to the same file refer to. -/
 def editDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
+  let add (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) uri dependence :=
+    dependences.alter uri (max · (some dependence))
   let own := edit.allDocumentChanges.foldl (init := ∅) fun dependences change =>
     match change with
-    | .edit e =>
-      let dependence? := e.edits.foldl (init := none) fun dependence? e =>
-        if e.isTrivial then dependence? else max dependence? (some (.upTo e.range.end))
-      match dependence? with
-      | none => dependences
-      | some dependence =>
-        let uri := e.textDocument.uri
-        dependences.insert uri (if dependences.contains uri then .whole else dependence)
-    | .create c => dependences.insert c.uri .whole
-    | .rename r => (dependences.insert r.oldUri .whole).insert r.newUri .whole
-    | .delete d => dependences.insert d.uri .whole
+    | .edit e => e.edits.foldl (init := dependences) fun dependences textEdit =>
+      if textEdit.isTrivial then dependences
+      else add dependences e.textDocument.uri (.upTo textEdit.range.end)
+    | .create c => add dependences c.uri .whole
+    | .rename r => add (add dependences r.oldUri .whole) r.newUri .whole
+    | .delete d => add dependences d.uri .whole
   edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
-    dependences.alter uri (max · (some dependence))
+    add dependences uri dependence
 
 /-- What `edit` depends on in the document `doc`, if anything (see `editDependencies`). If `edit`
 names `doc` by several URIs, this covers what it depends on through each of them. -/
