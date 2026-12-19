@@ -84,8 +84,8 @@ inductive RevealLocation where
 its changes to the files `unsaved` unsaved: first those files, so that the user sees that they need
 saving (the editor cannot be asked to save them), and then where `reveal` says. -/
 def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
-    (unsaved : Array System.FilePath) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
-  let opened := unsaved.map fun path => { uri := System.Uri.pathToUri path }
+    (unsaved : Array Lsp.DocumentUri) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
+  let opened := unsaved.map ({ uri := · })
   let location? := match reveal with
     | .none => none
     | .firstEdit => edit.firstEditLocation?
