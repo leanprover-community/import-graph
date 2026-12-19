@@ -37,6 +37,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
 * The user is asked to confirm an edit in the widget itself, which shows why next to links to apply
   it anyway or cancel it (see `precheck`). Applying an edit anyway never lets it overwrite a file.
 * Once an edit has been applied, clicking its link again asks the user to confirm applying it again.
+  The server records that the edit was applied (`EditLinkData.applied`), so this holds in every
+  widget showing the link, including after the infoview is reloaded. A widget which has just
+  appeared still shows the link as not yet applied, until it is clicked.
 * While an edit is being computed and checked, the link offers to cancel it, with a request of its
   own (see `ImportGraph.CallCancellation`, which also compares this with prior art). The edit is
   then not sent, and a lazy edit's computation is interrupted. The widget keeps waiting for the
@@ -79,6 +82,8 @@ structure EditLinkData where
   confirmUnseen : Bool
   /-- How the widget cancels its calls to `applyEditViaServer`. -/
   cancellation : CallCancellation
+  /-- Whether the edit has been applied from this link, by any widget showing it. -/
+  applied : IO.Ref Bool
   deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
@@ -139,7 +144,8 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
   let docMeta := (← RequestM.readDoc).meta
   let doc := CurrentDocument.ofMeta docMeta
   let caps := (← read).initParams.capabilities
-  match ← precheck caps doc edit link.expected link.confirmUnseen force with
+  let opts := { confirmUnseen := link.confirmUnseen, alreadyApplied := ← link.applied.get, force }
+  match ← precheck caps doc edit link.expected opts with
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send => unlessCancelled cancelTk do
@@ -151,6 +157,7 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
   RequestM.mapTaskCheap response fun
     | .success result => do
       if result.applied then
+        link.applied.set true
         return .applied <| (← before.unchangedFiles doc).map (·.toUri)
       let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
       return .notApplied (reason?.getD link.notAppliedHint)
@@ -320,13 +327,9 @@ export default function ({ link, display, icon, hoverText, reveal }) {
     setState(settled())
   }
 
-  // The link stays clickable once applied, but applying the edit again needs confirmation: the
-  // server cannot see whether the edit's changes are still in the editor.
-  const onClick = () => {
-    if (state.kind === 'applied')
-      setState({ kind: 'unconfirmed', reason: 'This edit has already been applied.' })
-    else void apply(false)
-  }
+  // The link stays clickable once applied: the server then asks for confirmation to apply the edit
+  // again.
+  const onClick = () => void apply(false)
 
   const { iconName, title, color } = looks[state.kind]
   const iconClass = 'font-codicon codicon codicon-' + iconName
@@ -407,8 +410,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     .snapshot <$> FileSnapshot.take (← CurrentDocument.get) (fileExtents edit) else pure .nothing
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  let applied ← IO.mkRef false
   mkEditLink
-    { source := .eager edit, label?, expected, notAppliedHint, confirmUnseen, cancellation }
+    { source := .eager edit, label?, expected, notAppliedHint, confirmUnseen, cancellation, applied }
     display icon hoverText reveal?
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
@@ -429,8 +433,9 @@ def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (ico
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  let applied ← IO.mkRef false
   mkEditLink
-    { source := .lazy lazy, label?, expected, notAppliedHint, confirmUnseen, cancellation }
+    { source := .lazy lazy, label?, expected, notAppliedHint, confirmUnseen, cancellation, applied }
     display icon hoverText reveal?
 
 end ImportGraph.Widget

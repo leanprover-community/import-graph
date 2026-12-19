@@ -301,24 +301,39 @@ inductive Precheck where
   | confirm (reason : String)
   deriving Inhabited, BEq, Repr
 
+/-- What `precheck` asks the user to confirm, besides changes to the files an edit depends on. -/
+structure PrecheckOptions where
+  /-- Whether to ask for confirmation of edits to the existing text of files other than the current
+  document, whose unsaved changes cannot be seen (see `unseenFiles`). -/
+  confirmUnseen : Bool := true
+  /-- Whether the edit has already been applied from the same link, so that applying it again needs
+  confirmation. -/
+  alreadyApplied : Bool := false
+  /-- Whether to send the edit without asking for any confirmation, e.g. because the user has just
+  given it. -/
+  force : Bool := false
+  deriving Inhabited, Repr
+
 /-- Decides whether to send `edit` to an editor with capabilities `caps`, from the document `doc`.
 
 The edit is refused if the editor cannot apply it as intended, or if it would create a file without
-overwriting it which already exists. Otherwise, unless `force` is true, the user is asked to confirm
-it if
+overwriting it which already exists. Otherwise, unless `opts.force` is true, the user is asked to
+confirm it if
 
+* it has already been applied (`opts.alreadyApplied`),
 * the part of a file which the edit depends on has changed since the link was made (see
   `Expected`), or
-* `confirmUnseen` is true and the edit changes the existing text of files other than `doc` (see
-  `unseenFiles`). -/
+* `opts.confirmUnseen` is true and the edit changes the existing text of files other than `doc`
+  (see `unseenFiles`). -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit)
-    (expected : Expected) (confirmUnseen force : Bool) : IO Precheck := do
+    (expected : Expected) (opts : PrecheckOptions := {}) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   if let some reason ← existingCreatesReason? edit then return .refuse reason
-  if force then return .send
-  let mut concerns ← (← expected.snapshotFor edit).changeReasons doc
+  if opts.force then return .send
+  let mut concerns := if opts.alreadyApplied then #["This edit has already been applied."] else #[]
+  concerns := concerns ++ (← (← expected.snapshotFor edit).changeReasons doc)
   let unseen := unseenFiles doc edit
-  if confirmUnseen && !unseen.isEmpty then
+  if opts.confirmUnseen && !unseen.isEmpty then
     concerns := concerns.push s!"Unsaved changes to {fileDisplayNames unseen} in the editor \
       cannot be seen from here, and would put this edit in the wrong place."
   return if concerns.isEmpty then .send else .confirm (" ".intercalate concerns.toList)

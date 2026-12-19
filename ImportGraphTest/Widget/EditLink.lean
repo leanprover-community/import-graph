@@ -28,8 +28,8 @@ Click the links in the infoview, in order. They edit files in `.lake/edit-link-d
 over, delete that directory and restart this file. Expected outcomes:
 
 1. Creates `new.txt`. The icon turns into a check mark, and the link stays clickable: clicking it
-   again asks "This edit has already been applied." with `[apply anyway]` and `[cancel]`.
-   `[cancel]` returns to the check mark; `[apply anyway]` shows "`new.txt` already exists."
+   again shows "`new.txt` already exists." (refusing to overwrite comes before asking whether to
+   apply the edit again).
 2. Does not overwrite `new.txt`: shows the warning "`new.txt` already exists."
    (The editor is not asked.)
 3. Asks to confirm inserting into `existing.txt` (which `#edit_link_demo` creates), since unsaved
@@ -37,7 +37,7 @@ over, delete that directory and restart this file. Expected outcomes:
    VS Code leaves the change unsaved, the widget says "Not yet saved: `existing.txt`", and clicking
    the name opens it. Record which happens.
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
-   has been created on disk since this link was made." (if link 1 was clicked), and the unsaved
+   has been created since this link was made." (if link 1 was clicked), and the unsaved
    changes concern.
 5. Inserts a line at the top of `new.txt` without asking (`checkUpToDate := false`,
    `confirmUnseen := false`).
@@ -47,9 +47,12 @@ over, delete that directory and restart this file. Expected outcomes:
 8. A `new-file` codicon alone, with the hover text "Create icon.txt": creates `icon.txt`. While
    pending and once applied, the codicon is replaced by a spinner and then a check.
 9. Text without a codicon: creates `plain.txt`. A check appears before the text once applied.
-10. Appends a comment to the end of this file, without asking: it is the current document. Undo
-    it. Then type something below `#edit_link_demo` without saving, and click again: it asks to
-    confirm, since "`EditLink.lean` has changed in the editor since this link was made."
+10. Appends a comment to the end of this file, without asking: it is the current document. Click
+    again: it asks "This edit has already been applied.", with `[apply anyway]` and `[cancel]`;
+    `[cancel]` returns to the check mark. Reload the infoview (or open it anew) and click again: it
+    still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
+    again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
+    Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
     (after confirming, as in 3). Clicking `[apply anyway]` again after saving shows a new count.
 12. Lazy, failing: shows "Could not compute the edit: " followed by the error.

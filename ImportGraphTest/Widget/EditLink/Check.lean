@@ -179,11 +179,11 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ())
     (doc : System.FilePath → CurrentDocument := fun _ => elsewhere)
-    (confirmUnseen := true) (force := false) : IO Precheck := do
+    (confirmUnseen := true) (alreadyApplied := false) (force := false) : IO Precheck := do
   let dir ← scratchDir
   let expected := .snapshot (← FileSnapshot.take (doc dir) (fileExtents (edit dir)))
   change dir
-  precheck vscodeCaps (doc dir) (edit dir) expected confirmUnseen force
+  precheck vscodeCaps (doc dir) (edit dir) expected { confirmUnseen, alreadyApplied, force }
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .createFile (System.Uri.pathToUri (dir / file)) "created\n"
@@ -211,6 +211,14 @@ info: ImportGraph.Widget.Precheck.confirm
 #guard_msgs in #eval precheckAfter (insertInto "old.txt") (force := true) fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
 
+-- An edit applied before needs confirmation to be applied again, first of all.
+/--
+info: ImportGraph.Widget.Precheck.confirm
+  "This edit has already been applied. `old.txt` has changed in its first line since this link was made."
+-/
+#guard_msgs in #eval precheckAfter (insertInto "old.txt") (alreadyApplied := true)
+  (confirmUnseen := false) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+
 -- Confirming does not let an edit overwrite a file.
 /-- info: ImportGraph.Widget.Precheck.refuse "`new.txt` already exists." -/
 #guard_msgs in #eval precheckAfter (createIn "new.txt") (force := true) fun dir =>
@@ -227,7 +235,7 @@ info: ImportGraph.Widget.Precheck.confirm
 meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
     IO Precheck := do
   let dir ← scratchDir
-  precheck vscodeCaps (docWith after dir) (edit dir) (.document (docWith before dir)) true false
+  precheck vscodeCaps (docWith after dir) (edit dir) (.document (docWith before dir))
 
 -- An edit which does not touch the current document does not depend on it.
 /-- info: ImportGraph.Widget.Precheck.send -/
