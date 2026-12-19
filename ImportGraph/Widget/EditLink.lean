@@ -76,9 +76,10 @@ changes the edit left unsaved (see `documentsToShow`). -/
 inductive RevealLocation where
   /-- Nothing: the current document is shown again, if other files were opened. -/
   | none
-  /-- The start of the topmost change to the first file which the edit changes (see
-  `Lsp.WorkspaceEdit.firstEditLocation?`), or, if it changes none, nothing. -/
-  | firstEdit
+  /-- The start of the topmost change to the first file which the edit changes, or, if `selected`,
+  the text which that change inserts, selected (see `Lsp.WorkspaceEdit.firstEditLocation?`). If
+  the edit changes no file, nothing. -/
+  | firstEdit (selected := false)
   /-- The location `loc`, in the files as they are after the edit. -/
   | location (loc : Lsp.Location)
   deriving Inhabited, BEq
@@ -88,10 +89,11 @@ its changes to the files `unsaved` unsaved: first those files, so that the user 
 saving (the editor cannot be asked to save them), and then where `reveal` says. -/
 def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     (unsaved : Array Lsp.DocumentUri) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
-  let opened := unsaved.map ({ uri := · })
+  let opened : Array Lsp.ShowDocumentParams := unsaved.map ({ uri := · })
   let location? := match reveal with
     | .none => none
-    | .firstEdit => edit.firstEditLocation?
+    | .firstEdit selected => edit.firstEditLocation?.map fun (loc : Lsp.Location) =>
+      if selected then loc else { loc with range := ⟨loc.range.start, loc.range.start⟩ }
     | .location loc => some loc
   match location? with
   | some loc => opened.push { uri := loc.uri, selection? := loc.range }

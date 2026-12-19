@@ -162,7 +162,7 @@ info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList
 /--
 info: {"uri": "file:///a.txt",
  "range":
- {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}}}
+ {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 1}}}
 -/
 #guard_msgs in #eval
   let edit (line : Nat) (text := "x") : TextEdit :=
@@ -190,7 +190,7 @@ info: {"uri": "file:///b.txt",
 /--
 info: {"uri": "file:///a.txt",
  "range":
- {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}
+ {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 1}}}
 -/
 #guard_msgs in #eval
   let insertAt (line : Nat) : TextEdit := { range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := "x" }
@@ -199,6 +199,27 @@ info: {"uri": "file:///a.txt",
     .edit { textDocument := { uri := "file:///b.txt" }, edits := #[insertAt 0] },
     .edit { textDocument := { uri := "file:///a.txt" }, edits := #[insertAt 2] }] }
   toJson edit.firstEditLocation?
+
+-- A created file's range is that of its contents.
+/--
+info: {"uri": "file:///b.txt",
+ "range":
+ {"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 0}}}
+-/
+#guard_msgs in #eval
+  toJson (WorkspaceEdit.createFile "file:///b.txt" "one\ntwo\n").firstEditLocation?
+
+/-! ## Positions after inserted text -/
+
+/-- info: { line := 3, character := 9 } -/
+#guard_msgs in #eval (⟨3, 4⟩ : Lsp.Position).afterInsertion "hello"
+
+/-- info: { line := 5, character := 3 } -/
+#guard_msgs in #eval (⟨3, 4⟩ : Lsp.Position).afterInsertion "a\nb\nend"
+
+-- Characters are counted in UTF-16 code units, as LSP counts them.
+/-- info: { line := 0, character := 3 } -/
+#guard_msgs in #eval (⟨0, 0⟩ : Lsp.Position).afterInsertion "é𝔸"
 
 -- Only the unversioned edits of the target get the version.
 /--
