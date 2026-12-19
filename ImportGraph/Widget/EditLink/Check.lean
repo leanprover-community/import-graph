@@ -399,7 +399,8 @@ def AppliedStatus.concern? : AppliedStatus → Option String
   | .chosenAsCodeAction false => "This edit has already been applied, as a code action."
   | .chosenAsCodeAction true => "This edit may already have been applied, as a code action."
 
-/-- What `precheck` finds which the user may be asked about before an edit is sent. -/
+/-- What `precheck` finds which the user may be asked to confirm an edit despite, before it is
+sent. -/
 structure Concerns where
   /-- Whether, and how, the edit has already been applied from the same link. -/
   applied : AppliedStatus := .notApplied
@@ -409,14 +410,16 @@ structure Concerns where
   unseen : Array Lsp.DocumentUri := #[]
   deriving Inhabited, BEq, Repr
 
-/-- Which `Concerns` the user is asked about before an edit is sent: one field for each. -/
-structure AskAbout where
-  /-- Whether to ask before applying an edit again from the same link. -/
+/-- Which `Concerns` the user is asked to confirm an edit despite, before it is sent: one field
+for each. -/
+structure ConfirmConfig where
+  /-- Whether to ask for confirmation before applying an edit again from the same link. -/
   alreadyApplied : Bool := true
-  /-- Whether to ask if what the edit depends on has changed since its link was made. -/
+  /-- Whether to ask for confirmation if what the edit depends on has changed since its link was
+  made. -/
   changes : Bool := true
-  /-- Whether to ask if the edit depends on the text of files whose unsaved changes cannot be seen.
-  -/
+  /-- Whether to ask for confirmation if the edit depends on the text of files whose unsaved
+  changes cannot be seen. -/
   unseen : Bool := true
   deriving Inhabited, BEq, Repr
 
@@ -426,11 +429,11 @@ namespace Concerns
 def isEmpty (c : Concerns) : Bool :=
   c.applied == .notApplied && c.changes.isEmpty && c.unseen.isEmpty
 
-/-- The concerns of `c` which `ask` says to ask about. -/
-def filter (c : Concerns) (ask : AskAbout) : Concerns where
-  applied := if ask.alreadyApplied then c.applied else .notApplied
-  changes := if ask.changes then c.changes else #[]
-  unseen := if ask.unseen then c.unseen else #[]
+/-- The concerns of `c` which `cfg` says to confirm the edit despite. -/
+def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
+  applied := if cfg.alreadyApplied then c.applied else .notApplied
+  changes := if cfg.changes then c.changes else #[]
+  unseen := if cfg.unseen then c.unseen else #[]
 
 /-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
 def message (c : Concerns) : String := Id.run do
@@ -448,8 +451,8 @@ end Concerns
 inductive Precheck where
   /-- The edit cannot be sent, because of `reason`; no confirmation overrides it. -/
   | refuse (reason : String)
-  /-- The edit can be sent, and `found` is what the user may be asked about first; it may be empty.
-  -/
+  /-- The edit can be sent, and `found` is what the user may be asked to confirm it despite first;
+  it may be empty. -/
   | concerns (found : Concerns)
   deriving Inhabited, BEq, Repr
 
@@ -463,8 +466,8 @@ overwriting it which already exists. Otherwise, its concerns are
   `Baseline.changes`), and
 * the files other than `doc` on whose existing text it depends (see `unseenFiles`).
 
-Which of them to ask the user about, and whether the user has already confirmed the edit, is for
-the caller to decide. -/
+Which of them the user is asked to confirm the edit despite, and whether the user has already
+confirmed it, is for the caller to decide. -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
     (baseline? : Option Baseline) (applied : AppliedStatus) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
