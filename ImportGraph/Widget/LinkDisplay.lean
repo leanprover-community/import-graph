@@ -10,11 +10,11 @@ public meta import Lean.Widget.UserWidget
 /-!
 # How clickable widgets are displayed
 
-`LinkDisplay` says how a widget which does something when clicked, such as `copyToClipboard` or
-`editLink`, is displayed: as text, with or without a preceding codicon, or as a codicon alone.
+`LinkDisplay` says how a widget which does something when clicked, such as `editLink`, is
+displayed: as text, with or without a preceding codicon, or as a codicon alone.
 
 The codicon itself is not part of `LinkDisplay`. Each function which takes a `LinkDisplay` chooses
-a sensible default codicon for what it does (e.g. `copy` or `edit`), so that callers need not name
+a sensible default codicon for what it does (e.g. `edit`), so that callers need not name
 one, and takes an `icon` argument for callers who want a different one. Codicons are named as at
 https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
 renders as nothing. Likewise, each such function has a default for the text shown on hover, and
