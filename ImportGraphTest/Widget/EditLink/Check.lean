@@ -202,9 +202,9 @@ info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.up
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0, deleteAt 7 2] }] }
 
--- All of a file changed in several `TextDocumentEdit`s, whose positions refer to different texts.
+-- The text edits to a file in several `TextDocumentEdit`s are taken together.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.whole)]
+info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.upTo { line := 3, character := 1 })]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
