@@ -118,6 +118,13 @@ instance : FromJson ApplyEditOutcome where
 def defaultNotAppliedHint : String :=
   "The editor did not apply the edit, and did not say why."
 
+/-- Continues with `k`, unless `cancelTk` has been set, in which case the outcome is `.cancelled`.
+Marks a point up to which a call to `applyEditViaServer` can be cancelled. -/
+def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask ApplyEditOutcome)) :
+    RequestM (RequestTask ApplyEditOutcome) := do
+  if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
+  k
+
 /-- Checks `edit`, the edit of the link `link`, with `precheck`, and if it passes, asks the editor
 to apply it by sending it a `workspace/applyEdit` request. If `cancelTk` is set before the edit is
 sent, it is not sent.
@@ -135,8 +142,7 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
   match ← precheck caps doc edit link.expected link.confirmUnseen force with
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
-  | .send =>
-  if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
+  | .send => unlessCancelled cancelTk do
   let edit := edit.withVersion doc.isAt docMeta.version
   let before ← FileSnapshot.take doc ((textEditedFiles doc edit).map (·, .whole))
   let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
@@ -170,14 +176,12 @@ editor did. Either way, the widget learns what happened. -/
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
   let cancelTk ← link.cancellation.token p.call
-  let outcome ← do
-    if ← cancelTk.isSet then pure (ServerTask.pure <| .ok .cancelled) else
+  let outcome ← unlessCancelled cancelTk do
     match link.source with
     | .eager edit => applyChecked link edit p.force cancelTk
     | .lazy lazy =>
       let computed ← RequestM.asTask (lazy.run cancelTk : IO _)
-      RequestM.bindRequestTaskCheap computed fun result => do
-        if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
+      RequestM.bindRequestTaskCheap computed fun result => unlessCancelled cancelTk do
         match result with
         | .ok edit => applyChecked link edit p.force cancelTk
         | .error msg =>
