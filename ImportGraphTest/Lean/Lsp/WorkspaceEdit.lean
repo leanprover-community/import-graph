@@ -1,0 +1,169 @@
+module
+
+public meta import ImportGraph.Lean.Lsp.WorkspaceEdit
+public import Lean.Elab.Command
+
+open Lean Lsp
+
+/-! ## Serialization -/
+
+/--
+info: {"documentChanges":
+ [{"uri": "file:///a.txt", "kind": "create"},
+  {"textDocument": {"version": null, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "hello\n"}]}]}
+-/
+#guard_msgs in
+#eval (WorkspaceEdit.createFile "file:///a.txt" "hello\n").toJsonWithNullVersions
+
+-- Existing versions are kept.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 3, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]}]}
+-/
+#guard_msgs in
+#eval WorkspaceEdit.toJsonWithNullVersions <| .ofTextDocumentEdit
+  { textDocument := { uri := "file:///a.txt", version? := some 3 },
+    edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] }
+
+/--
+info: {"documentChanges":
+ [{"uri": "file:///a.txt",
+   "kind": "create",
+   "annotationId": "ImportGraph.needsConfirmation"},
+  {"textDocument": {"version": null, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "hello\n",
+     "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changeAnnotations":
+ {"ImportGraph.needsConfirmation":
+  {"needsConfirmation": true, "label": "Create a.txt"}}}
+-/
+#guard_msgs in
+#eval ((WorkspaceEdit.createFile "file:///a.txt" "hello\n").requireConfirmation
+  "Create a.txt").toJsonWithNullVersions
+
+/-! ## `changes?` -/
+
+/-- An edit which only has `changes?`. -/
+public meta def changesOnly : WorkspaceEdit where
+  changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///b.txt"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "y" }] : Array TextEdit)
+
+-- Edits in `changes?` are moved into `documentChanges?`, so that they can be annotated.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": null, "uri": "file:///b.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "y",
+     "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changeAnnotations":
+ {"ImportGraph.needsConfirmation":
+  {"needsConfirmation": true, "label": "Insert y"}}}
+-/
+#guard_msgs in
+#eval (changesOnly.requireConfirmation "Insert y").toJsonWithNullVersions
+
+-- `changes?` is moved after existing `documentChanges?` when both are present.
+/--
+info: {"documentChanges":
+ [{"uri": "file:///a.txt", "kind": "create"},
+  {"textDocument": {"version": null, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]},
+  {"textDocument": {"version": null, "uri": "file:///b.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "y"}]}]}
+-/
+#guard_msgs in
+#eval ({ changesOnly with documentChanges? := (WorkspaceEdit.createFile "file:///a.txt" "x").documentChanges? }
+  : WorkspaceEdit).toDocumentChanges.toJsonWithNullVersions
+
+/-! ## Client capabilities -/
+
+/-- The workspace-edit capabilities vscode-languageclient advertises (abridged). -/
+public meta def vscodeCaps : ClientCapabilities where
+  workspace? := some {
+    applyEdit? := true
+    workspaceEdit? := some {
+      documentChanges? := true
+      resourceOperations? := #["create", "rename", "delete"]
+      changeAnnotationSupport? := some { groupsOnLabel? := true } } }
+
+public meta def confirmedCreate : WorkspaceEdit :=
+  (WorkspaceEdit.createFile "file:///a.txt" "").requireConfirmation "Create a.txt"
+
+/-- info: none -/
+#guard_msgs in #eval confirmedCreate.unsupportedReason? vscodeCaps
+
+/-- info: some "The editor does not support edits requested by the Lean server." -/
+#guard_msgs in #eval confirmedCreate.unsupportedReason? {}
+
+/-- info: some "The editor does not support file operations of kind `create`." -/
+#guard_msgs in #eval confirmedCreate.unsupportedReason? { vscodeCaps with
+  workspace? := vscodeCaps.workspace?.map fun w => { w with
+    workspaceEdit? := w.workspaceEdit?.map ({ · with resourceOperations? := #["rename"] }) } }
+
+/-- info: some "The editor cannot ask for confirmation before applying this edit." -/
+#guard_msgs in #eval confirmedCreate.unsupportedReason? { vscodeCaps with
+  workspace? := vscodeCaps.workspace?.map fun w => { w with
+    workspaceEdit? := w.workspaceEdit?.map ({ · with changeAnnotationSupport? := none }) } }
+
+/-! ## Which files an edit touches -/
+
+/-- info: #["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
+#guard_msgs in #eval
+  ({ changesOnly with documentChanges? := some #[
+      .create { uri := "file:///a.txt" },
+      .rename { oldUri := "file:///b.txt", newUri := "file:///c.txt" },
+      .delete { uri := "file:///d.txt" },
+      .create { uri := "file:///b.txt" }] } : WorkspaceEdit).touchedFiles
+
+/-- An edit which creates `a.txt` with contents, creates `b.txt` empty, inserts into `c.txt`, and
+makes a trivial edit to `d.txt`. -/
+public meta def mixedEdit : WorkspaceEdit :=
+  let insert uri text : DocumentChange :=
+    .edit { textDocument := { uri, version? := none },
+            edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := text }] }
+  { documentChanges? := some #[
+      .create { uri := "file:///a.txt" }, insert "file:///a.txt" "a",
+      .create { uri := "file:///b.txt" }, insert "file:///b.txt" "",
+      insert "file:///c.txt" "c", insert "file:///d.txt" ""] }
+
+/-- info: (#["file:///a.txt", "file:///b.txt"], #["file:///a.txt", "file:///c.txt"]) -/
+#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
+
+-- Only the unversioned edits of the target get the version.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 7, "uri": "file:///a.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]},
+  {"textDocument": {"version": null, "uri": "file:///b.txt"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "y"}]}]}
+-/
+#guard_msgs in #eval
+  ({ changesOnly with
+      documentChanges? :=
+        (WorkspaceEdit.insertText "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
+    : WorkspaceEdit).withVersion (· == "file:///a.txt") 7 |>.toJsonWithNullVersions

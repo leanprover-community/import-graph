@@ -5,6 +5,7 @@ import ImportGraphTest.FindHome.Viewpoint
 import ImportGraphTest.FromSource
 import ImportGraphTest.Html
 import ImportGraphTest.Imports
+import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 import ImportGraphTest.ImportPretty
 import ImportGraphTest.MinImports.Basic
 import ImportGraphTest.MinImports.Indirect.Attr
@@ -25,9 +26,11 @@ import ImportGraphTest.Shake.Workspace
 import ImportGraphTest.ToTarget
 import ImportGraphTest.Unused
 import ImportGraphTest.Used
+import ImportGraphTest.Util.Deferred
 import ImportGraphTest.Widget.GoToModule.Msg
 import ImportGraphTest.Widget.Collapsible
 import ImportGraphTest.Widget.Copy
 import ImportGraphTest.Widget.EditLink
+import ImportGraphTest.Widget.EditLink.Check
 import ImportGraphTest.WithSorry.Def
 import ImportGraphTest.WithSorry.Thm
