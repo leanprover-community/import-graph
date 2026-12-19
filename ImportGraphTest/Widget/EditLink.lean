@@ -132,7 +132,7 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
    shows it. **Experiment:** record whether VS Code leaves the change unsaved.
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
    has been created since this link was made." (if link 1 was clicked). An insertion at the top of
-   a file fits any unsaved changes to it, so it asks nothing else.
+   a file lands there, whatever unsaved changes the file has, so it asks nothing else.
 5. Inserts a line at the top of `new.txt` without asking
    (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
