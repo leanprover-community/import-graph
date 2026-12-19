@@ -166,7 +166,7 @@ def touchedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
     | .delete d => #[d.uri]
   let all := edit.changes?.elim fromDocumentChanges fun changes =>
     changes.foldl (init := fromDocumentChanges) fun acc uri _ => acc.push uri
-  all.foldl (init := #[]) fun acc uri => if acc.contains uri then acc else acc.push uri
+  all.toList.eraseDups.toArray
 
 /-- The files which `edit` creates, with or without overwriting them. -/
 def createdFiles (edit : WorkspaceEdit) : Array DocumentUri :=
@@ -189,8 +189,7 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
 
 /-- The files whose text `edit` changes, without duplicates: those with a nontrivial text edit. -/
 def textEditedFiles (edit : WorkspaceEdit) : Array DocumentUri :=
-  edit.textEdits.foldl (init := #[]) fun acc (uri, _) =>
-    if acc.contains uri then acc else acc.push uri
+  (edit.textEdits.map (·.1)).toList.eraseDups.toArray
 
 /-- For each file whose text `edit` changes, the last line which its nontrivial text edits reach. -/
 def lastEditedLines (edit : WorkspaceEdit) : Array (DocumentUri × Nat) :=
@@ -206,7 +205,7 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Array DocumentUri :=
     | .rename r => #[r.oldUri, r.newUri]
     | .delete d => #[d.uri]
     | .edit _ => #[]
-  all.foldl (init := #[]) fun acc uri => if acc.contains uri then acc else acc.push uri
+  all.toList.eraseDups.toArray
 
 /-- Gives every unversioned text edit to a document whose URI satisfies `isTarget` the version
 `version`, after moving `changes?` into `documentChanges?` (see `toDocumentChanges`).
