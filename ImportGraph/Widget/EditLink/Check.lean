@@ -40,8 +40,8 @@ by comparing their URIs with the document's (see `ImportGraph.Lean.Lsp.DocumentU
 
 `precheck` refuses an edit which the editor cannot apply as intended, or which would create a file
 which already exists. Otherwise, it asks the user to confirm an edit if the part of a file which it
-depends on has changed since the link was made (see `Baseline`), or if it changes the existing text
-of files other than the current document.
+depends on has changed since the link was made (see `Baseline`), or if it depends on the existing
+text of files other than the current document, which may have unsaved changes (see `unseenFiles`).
 
 What an edit depends on in a file (see `EditDependence` and `editDependencies`) is the whole file
 if the edit creates, renames or deletes it. If the edit only changes its text, it is the text before

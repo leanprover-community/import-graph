@@ -109,8 +109,8 @@ structure EditLinkData where
   /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
   say. -/
   notAppliedHint : String
-  /-- Whether to ask for confirmation of edits to the existing text of files other than the current
-  document (see `precheck`). -/
+  /-- Whether to ask for confirmation of edits which depend on the existing text of files other than
+  the current document (see `unseenFiles`). -/
   confirmUnseen : Bool
   /-- How the widget cancels its calls to `applyEditViaServer`. -/
   cancellation : CallCancellation
@@ -491,8 +491,8 @@ of them asks for confirmation (see `EditLinkData.applied`).
   unsaved changes; for other files, it is the file on disk.
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
-* If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
-  existing text of files other than the current document, whose unsaved changes cannot be seen
+* If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it depends on
+  the existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
