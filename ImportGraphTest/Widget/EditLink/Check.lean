@@ -362,7 +362,7 @@ info: "asks: This edit ignores any unsaved changes to `old.txt`."
 #guard_msgs in #eval
   precheckAfter (replaceFirstLine "old.txt") (confirmCfg := { ifDependsOnDiskText := false })
 
--- An insertion at the start of a file fits any unsaved changes to it.
+-- An insertion at the start of a file lands there, whatever unsaved changes the file has.
 /-- info: "nothing to ask" -/
 #guard_msgs in #eval precheckAfter (insertInto "old.txt")
 
