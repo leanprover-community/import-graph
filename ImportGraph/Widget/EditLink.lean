@@ -236,7 +236,9 @@ structure EditLinkProps where
 /-- The edit link widget. Renders `display` as a link which applies an edit via
 `applyEditViaServer`. With `.iconOnly`, the codicon is itself the link. The codicon shows the link's
 status, e.g. a check once the edit has been applied; whenever the status is not idle, the codicon is
-shown, even with `.text s (hasIcon := false)`. After the link, it shows
+shown, even with `.text s (hasIcon := false)`. Only the codicon takes the color of a warning or an
+error, not the link's text. Below the link, on a line of its own which begins with a `warning` or
+`error` codicon, it shows
 
 * why the edit needs confirmation, with links to apply it anyway or cancel it;
 * why the edit was not applied, if it was not.
@@ -315,32 +317,39 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   const onClick = () => void apply(false)
 
   const { iconName, title, color } = looks[state.kind]
-  const iconClass = 'font-codicon codicon codicon-' + iconName
-  const style = color ? { color } : undefined
+  const codicon = name => 'font-codicon codicon codicon-' + name
+  // The color of a warning or an error, which only codicons and the response's text take.
+  const tone = color ? { color } : undefined
   // While pending, the link cannot be clicked.
   const [tag, linkProps] = state.kind === 'pending'
-    ? ['span', { title, style, className: '' }]
-    : ['a', { onClick, title, style, className: 'link pointer dim ' }]
+    ? ['span', { title, className: '' }]
+    : ['a', { onClick, title, className: 'link pointer dim ' }]
 
   // Icon-only: the codicon is the link. Otherwise, the link text is preceded by the codicon if
   // asked for, or if there is a state to show.
   const showIcon = display === 'iconOnly' || display.hasIcon || state.kind !== 'idle'
   const main = display === 'iconOnly'
-    ? h(tag, { ...linkProps, className: linkProps.className + iconClass })
+    ? h(tag, { ...linkProps, style: tone, className: linkProps.className + codicon(iconName) })
     : h(tag, linkProps,
-        showIcon && h('span', { className: iconClass }), showIcon && ' ', display.text)
+        showIcon && h('span', { className: codicon(iconName), style: tone }), showIcon && ' ',
+        display.text)
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
-  // What is shown after the link, in each kind of state.
-  const after = {
-    unconfirmed: () => [state.reason, ' ',
-      action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)), ' ',
-      action('[cancel]', 'Do not apply the edit', () => setState(settled()))],
-    notApplied: () => [state.reason],
-    error: () => [state.reason],
-  }[state.kind]?.() ?? []
-  return h('span', {}, main, after.length > 0 && h('span', { style }, ' ', ...after))
+  // The response shown below the link in some kinds of state: the codicon which begins it, its
+  // ARIA role, and links after the reason.
+  const response = {
+    unconfirmed: () => ({ severity: 'warning', role: 'status', actions: [
+      action('[apply anyway]', 'Apply the edit anyway', () => void apply(true)),
+      action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
+    notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
+    error: () => ({ severity: 'error', role: 'alert', actions: [] }),
+  }[state.kind]?.()
+  // A block of its own, so that it begins a line below the link.
+  const responseLine = response && h('span', { role: response.role, style: { display: 'block' } },
+    h('span', { className: codicon(response.severity), style: tone }), ' ',
+    h('span', { style: tone }, state.reason), ...response.actions.flatMap(a => [' ', a]))
+  return h('span', {}, main, responseLine)
 }
 "#
 
