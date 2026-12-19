@@ -11,15 +11,16 @@ open ImportGraph Widget Lean Server Elab Command Lsp
 /--
 info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
  {"notApplied": {"reason": "r"}},
- {"unconfirmed": {"reason": "r"}}]
+ {"unconfirmed": {"reason": "r"}},
+ "cancelled"]
 -/
 #guard_msgs in #eval toJson [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }],
-  .notApplied "r", .unconfirmed "r"]
+  .notApplied "r", .unconfirmed "r", .cancelled]
 
 /-- info: true -/
 #guard_msgs in #eval
   let outcomes := [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }], .notApplied "r",
-    .unconfirmed "r"]
+    .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
 /-! ## What is shown once an edit is applied -/
@@ -69,12 +70,15 @@ meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
   let disk ← FileSnapshot.take (fileExtents edit)
   let baseline : Baseline := { document := doc.text, disk }
   let applied ← IO.mkRef status
-  return { edit, label? := none, reveal := .none, baseline? := some baseline,
-           notAppliedHint := "", confirmUnseen := true, applied }
+  let cancellation ← CallCancellation.new
+  return { source := .eager edit, label? := none, reveal := .none, baseline? := some baseline,
+           notAppliedHint := "", confirmUnseen := true, cancellation, applied }
 
-/-- Prints the edit which the code action of `link` gives, or why it gives none. -/
+/-- Prints the edit which the code action of `link`, whose edit is eager, gives, or why it gives
+none. -/
 meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
-  match ← codeActionEdit vscodeCaps doc link "Title" with
+  let .eager edit := link.source | throw <| .userError "not an eager link"
+  match ← codeActionEdit vscodeCaps doc link edit "Title" with
   | .ok edit => IO.println edit.toJsonWithNullVersions
   | .error reason => IO.println reason
 
@@ -147,17 +151,26 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
     again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
     Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
-11. Asks to confirm inserting into `existing.txt` and `other.txt`. `[apply anyway]` inserts a line
+11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
+    (after confirming, as in 3). Clicking `[apply anyway]` again after saving shows a new count.
+12. Lazy, failing: shows "Could not compute the edit: " followed by the error.
+13. Lazy and slow (about five seconds): shows a spinner and `[cancel]`. `[cancel]` shows
+    "Cancelling..." with `[stop waiting]`, then returns to the initial state, and `slow.txt` is not
+    created. Letting it finish creates `slow.txt`.
+14. Lazy, slow and uninterruptible (about five seconds; it never checks for interruption): after
+    `[cancel]`, it stays "Cancelling..." until the computation ends, then returns to the initial
+    state without creating `stuck.txt`. `[stop waiting]` returns to the initial state at once.
+15. Asks to confirm inserting into `existing.txt` and `other.txt`. `[apply anyway]` inserts a line
     at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
     again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
     replaces one preview tab with the other.
-12. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 12)" appends a
-    comment to the end of this file. Move the cursor to the message and back: link 12 shows a check
+16. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 16)" appends a
+    comment to the end of this file. Move the cursor to the message and back: link 16 shows a check
     mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
     Code's preview, which says "This edit has already been applied, as a code action."
     **Experiment:** record whether merely highlighting the quick fix in the menu already marks it as
     chosen.
-13. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 13)"
+17. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 17)"
     shows a warning that it cannot be applied as a code action, and changes nothing.
 -/
 
@@ -193,13 +206,26 @@ elab "#edit_link_demo" : command => liftCoreM do
       (.text "9. Create plain.txt" (hasIcon := false)),
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
       "10. Append a comment to this file",
+    ← lazyEditLink (display := "11. Insert the line count of existing.txt (lazy)") do
+      let lines := (← IO.FS.lines (dir / "existing.txt")).size
+      return .insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n",
+    ← lazyEditLink (display := "12. Fail to compute an edit (lazy)") do
+      throwError "this edit cannot be computed",
+    ← lazyEditLink (display := "13. Create slow.txt slowly (lazy)") do
+      for _ in [0:50] do
+        IO.sleep 100
+        Core.checkSystem "edit link demo"
+      return .createFile (System.Uri.pathToUri (dir / "slow.txt")) "slow\n",
+    ← lazyEditLink (display := "14. Create stuck.txt slowly, uninterruptibly (lazy)") do
+      IO.sleep 5000
+      return .createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
-      "11. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 12\n")
-      "12. Append a comment to this file (also a quick fix here)"
-      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 12)" }),
-    ← editLink (insert existingTxt) "13. Insert into existing.txt (its quick fix refuses)"
-      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 13)" }),
+      "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
+    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 16\n")
+      "16. Append a comment to this file (also a quick fix here)"
+      (codeAction? := some { ref := ← getRef, title := "Append a comment (link 16)" }),
+    ← editLink (insert existingTxt) "17. Insert into existing.txt (its quick fix refuses)"
+      (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 17)" }),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
