@@ -35,3 +35,20 @@ meta def normalizeTwice (uri : DocumentUri) : DocumentUri × DocumentUri :=
 -- Paths are not resolved.
 /-- info: ("file:///d/../d/Doc.lean", "file:///d/../d/Doc.lean") -/
 #guard_msgs in #eval normalizeTwice "file:///d/../d/Doc.lean"
+
+/-! ## Comparing URIs -/
+
+/-- Whether `uri` and `uri'` are the same once normalized. -/
+meta def normEq (uri uri' : DocumentUri) : Bool := uri.normEq uri'
+
+/-- info: true -/
+#guard_msgs in #eval normEq "file:///d/Doc.lean" "file:///d/Doc%2Elean"
+
+/-- info: true -/
+#guard_msgs in #eval normEq "untitled:Untitled-1" "untitled:Untitled-1"
+
+/-- info: false -/
+#guard_msgs in #eval normEq "untitled:Untitled-1" "untitled:Untitled%2D1"
+
+/-- info: false -/
+#guard_msgs in #eval normEq "file:///d/Doc.lean" "file:///d/../d/Doc.lean"

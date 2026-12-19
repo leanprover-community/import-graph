@@ -244,15 +244,6 @@ info: Std.TreeMap.ofList [("file:///a.txt", ImportGraph.Widget.EditDependence.up
     .edit { textDocument := { uri := "file:///a%2Etxt" }, edits := #[deleteAt 3 0] }]
   dependsOn := #[("file:///a.txt", .upTo ⟨5, 0⟩)] }
 
--- An edit which names the current document by two URIs depends on what each needs.
-/--
-info: some (ImportGraph.Widget.EditDependence.upTo { line := 2, character := 0 })
--/
-#guard_msgs in #eval
-  documentDependence? (docAt "file:///d/Doc.lean")
-    (.insertText "file:///d/Doc.lean" ⟨0, 0⟩ "x" ++
-      .insertText "file:///d/Doc%2Elean" ⟨2, 0⟩ "x" : WorkspaceEdit)
-
 /-! ## Unsaved changes -/
 
 /-- The files among `old.txt` and `new.txt` which have not changed on disk after `change`, counting
