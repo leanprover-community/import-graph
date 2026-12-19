@@ -467,14 +467,15 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
     refused: () => ({ role: 'alert', actions: [] }),
     error: () => ({ role: 'alert', actions: [] }),
   }[state.kind]?.()
-  // A block of its own, so that it begins a line below the link, indented by an invisible copy of
-  // the link's codicon so that it starts under the link's text.
+  // On a line of its own below the link, after a line break, indented by an invisible copy of the
+  // link's codicon so that it starts under the link's text. (A block would end its line too, so
+  // that a newline after the widget in its message would leave an empty line.)
   const indent = h('span',
     { className: codicon(iconName), style: { visibility: 'hidden' }, 'aria-hidden': true })
-  const responseLine = response && h('span', { role: response.role, style: { display: 'block' } },
+  const responseLine = response && h('span', { role: response.role },
     indent, ' ', h('span', { style: tone }, state.reason),
     ...response.actions.flatMap(a => [' ', a]))
-  return h('span', {}, main, responseLine)
+  return h('span', {}, main, response && h('br'), responseLine)
 }
 "#
 
