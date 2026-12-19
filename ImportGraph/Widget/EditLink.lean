@@ -156,7 +156,8 @@ structure ApplyEditParams where
 /-- Checks the edit of an edit link with `precheck`. Unless it is refused, or has concerns which
 the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user has not
 confirmed (`p.force`), asks the editor to apply it by sending it a `workspace/applyEdit` request. If
-`p.confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled with the link's `label?`.
+`p.confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first,
+labelled with the link's `label?`.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -545,8 +546,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "ed
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false) (codeAction? : Option EditCodeAction := none) :
-    CoreM MessageData := do
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) (confirmInEditor := false)
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
   let link ← EditLinkData.new edit label? notAppliedHint? reveal confirmCfg dependsOn
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText confirmInEditor
