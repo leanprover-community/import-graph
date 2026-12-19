@@ -73,12 +73,13 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
    whether to apply the edit again).
 2. Does not overwrite `new.txt`: shows the error "`new.txt` already exists.", with no way to apply
    it anyway. (The editor is not asked.)
-3. Asks to confirm inserting into `existing.txt` (which `#edit_link_demo` creates), since unsaved
-   changes to it cannot be seen. `[apply anyway]` inserts a line at the top, and shows it.
-   **Experiment:** record whether VS Code leaves the change unsaved.
+3. Asks to confirm replacing the first line of `existing.txt` (which `#edit_link_demo` creates):
+   "If `existing.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be
+   seen from here." `[apply anyway]` replaces it, and shows it. **Experiment:** record whether
+   VS Code leaves the change unsaved.
 4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
-   has been created since this link was made." (if link 1 was clicked), and the unsaved
-   changes concern.
+   has been created since this link was made." (if link 1 was clicked). An insertion at the top of
+   a file fits any unsaved changes to it, so it asks nothing else.
 5. Inserts a line at the top of `new.txt` without asking (`checkUpToDate := false`,
    `confirmUnseen := false`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
@@ -95,10 +96,10 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     again: it asks only about having been applied, since the edit depends only on the text before
     the old end of this file. Typing *above* `#edit_link_demo` re-elaborates the command instead,
     making a new link.
-11. Asks to confirm inserting into `existing.txt` and `other.txt`. `[apply anyway]` inserts a line
-    at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
-    again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or
-    replaces one preview tab with the other.
+11. Inserts a line at the top of `existing.txt` and `other.txt`, without asking, and, if VS Code
+    leaves them unsaved, opens both and then shows this file again (`reveal := .none`).
+    **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with the
+    other.
 12. Two widgets for the same link, which inserts a line at the top of `new.txt`: the first applies
     the edit directly, and `[…]` shows VS Code's preview first (`confirmInEditor := true`). Once the
     edit has been applied from either, clicking either asks "This edit has already been applied."
@@ -116,6 +117,9 @@ elab "#edit_link_demo" : command => liftCoreM do
   let existingTxt := System.Uri.pathToUri (dir / "existing.txt")
   let revealedTxt := System.Uri.pathToUri (dir / "revealed.txt")
   let insert uri := WorkspaceEdit.insertText uri ⟨0, 0⟩ "inserted at the top\n"
+  let replaceFirstLine (uri : DocumentUri) : WorkspaceEdit := { documentChanges? := some #[.edit {
+    textDocument := { uri, version? := none }
+    edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩, newText := "replaced the first line\n" }] }] }
   let fileMap ← getFileMap
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
@@ -127,7 +131,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
-    ← editLink (insert existingTxt) "3. Insert into existing.txt",
+    ← editLink (replaceFirstLine existingTxt) "3. Replace the first line of existing.txt",
     ← editLink (insert newTxt) "4. Insert into new.txt",
     ← editLink (insert newTxt) "5. Insert into new.txt (unchecked)" (checkUpToDate := false)
       (confirmUnseen := false),
