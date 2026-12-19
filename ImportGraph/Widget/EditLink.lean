@@ -58,9 +58,9 @@ the edit itself; see `guessNotAppliedReason?`.
 ## Code actions
 
 An edit link can also offer its edit as a code action, at syntax which its caller chooses (see
-`EditLinkData.codeAction`). When the user chooses the code action, a lazy edit is computed, and the edit is
-checked with `precheck`, as when the link is clicked (see `codeActionEdit`). The editor then applies
-the edit itself, which leaves some things out:
+`EditLinkData.codeAction`). When the user chooses the code action, a lazy edit is computed, and the
+edit is checked with `precheck`, as when the link is clicked (see `codeActionEdit`). The editor then
+applies the edit itself, which leaves some things out:
 
 * The editor offers no way to cancel the code action while its edit is being computed.
 * The user is asked to confirm an edit in the editor's own preview, with the reason as its
