@@ -24,9 +24,9 @@ them.) So the current document and the other files an edit touches are checked d
   the link was made (see `Baseline`), against the server's copy when the link is clicked. Edits to
   it also carry its version, so that the editor refuses them if it has changed by the time they
   arrive (see `Lean.Lsp.WorkspaceEdit.withVersion`).
-* Other files are checked on disk. Unsaved changes to them would put an edit in the wrong place, and
-  nothing can detect that. So by default the user is asked to confirm edits to their existing text
-  (see `precheck`).
+* Other files are checked on disk. Unsaved changes to them cannot be seen, and an edit which depends
+  on their text may not fit them. So by default the user is asked to confirm such edits (see
+  `unseenFiles`).
 * An edit to a file which is not open in the editor may leave its changes unsaved.
   (vscode-languageclient applies the edit with `workspace.applyEdit`, without marking it as a
   refactoring, and VS Code saves only the files of refactorings.) Comparing snapshots of the other
@@ -80,8 +80,12 @@ def fileDisplayName (path : System.FilePath) : String :=
 
 /-- The name of the document `doc`, in backticks, for use in messages: the name of its file, or its
 URI if it is not a `file://` URI. -/
+def uriDisplayName (uri : Lsp.DocumentUri) : String :=
+  (System.Uri.fileUriToPath? uri).elim s!"`{uri}`" fileDisplayName
+
+/-- The name of the document `doc`, in backticks, for use in messages (see `uriDisplayName`). -/
 def documentDisplayName (doc : DocumentMeta) : String :=
-  (System.Uri.fileUriToPath? doc.uri).elim s!"`{doc.uri}`" fileDisplayName
+  uriDisplayName doc.uri
 
 /-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
 to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
@@ -89,11 +93,21 @@ inductive EditDependence where
   /-- All of the file, e.g. because the edit creates, renames or deletes it. -/
   | whole
   /-- The text before the position `pos`, and whether the file exists. In particular,
-  `upTo ⟨0, 0⟩` is only whether the file exists. -/
+  `upTo ⟨0, 0⟩` is only whether the file exists (see `EditDependence.none`). -/
   | upTo (pos : Lsp.Position)
   deriving Inhabited, BEq, Repr
 
 namespace EditDependence
+
+/-- Nothing in the text of the file, only whether it exists: the text before its start. E.g. an
+insertion at the start of a file depends on nothing else. -/
+protected def none : EditDependence := .upTo ⟨0, 0⟩
+
+/-- Whether `dependence` is on nothing in the text of the file, only on whether it exists (see
+`EditDependence.none`). -/
+def isNone : EditDependence → Bool
+  | .upTo ⟨0, 0⟩ => true
+  | _ => false
 
 def cmp : EditDependence → EditDependence → Ordering
   | .upTo pos₁, .upTo pos₂ => compare pos₁ pos₂
@@ -221,30 +235,56 @@ structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
-/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
-file which it creates, renames or deletes, and otherwise the text before the end of its
-last-ending change to the file, together with what `edit.dependsOn` names. Files are given by their
-normalized URIs (see "URIs" in the module documentation), so that a file named by several URIs has
-one entry.
+/-- Adds that something depends on `dependence` in the file at `uri` to `dependences`, under the
+normalized URI of the file (see "URIs" in the module documentation). -/
+private def addDependence (dependences : Std.TreeMap Lsp.DocumentUri EditDependence)
+    (uri : Lsp.DocumentUri) (dependence : EditDependence) :
+    Std.TreeMap Lsp.DocumentUri EditDependence :=
+  dependences.alter uri.normalize (max · (some dependence))
+
+/-- What `edit` depends on in the text which each file has before `edit`: the text before the end
+of the last-ending change which `edit` makes to the file, together with what `edit.dependsOn` names.
+Files are given by their normalized URIs (see "URIs" in the module documentation), so that a file
+named by several URIs has one entry.
+
+Text edits to a file which `edit` has created by then, without `ignoreIfExists` (or with
+`overwrite`), are left out: they are to its new text. A file which `edit` has renamed to has the
+text of the file renamed, so text edits to it count.
 
 This assumes that each file's text is changed in at most one `TextDocumentEdit`, as LSP intends
 (`documentChanges` expresses "changes to n different text documents"), or at least that the
 positions of all the text edits to a file refer to its text before `edit`. LSP does not say what
 the positions of a later `TextDocumentEdit` to the same file refer to. -/
+def textDependencies (edit : CheckableWorkspaceEdit) :
+    Std.TreeMap Lsp.DocumentUri EditDependence :=
+  let (own, _) := edit.allDocumentChanges.foldl
+    (init := ((∅ : Std.TreeMap Lsp.DocumentUri EditDependence), (∅ : Std.TreeSet Lsp.DocumentUri)))
+    fun (dependences, created) change =>
+      match change with
+      | .edit e =>
+        if created.contains e.textDocument.uri.normalize then (dependences, created) else
+        let dependences := e.edits.foldl (init := dependences) fun dependences textEdit =>
+          if textEdit.isTrivial then dependences
+          else addDependence dependences e.textDocument.uri (.upTo textEdit.range.end)
+        (dependences, created)
+      | .create c =>
+        if c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) then (dependences, created)
+        else (dependences, created.insert c.uri.normalize)
+      | _ => (dependences, created)
+  edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
+    addDependence dependences uri dependence
+
+/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
+file which it creates, renames or deletes, and otherwise what it depends on in the file's text (see
+`textDependencies`). Files are given by their normalized URIs. -/
 def editDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
-  let add (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) uri dependence :=
-    dependences.alter uri.normalize (max · (some dependence))
-  let own := edit.allDocumentChanges.foldl (init := ∅) fun dependences change =>
+  edit.allDocumentChanges.foldl (init := textDependencies edit) fun dependences change =>
     match change with
-    | .edit e => e.edits.foldl (init := dependences) fun dependences textEdit =>
-      if textEdit.isTrivial then dependences
-      else add dependences e.textDocument.uri (.upTo textEdit.range.end)
-    | .create c => add dependences c.uri .whole
-    | .rename r => add (add dependences r.oldUri .whole) r.newUri .whole
-    | .delete d => add dependences d.uri .whole
-  edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
-    add dependences uri dependence
+    | .edit _ => dependences
+    | .create c => addDependence dependences c.uri .whole
+    | .rename r => addDependence (addDependence dependences r.oldUri .whole) r.newUri .whole
+    | .delete d => addDependence dependences d.uri .whole
 
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
 to compare with what they are like when it is clicked. -/
@@ -279,16 +319,29 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
   let names := ", ".intercalate (existing.map fileDisplayName).toList
   return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
 
-/-- The files other than the document `doc` whose existing text `edit` changes: those it makes text
-edits to without creating them. Neither the server nor the widget can see unsaved changes to them in
-the editor. -/
-def unseenFiles (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
-  letI normalized (uris : Std.TreeSet Lsp.DocumentUri) :=
-    uris.foldl (init := (∅ : Std.TreeSet Lsp.DocumentUri)) (·.insert ·.normalize)
-  let created := normalized edit.createdFiles
-  (normalized edit.textEditedFiles).toArray.filterMap fun uri => do
-    guard (!created.contains uri && !uri.normEq doc.uri)
-    System.Uri.fileUriToPath? uri
+/-- The files other than the document `doc` on whose existing text `edit` depends (see
+`textDependencies`), by their normalized URIs. Neither the server nor the widget can see unsaved
+changes to them in the editor, which `edit` may not fit. (They exist only if the file is open.)
+
+For a file other than `doc`, by what `edit` does to it, it is in `unseenFiles`
+
+* if `edit` edits its text other than by inserting at its start, or `edit.dependsOn` names its text
+  beyond its start;
+* not if `edit` only inserts at its start: the insertions fit any text;
+* not if `edit` creates it, without `ignoreIfExists` or with `overwrite`, and then edits its text:
+  the edits are to its new text;
+* if `edit` creates it with `ignoreIfExists` and without `overwrite`, and then edits its text beyond
+  its start: if it exists, the edits are to its existing text;
+* if `edit` renames a file to it, and then edits its text beyond its start: its text is that of the
+  file renamed;
+* not if `edit` renames or deletes it without editing its text: nothing relies on its text.
+
+This holds whether or not it has a `file://` URI: one which does not, e.g. another untitled
+document, has no text but the editor's, which the server never sees. The document `doc` is never
+in `unseenFiles`, since the server sees its text. -/
+def unseenFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) : Array Lsp.DocumentUri :=
+  (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
+    if dependence.isNone || uri.normEq doc.uri then uris else uris.push uri
 
 /-- What happens to an edit before it is sent to the editor. -/
 inductive Precheck where
@@ -302,8 +355,8 @@ inductive Precheck where
 
 /-- What `precheck` asks the user to confirm, besides changes to the files an edit depends on. -/
 structure PrecheckOptions where
-  /-- Whether to ask for confirmation of edits to the existing text of files other than the current
-  document, whose unsaved changes cannot be seen (see `unseenFiles`). -/
+  /-- Whether to ask for confirmation of edits which depend on the existing text of files other than
+  the current document, whose unsaved changes cannot be seen (see `unseenFiles`). -/
   confirmUnseen : Bool := true
   /-- Whether the edit has already been applied from the same link, so that applying it again needs
   confirmation. -/
@@ -322,7 +375,7 @@ confirm it if
 * it has already been applied (`opts.alreadyApplied`),
 * the part of a file which the edit depends on has changed since `baseline?` was taken, if it is
   given (see `Baseline.changeReasons`), or
-* `opts.confirmUnseen` is true and the edit changes the existing text of files other than `doc`
+* `opts.confirmUnseen` is true and the edit depends on the existing text of files other than `doc`
   (see `unseenFiles`). -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
     (baseline? : Option Baseline) (opts : PrecheckOptions := {}) : IO Precheck := do
@@ -332,11 +385,11 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
   let mut concerns := if opts.alreadyApplied then #["This edit has already been applied."] else #[]
   if let some baseline := baseline? then
     concerns := concerns ++ (← baseline.changeReasons doc edit)
-  let unseen := unseenFiles doc edit.toWorkspaceEdit
+  let unseen := unseenFiles doc edit
   if opts.confirmUnseen && !unseen.isEmpty then
-    let names := ", ".intercalate (unseen.map fileDisplayName).toList
-    concerns := concerns.push s!"Unsaved changes to {names} in the editor cannot be seen from \
-      here, and would put this edit in the wrong place."
+    let names := ", ".intercalate (unseen.map uriDisplayName).toList
+    concerns := concerns.push s!"If {names} {if unseen.size == 1 then "has" else "have"} unsaved \
+      changes in the editor, this edit may not fit them: they cannot be seen from here."
   return if concerns.isEmpty then .send else .confirm (" ".intercalate concerns.toList)
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor

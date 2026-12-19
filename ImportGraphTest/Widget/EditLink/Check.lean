@@ -41,22 +41,73 @@ meta def elsewhere : DocumentMeta :=
   guessNotAppliedReason? (docAt "untitled:Untitled-1")
     (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
 
-/-! ## Files whose unsaved changes cannot be seen -/
+/-! ## Files whose unsaved changes cannot be seen
 
--- Neither created by the edit, nor the current document.
-/-- info: #["/c.txt"] -/
-#guard_msgs in #eval (unseenFiles elsewhere mixedEdit).map toString
+One case for each case of `unseenFiles`'s documentation, in order. -/
+
+/-- An edit inserting a line at line `line` of the file at `uri`. -/
+meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
+  .insertText uri ⟨line, 0⟩ "inserted\n"
+
+/-- An edit creating the file at `uri` with options `options`. -/
+meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : WorkspaceEdit :=
+  { documentChanges? := some #[.create { uri, options? := options }] }
+
+-- Edits to text, or `dependsOn` text, beyond the start.
+/-- info: #["file:///a.txt"] -/
+#guard_msgs in #eval unseenFiles elsewhere (insertLineAt "file:///a.txt" 1)
+
+/-- info: #["file:///a.txt"] -/
+#guard_msgs in #eval unseenFiles elsewhere { dependsOn := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+
+-- Insertions at the start, and `dependsOn` only the start.
+/-- info: #[] -/
+#guard_msgs in #eval unseenFiles elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
-#guard_msgs in #eval unseenFiles (docAt "file:///c.txt") mixedEdit
+#guard_msgs in #eval unseenFiles elsewhere { dependsOn := #[("file:///a.txt", .none)] }
 
--- Whatever URIs name them.
-/-- info: #[] -/
-#guard_msgs in #eval unseenFiles (docAt "file:///c%2Etxt") mixedEdit
-
+-- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  unseenFiles elsewhere (.createFile "file:///a.txt" "" ++ .insertText "file:///a%2Etxt" ⟨0, 0⟩ "x")
+  unseenFiles elsewhere
+    (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
+
+/-- info: #[] -/
+#guard_msgs in #eval unseenFiles elsewhere
+  (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
+    insertLineAt "file:///a.txt" 1)
+
+-- Creating a file unless it exists, then editing it.
+/-- info: #["file:///a.txt"] -/
+#guard_msgs in #eval unseenFiles elsewhere
+  (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
+
+-- Renaming a file, then editing it under its new name.
+/-- info: #["file:///b.txt"] -/
+#guard_msgs in #eval unseenFiles elsewhere
+  (({ documentChanges? := some #[
+      .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
+    insertLineAt "file:///b.txt" 1)
+
+-- Renaming or deleting a file without editing its text.
+/-- info: #[] -/
+#guard_msgs in #eval unseenFiles elsewhere
+  { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
+      .delete { uri := "file:///c.txt" }] }
+
+-- A document without a `file://` URI.
+/-- info: #["untitled:Untitled-2"] -/
+#guard_msgs in #eval unseenFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
+
+-- Never the current document, whatever URI names it.
+/-- info: #[] -/
+#guard_msgs in #eval unseenFiles (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
+
+-- A file named by several URIs appears once.
+/-- info: #["file:///a.txt"] -/
+#guard_msgs in #eval
+  unseenFiles elsewhere (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
 
@@ -284,16 +335,20 @@ meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 
 /--
 info: ImportGraph.Widget.Precheck.confirm
-  "Unsaved changes to `old.txt` in the editor cannot be seen from here, and would put this edit in the wrong place."
+  "If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
 -/
-#guard_msgs in #eval precheckAfter (insertInto "old.txt")
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt")
 
 /-- info: ImportGraph.Widget.Precheck.send -/
-#guard_msgs in #eval precheckAfter (insertInto "old.txt") (confirmUnseen := false)
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (confirmUnseen := false)
+
+-- An insertion at the start of a file fits any unsaved changes to it.
+/-- info: ImportGraph.Widget.Precheck.send -/
+#guard_msgs in #eval precheckAfter (insertInto "old.txt")
 
 /--
 info: ImportGraph.Widget.Precheck.confirm
-  "`old.txt` has changed above line 2 since this link was made. Unsaved changes to `old.txt` in the editor cannot be seen from here, and would put this edit in the wrong place."
+  "`old.txt` has changed above line 2 since this link was made. If `old.txt` has unsaved changes in the editor, this edit may not fit them: they cannot be seen from here."
 -/
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") fun dir =>
   IO.FS.writeFile (dir / "old.txt") "new\n"
