@@ -8,7 +8,7 @@ open ImportGraph Widget Lean Elab Command
 elab "#copy" : command => liftCoreM do
   let msgs := [
     ← copyToClipboard "some copied text",
-    ← copyToClipboard "some more copied text" "some more copied text",
+    ← copyToClipboard "some more copied text" .copiedText,
     ← copyToClipboard "some more copied text" "override text",
   ]
   logInfo m!"{m!"\n\n".joinSep msgs}"

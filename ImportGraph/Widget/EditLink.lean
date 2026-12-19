@@ -7,8 +7,8 @@ module
 
 public meta import ImportGraph.Util.Deferred
 public meta import ImportGraph.Widget.EditLink.Check
-public meta import ImportGraph.Widget.LinkDisplay
 public meta import Lean.Server.CodeActions.Basic
+public meta import Lean.Widget.UserWidget
 
 /-!
 # Edit links
@@ -362,6 +362,44 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
         discard <| EIO.toIO (fun e => .userError e.message) (request.run rc)
         return { title, kind? := "quickfix" } }
 
+/-- How an edit link is displayed: as text, with or without a preceding codicon, or as a codicon
+alone. The codicon itself is chosen separately (see `EditLinkData.widget`).
+
+Unlike e.g. an `Option String` for the text and a `hasIcon : Bool`, this cannot describe a link
+which displays nothing at all. -/
+inductive EditLinkDisplay where
+  /-- Displays `s`, preceded by a codicon if `hasIcon` is true.
+
+  `(s : EditLinkDisplay)` is `.text s`, with a codicon. -/
+  | text (s : String) (hasIcon := true)
+  /-- Displays just a codicon. -/
+  | iconOnly
+  deriving Inhabited, BEq, Repr
+
+namespace EditLinkDisplay
+
+instance : Coe String EditLinkDisplay where
+  coe s := .text s
+
+/-- The text displayed, if any. -/
+def text? : EditLinkDisplay → Option String
+  | .text s _ => s
+  | .iconOnly => none
+
+/-- Encodes `.text s hasIcon` as `{"text": s, "hasIcon": hasIcon}` and `.iconOnly` as
+`"iconOnly"`. -/
+instance : ToJson EditLinkDisplay where
+  toJson
+    | .text s hasIcon => Json.mkObj [("text", s), ("hasIcon", hasIcon)]
+    | .iconOnly => "iconOnly"
+
+instance : FromJson EditLinkDisplay where
+  fromJson? json := do
+    if json == "iconOnly" then return .iconOnly
+    return .text (← json.getObjValAs? String "text") (← json.getObjValAs? Bool "hasIcon")
+
+end EditLinkDisplay
+
 /--
 Props for the edit link widget.
 
@@ -373,15 +411,16 @@ Props for the edit link widget.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
-  display : LinkDisplay
+  display : EditLinkDisplay
   icon : String
   hoverText : String
   confirmInEditor : Bool
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
-`applyEditViaServer`, following the conventions in `ImportGraph.Widget.LinkDisplay`. After the link,
-it shows
+`applyEditViaServer`. With `.iconOnly`, the codicon is itself the link. The codicon shows the link's
+status, e.g. a check once the edit has been applied; whenever the status is not idle, the codicon is
+shown, even with `.text s (hasIcon := false)`. After the link, it shows
 
 * while the edit is being applied, a link to cancel it, and while cancelling, a link to stop
   waiting for the outcome;
@@ -580,14 +619,16 @@ def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String
 whether the editor applied it. Several widgets can be built for the same `link`, e.g. with
 different values of `confirmInEditor`.
 
-* `display` is how the link is displayed (see `LinkDisplay`). A `String` is displayed as text
+* `display` is how the link is displayed (see `EditLinkDisplay`). A `String` is displayed as text
   preceded by the codicon.
 * `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
-  has been applied.
+  has been applied. Codicons are named as at
+  https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
+  renders as nothing.
 * `hoverText` is the text shown on hover while idle: by default, "Apply edit".
 * If `confirmInEditor` is true, the editor asks the user to confirm the edit before applying it,
   as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a preview of the change.) -/
-def EditLinkData.widget (link : EditLinkData) (display : LinkDisplay) (icon := "edit")
+def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (confirmInEditor := false) : CoreM MessageData := do
   let props : EditLinkProps :=
     { link := ← WithRpcRef.mk link, display, icon, hoverText, confirmInEditor }
@@ -600,7 +641,7 @@ def EditLinkData.widget (link : EditLinkData) (display : LinkDisplay) (icon := "
 editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose arguments it takes.
 If `codeAction?` is given, the edit is also offered as a code action (see
 `EditLinkData.codeAction`). -/
-def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true)
@@ -638,7 +679,7 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
 is given, the edit is also offered as a code action, which computes it when chosen (see
 `EditLinkData.codeAction` and `codeActionEdit`). -/
-def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true) (confirmInEditor := false)
