@@ -71,6 +71,9 @@ structure EditLinkData where
   label? : Option String
   /-- What the edit expects of the files it touches (see `precheck`). -/
   expected : Expected
+  /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
+  say. -/
+  notAppliedHint : String
   /-- Whether to ask for confirmation of edits to the existing text of files other than the current
   document (see `precheck`). -/
   confirmUnseen : Bool
@@ -83,8 +86,8 @@ inductive ApplyEditOutcome where
   /-- The editor applied the edit. Its changes to the files `unsaved` are in the editor, but not
   yet saved. -/
   | applied (unsaved : Array Lsp.DocumentUri)
-  /-- The edit was not applied, for the reason `reason?`, if it is known. -/
-  | notApplied (reason? : Option String)
+  /-- The edit was not applied, because of `reason`. -/
+  | notApplied (reason : String)
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
@@ -97,8 +100,7 @@ constructor's arguments as further fields, which is also how the widget represen
 instance : ToJson ApplyEditOutcome where
   toJson
     | .applied unsaved => Json.mkObj [("kind", "applied"), ("unsaved", toJson unsaved)]
-    | .notApplied reason? => Json.mkObj <|
-        ("kind", "notApplied") :: reason?.toList.map (("reason", toJson ·))
+    | .notApplied reason => Json.mkObj [("kind", "notApplied"), ("reason", reason)]
     | .unconfirmed reason => Json.mkObj [("kind", "unconfirmed"), ("reason", reason)]
     | .cancelled => Json.mkObj [("kind", "cancelled")]
 
@@ -106,10 +108,15 @@ instance : FromJson ApplyEditOutcome where
   fromJson? json := do
     match ← json.getObjValAs? String "kind" with
     | "applied" => return .applied (← json.getObjValAs? (Array Lsp.DocumentUri) "unsaved")
-    | "notApplied" => return .notApplied (json.getObjValAs? String "reason").toOption
+    | "notApplied" => return .notApplied (← json.getObjValAs? String "reason")
     | "unconfirmed" => return .unconfirmed (← json.getObjValAs? String "reason")
     | "cancelled" => return .cancelled
     | kind => throw s!"unknown kind of outcome: {kind}"
+
+/-- What the edit link says if the editor did not apply its edit, and neither the editor nor
+`guessNotAppliedReason?` nor the caller of `editLink` can say why. -/
+def defaultNotAppliedHint : String :=
+  "The editor did not apply the edit, and did not say why."
 
 /-- Checks `edit`, the edit of the link `link`, with `precheck`, and if it passes, asks the editor
 to apply it by sending it a `workspace/applyEdit` request. If `cancelTk` is set before the edit is
@@ -119,7 +126,7 @@ Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
 editor applies the edit, reports which files it changed the text of without saving them (see
 `FileSnapshot.unchangedFiles`). If it does not, and gives no reason, guesses the reason with
-`guessNotAppliedReason?`. -/
+`guessNotAppliedReason?`, or else gives the link's `notAppliedHint`. -/
 def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
     (cancelTk : IO.CancelToken) : RequestM (RequestTask ApplyEditOutcome) := do
   let docMeta := (← RequestM.readDoc).meta
@@ -138,8 +145,9 @@ def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
   RequestM.mapTaskCheap response fun
     | .success result => do
       if result.applied then
-        return .applied <| (← before.unchangedFiles doc).map System.Uri.pathToUri
-      return .notApplied (result.failureReason? <|> (← guessNotAppliedReason? doc edit))
+        return .applied <| (← before.unchangedFiles doc).map (·.toUri)
+      let reason? := result.failureReason? <|> (← guessNotAppliedReason? doc edit)
+      return .notApplied (reason?.getD link.notAppliedHint)
     | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
 
 /-- The parameters of `applyEditViaServer`. -/
@@ -203,8 +211,6 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
-* `notAppliedHint?`: shown if the editor does not apply the edit, and neither the editor nor
-  `applyEditViaServer` can say why.
 * `reveal?`: if present, a location to show in the editor once the edit has been applied.
 -/
 structure EditLinkProps where
@@ -212,7 +218,6 @@ structure EditLinkProps where
   display : LinkDisplay
   icon : String
   hoverText : String
-  notAppliedHint? : Option String := none
   reveal? : Option Lsp.Location := none
   deriving Server.RpcEncodable
 
@@ -231,7 +236,6 @@ import * as React from 'react'
 import { EditorContext, useRpcSession } from '@leanprover/infoview'
 const h = React.createElement
 
-const defaultHint = 'The editor did not apply the edit, and did not say why.'
 const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
@@ -244,7 +248,7 @@ const newCallId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
     .join('')
 
-export default function ({ link, display, icon, hoverText, notAppliedHint, reveal }) {
+export default function ({ link, display, icon, hoverText, reveal }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -295,8 +299,6 @@ export default function ({ link, display, icon, hoverText, notAppliedHint, revea
       }
     } else if (outcome.kind === 'cancelled') {
       setState(settled())
-    } else if (outcome.kind === 'notApplied') {
-      setState({ kind: 'notApplied', reason: outcome.reason ?? notAppliedHint ?? defaultHint })
     } else setState(outcome)
   }
 
@@ -363,9 +365,8 @@ export default function ({ link, display, icon, hoverText, notAppliedHint, revea
 
 /-- Builds the edit link widget for `link`; see `editLink`. -/
 def mkEditLink (link : EditLinkData) (display : LinkDisplay) (icon hoverText : String)
-    (notAppliedHint? : Option String) (reveal? : Option Lsp.Location) : CoreM MessageData := do
-  let props : EditLinkProps :=
-    { link := ← WithRpcRef.mk link, display, icon, hoverText, notAppliedHint?, reveal? }
+    (reveal? : Option Lsp.Location) : CoreM MessageData := do
+  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText, reveal? }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
@@ -401,8 +402,10 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
   let expected ← if checkUpToDate then
     .snapshot <$> FileSnapshot.take (← CurrentDocument.get) (fileExtents edit) else pure .nothing
   let cancellation ← CallCancellation.new
-  mkEditLink { source := .eager edit, label?, expected, confirmUnseen, cancellation }
-    display icon hoverText notAppliedHint? reveal?
+  let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  mkEditLink
+    { source := .eager edit, label?, expected, notAppliedHint, confirmUnseen, cancellation }
+    display icon hoverText reveal?
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked, in the
 context in which `lazyEditLink` is run (see `Deferred.ofCoreM`). If `mkEdit` throws, the edit is
@@ -421,7 +424,9 @@ def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (ico
     if checkUpToDate then Expected.document <$> CurrentDocument.get else pure .nothing
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new
-  mkEditLink { source := .lazy lazy, label?, expected, confirmUnseen, cancellation }
-    display icon hoverText notAppliedHint? reveal?
+  let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  mkEditLink
+    { source := .lazy lazy, label?, expected, notAppliedHint, confirmUnseen, cancellation }
+    display icon hoverText reveal?
 
 end ImportGraph.Widget

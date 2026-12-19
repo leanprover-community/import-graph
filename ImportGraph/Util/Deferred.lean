@@ -31,8 +31,9 @@ structure Deferred (α : Type) where
   run (cancelTk : IO.CancelToken) : IO (Except String α)
 
 /-- The computation `x`, to be run later in the context in which `ofCoreM` itself is run: with the
-same environment, options and file map, for instance. Only its result is kept: messages which it
-logs are discarded.
+same environment, options and file map, for instance. Only its result is kept: messages, traces and
+info trees which it produces are discarded, and it starts without those produced before `ofCoreM`
+(which are not kept alive with it).
 
 As in `Core.wrapAsync`, `x` gets its own name generators, so that the names it generates do not
 clash with those generated after `ofCoreM`. It is cancelled by the token given to `Deferred.run`,
@@ -43,7 +44,12 @@ def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
   setNGen parentNGen
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   setDeclNGen parentDeclNGen
-  let st := { (← get) with ngen := childNGen, auxDeclNGen := childDeclNGen }
+  -- Keep only what `x` needs to run, not what elaboration has collected so far, which would
+  -- otherwise be kept alive for as long as the deferred computation is.
+  let st := { (← get) with
+    ngen := childNGen, auxDeclNGen := childDeclNGen
+    traceState := {}, cache := {}, messages := {}, infoState := { enabled := false }
+    snapshotTasks := #[] }
   let ctx ← read
   return { run := fun cancelTk => do
     let ctx := { ctx with cancelTk? := some cancelTk, initHeartbeats := ← IO.getNumHeartbeats }

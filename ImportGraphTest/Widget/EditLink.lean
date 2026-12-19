@@ -9,18 +9,17 @@ open ImportGraph Widget Lean Elab Command Lsp
 
 /--
 info: [{"unsaved": ["file:///a.txt"], "kind": "applied"},
- {"kind": "notApplied"},
  {"reason": "r", "kind": "notApplied"},
  {"reason": "r", "kind": "unconfirmed"},
  {"kind": "cancelled"}]
 -/
-#guard_msgs in #eval toJson [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied none,
-  .notApplied "r", .unconfirmed "r", .cancelled]
+#guard_msgs in #eval toJson [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied "r",
+  .unconfirmed "r", .cancelled]
 
 /-- info: true -/
 #guard_msgs in #eval
-  let outcomes := [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied none,
-    .notApplied "r", .unconfirmed "r", .cancelled]
+  let outcomes := [ApplyEditOutcome.applied #["file:///a.txt"], .notApplied "r",
+    .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
 /-! ## Manual checks

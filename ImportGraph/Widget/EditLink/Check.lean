@@ -51,20 +51,47 @@ public section
 
 namespace ImportGraph.Widget
 
+/-- The path of a file, in normal form (see `System.FilePath.normalize`), so that paths to the same
+file are equal. Paths are normalized where they enter, from URIs or file names, and compared with
+`==` everywhere else. -/
+structure NormalPath where
+  private mk ::
+  /-- The path. -/
+  path : System.FilePath
+  deriving Inhabited, BEq, Hashable, Repr
+
+namespace NormalPath
+
+/-- The path `path`, normalized. -/
+def of (path : System.FilePath) : NormalPath :=
+  ⟨path.normalize⟩
+
+instance : ToString NormalPath := ⟨(toString ·.path)⟩
+
+/-- The path of the `file://` URI `uri`, if it is one. -/
+def ofUri? (uri : Lsp.DocumentUri) : Option NormalPath :=
+  (System.Uri.fileUriToPath? uri).map of
+
+/-- The `file://` URI of the file at `p`. -/
+def toUri (p : NormalPath) : Lsp.DocumentUri :=
+  System.Uri.pathToUri p.path
+
+end NormalPath
+
 /-- The name of the file at `path`, in backticks, for use in messages. -/
-def fileDisplayName (path : System.FilePath) : String :=
-  s!"`{path.fileName.getD path.toString}`"
+def fileDisplayName (path : NormalPath) : String :=
+  s!"`{path.path.fileName.getD path.path.toString}`"
 
 /-- The names of the files `paths`, in backticks and separated by commas, for use in messages. -/
-def fileDisplayNames (paths : Array System.FilePath) : String :=
+def fileDisplayNames (paths : Array NormalPath) : String :=
   ", ".intercalate (paths.map fileDisplayName).toList
 
 /-- The paths of the `file://` URIs among `uris`. -/
-def filePaths (uris : Array Lsp.DocumentUri) : Array System.FilePath :=
-  uris.filterMap System.Uri.fileUriToPath?
+def filePaths (uris : Array Lsp.DocumentUri) : Array NormalPath :=
+  uris.filterMap NormalPath.ofUri?
 
 /-- The reason given for not applying an edit which would create the existing files `paths`. -/
-def alreadyExistReason (paths : Array System.FilePath) : String :=
+def alreadyExistReason (paths : Array NormalPath) : String :=
   s!"{fileDisplayNames paths} already exist{if paths.size == 1 then "s" else ""}."
 
 /-- A hash of `text` which ignores the difference between `\r\n` and `\n` line endings, as the Lean
@@ -128,7 +155,7 @@ end FileState
 /-- The document a link is in, as the Lean server sees it. -/
 structure CurrentDocument where
   /-- The path of the document. -/
-  path : System.FilePath
+  path : NormalPath
   /-- The text of the document, including changes which have not been saved in the editor. -/
   text : String
   deriving Inhabited, Repr
@@ -137,34 +164,34 @@ namespace CurrentDocument
 
 /-- The document being elaborated. -/
 def get : CoreM CurrentDocument :=
-  return { path := ← getFileName, text := (← getFileMap).source }
+  return { path := .of (← getFileName), text := (← getFileMap).source }
 
 /-- The document `doc`, as `Lean.Server.DocumentMeta.mkInputContext` names it. -/
 def ofMeta (doc : DocumentMeta) : CurrentDocument where
-  path := (System.Uri.fileUriToPath? doc.uri).getD doc.uri
+  path := .of <| (System.Uri.fileUriToPath? doc.uri).getD doc.uri
   text := doc.text.source
 
 /-- Whether `path` is the path of `doc`. -/
-def isAtPath (doc : CurrentDocument) (path : System.FilePath) : Bool :=
-  doc.path.normalize == path.normalize
+def isAtPath (doc : CurrentDocument) (path : NormalPath) : Bool :=
+  doc.path == path
 
 /-- Whether `uri` is the URI of `doc`. -/
 def isAt (doc : CurrentDocument) (uri : Lsp.DocumentUri) : Bool :=
-  (System.Uri.fileUriToPath? uri).any doc.isAtPath
+  (NormalPath.ofUri? uri).any doc.isAtPath
 
 /-- The state of the part `extent` of the file at `path` as seen from `doc`: the server's copy if it
 is `doc`, and the file on disk otherwise. -/
-def read (doc : CurrentDocument) (path : System.FilePath) (extent : FileExtent := .whole) :
+def read (doc : CurrentDocument) (path : NormalPath) (extent : FileExtent := .whole) :
     IO FileState := do
   if doc.isAtPath path then return .ofTextIn extent doc.text
-  FileState.readDisk path extent
+  FileState.readDisk path.path extent
 
 end CurrentDocument
 
 /-- The state of a part of a file at some moment. -/
 structure FileRecord where
   /-- The path of the file. -/
-  path : System.FilePath
+  path : NormalPath
   /-- The part of the file. -/
   extent : FileExtent
   /-- The state of that part. -/
@@ -181,7 +208,7 @@ structure FileSnapshot where
 namespace FileSnapshot
 
 /-- The states of the parts `parts` of files, as seen from `doc` now. -/
-def take (doc : CurrentDocument) (parts : Array (System.FilePath × FileExtent)) :
+def take (doc : CurrentDocument) (parts : Array (NormalPath × FileExtent)) :
     IO FileSnapshot := do
   return { records := ← parts.mapM fun (path, extent) =>
     return { path, extent, state := ← doc.read path extent } }
@@ -211,7 +238,7 @@ def changeReasons (s : FileSnapshot) (doc : CurrentDocument) : IO (Array String)
 and is now empty as unchanged (see `FileState.unchangedBy`). If `s` was taken of whole files just
 before an edit which changes their text was applied, these are the files whose changes are in the
 editor, but not yet saved. -/
-def unchangedFiles (s : FileSnapshot) (doc : CurrentDocument) : IO (Array System.FilePath) := do
+def unchangedFiles (s : FileSnapshot) (doc : CurrentDocument) : IO (Array NormalPath) := do
   return (← s.compare doc).filterMap fun (r, now) =>
     if r.state.unchangedBy now then some r.path else none
 
@@ -220,13 +247,13 @@ end FileSnapshot
 /-- The part of each file which `edit` touches that it depends on: the whole file if `edit`
 creates, renames or deletes it, and otherwise the lines through the last line its text edits reach.
 Files without `file://` URIs are left out. -/
-def fileExtents (edit : Lsp.WorkspaceEdit) : Array (System.FilePath × FileExtent) :=
+def fileExtents (edit : Lsp.WorkspaceEdit) : Array (NormalPath × FileExtent) :=
   let whole := filePaths edit.resourceOperationFiles
   let lines := edit.lastEditedLines.filterMap fun (uri, line) =>
-    (System.Uri.fileUriToPath? uri).map (·, line)
+    (NormalPath.ofUri? uri).map (·, line)
   (filePaths edit.touchedFiles).map fun path =>
-    if whole.any (·.normalize == path.normalize) then (path, .whole) else
-    match lines.find? (·.1.normalize == path.normalize) with
+    if whole.contains path then (path, .whole) else
+    match lines.find? (·.1 == path) with
     | some (_, line) => (path, .throughLine line)
     | none => (path, .whole)
 
@@ -250,13 +277,13 @@ def Expected.snapshotFor (e : Expected) (edit : Lsp.WorkspaceEdit) : IO FileSnap
   | .document doc => FileSnapshot.take doc <| (fileExtents edit).filter (doc.isAtPath ·.1)
 
 /-- The files other than `doc` whose text `edit` changes. -/
-def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
+def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
   (filePaths edit.textEditedFiles).filter (!doc.isAtPath ·)
 
 /-- The files other than `doc` whose existing text `edit` changes: those it makes text edits to
 without creating them. Neither the server nor the widget can see unsaved changes to them in the
 editor. -/
-def unseenFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array System.FilePath :=
+def unseenFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
   let created := filePaths edit.createdFiles
   (textEditedFiles doc edit).filter (!created.contains ·)
 
@@ -283,7 +310,7 @@ it if
 def precheck (caps : Lsp.ClientCapabilities) (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit)
     (expected : Expected) (confirmUnseen force : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
+  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
   unless existing.isEmpty do return .refuse (alreadyExistReason existing)
   if force then return .send
   let mut concerns ← (← expected.snapshotFor edit).changeReasons doc
@@ -303,7 +330,7 @@ does not say. (VS Code never does.) Returns `none` if there is no good guess.
   date. -/
 def guessNotAppliedReason? (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) :
     IO (Option String) := do
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
+  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
   if !existing.isEmpty then return alreadyExistReason existing
   if edit.needsConfirmation then return "The edit was cancelled."
   if edit.textEditedFiles.any doc.isAt then
