@@ -66,7 +66,8 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 #guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
-#guard_msgs in #eval diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .none)] }
+#guard_msgs in #eval
+  diskTextDependencies elsewhere { dependsOn := #[("file:///a.txt", .mereExistence)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
@@ -189,12 +190,19 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #guard_msgs in #eval changeReasons (insertInto "new.txt") fun dir =>
   IO.FS.writeFile (dir / "new.txt") "new\n"
 
--- Creating, renaming or deleting a file depends on all of it.
+-- Renaming or deleting a file depends on all of it.
 /-- info: #["`old.txt` has changed since this link was made."] -/
 #guard_msgs in #eval changeReasons
   (fun dir => { documentChanges? := some #[
     .delete { uri := System.Uri.pathToUri (dir / "old.txt") }] })
   fun dir => IO.FS.writeFile (dir / "old.txt") "old\nappended\n"
+
+-- Creating a file depends on nothing: that it exists is refused when the link is clicked, and that
+-- it existed when the link was made does not matter.
+/-- info: #[] -/
+#guard_msgs in #eval changeReasons
+  (fun dir => WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "old.txt")) "created\n")
+  fun dir => IO.FS.removeFile (dir / "old.txt")
 
 -- The edit's caller can say what else it depends on, e.g. text after an insertion.
 /-- info: #["`old.txt` has changed above line 2 since this link was made."] -/
@@ -388,7 +396,7 @@ info: "asks: This edit has already been applied. `old.txt` has changed above lin
 
 -- As LSP numbers them: `Created` is 1, `Changed` 2 and `Deleted` 3.
 /-- info: #[1, 3, 2] -/
-#guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .none].map
+#guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .mereExistence].map
   (toJson ·.toFileChangeType)
 
 /-! ## Edits computed when the link is clicked -/
