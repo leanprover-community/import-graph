@@ -149,10 +149,11 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
   k
 
 /-- Checks `edit`, the edit of the link `link`, with `precheck`. Unless it is refused, or has
-concerns which the link asks about (`EditLinkData.confirmCfg`) and the user has not confirmed
-(`force`), asks the editor to apply it by sending it a `workspace/applyEdit` request. If
-`confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first, labelled
-with the link's `label?`. If `cancelTk` is set before the edit is sent, it is not sent.
+concerns which the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user
+has not confirmed (`force`), asks the editor to apply it by sending it a `workspace/applyEdit`
+request. If `confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation`
+first, labelled with the link's `label?`. If `cancelTk` is set before the edit is sent, it is not
+sent.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
