@@ -98,8 +98,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     making a new link.
 11. Inserts a line at the top of `existing.txt` and `other.txt`, without asking, and, if VS Code
     leaves them unsaved, opens both and then shows this file again (`reveal := .none`).
-    **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with the
-    other.
+    **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with
+    the other.
 12. Two widgets for the same link, which inserts a line at the top of `new.txt`: the first applies
     the edit directly, and `[…]` shows VS Code's preview first (`confirmInEditor := true`). Once the
     edit has been applied from either, clicking either asks "This edit has already been applied."
