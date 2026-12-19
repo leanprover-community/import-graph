@@ -99,25 +99,7 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
   /-- The edit was not sent to the editor, since the user cancelled it first. -/
   | cancelled
-  deriving Inhabited, BEq, Repr
-
-/-- Encodes the outcome as an object whose `kind` is the name of its constructor, with the
-constructor's arguments as further fields, which is also how the widget represents its state. -/
-instance : ToJson ApplyEditOutcome where
-  toJson
-    | .applied unsaved => Json.mkObj [("kind", "applied"), ("unsaved", toJson unsaved)]
-    | .notApplied reason => Json.mkObj [("kind", "notApplied"), ("reason", reason)]
-    | .unconfirmed reason => Json.mkObj [("kind", "unconfirmed"), ("reason", reason)]
-    | .cancelled => Json.mkObj [("kind", "cancelled")]
-
-instance : FromJson ApplyEditOutcome where
-  fromJson? json := do
-    match ← json.getObjValAs? String "kind" with
-    | "applied" => return .applied (← json.getObjValAs? (Array Lsp.DocumentUri) "unsaved")
-    | "notApplied" => return .notApplied (← json.getObjValAs? String "reason")
-    | "unconfirmed" => return .unconfirmed (← json.getObjValAs? String "reason")
-    | "cancelled" => return .cancelled
-    | kind => throw s!"unknown kind of outcome: {kind}"
+  deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- What the edit link says if the editor did not apply its edit, and neither the editor nor
 `guessNotAppliedReason?` nor the caller of `editLink` can say why. -/
@@ -328,6 +310,10 @@ export default function ({ link, display, icon, hoverText, reveal }) {
     }
     if (id !== call.current) return
     call.current = null
+    // The derived JSON of an `ApplyEditOutcome` is its constructor's name if it has no arguments,
+    // and otherwise `{ [name]: { ...arguments } }`. The state is `{ kind: name, ...arguments }`.
+    const [kind, args] = typeof outcome === 'string' ? [outcome, {}] : Object.entries(outcome)[0]
+    outcome = { kind, ...args }
     if (outcome.kind === 'applied') {
       lastApplied.current = outcome
       setState(outcome)
