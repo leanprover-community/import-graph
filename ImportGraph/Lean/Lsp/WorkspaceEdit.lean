@@ -211,25 +211,14 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
 def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
 
-/-- The position just after `text`, inserted at `pos`. -/
-def _root_.Lean.Lsp.Position.afterInsertion (pos : Position) (text : String) : Position :=
-  match text.splitOn "\n" with
-  | [line] => { pos with character := pos.character + line.utf16Length }
-  | lines => ⟨pos.line + lines.length - 1, (lines.getLast?.getD "").utf16Length⟩
+/-- The start of the topmost change which `edit` makes to the first file it changes, if any: the
+start of the file if `edit` creates it or renames a file to it, and otherwise the topmost start of
+its nontrivial text edits to it. Deleting a file does not count as changing it.
 
-/-- Where the topmost change which `edit` makes to the first file it changes, if any, is in the file
-as it is after `edit`: the range of the text it inserts there. The first file changed is the first
-one which `edit` creates, renames a file to, or makes a nontrivial text edit to; deleting a file
-does not count as changing it. The topmost change is
-
-* if `edit` creates the file or renames a file to it, at its start: the range is that of the text
-  which the topmost of its text edits inserts there, if it starts there, and empty otherwise;
-* otherwise, its topmost nontrivial text edit (the first of them, if several start at the same
-  position), whose range is that of the text it inserts.
-
-A change starting at or below a position does not move it, so this assumes that the positions of
-all the text edits to a file refer to its text before `edit`, as they do if they are in a single
-`TextDocumentEdit`, as LSP intends. -/
+This is where the change starts in the file as it is after `edit`, since a change starting at or
+below a position does not move it. This assumes that the positions of all the text edits to a file
+refer to its text before `edit`, as they do if they are in a single `TextDocumentEdit`, as LSP
+intends. -/
 def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
   let changes := edit.allDocumentChanges
   let uri ← changes.findSome? fun
@@ -241,15 +230,12 @@ def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
     | .create c => c.uri == uri
     | .rename r => r.newUri == uri
     | _ => false
-  let topmost? := edit.textEdits.foldl (init := none) fun topmost? (uri', e) =>
-    if uri' != uri then topmost? else
-    some <| topmost?.elim e fun topmost =>
-      if compare e.range.start topmost.range.start == .lt then e else topmost
-  let start ← if replaced then some ⟨0, 0⟩ else topmost?.map (·.range.start)
-  let inserted := match topmost? with
-    | some e => if e.range.start == start then e.newText else ""
-    | none => ""
-  return { uri, range := ⟨start, start.afterInsertion inserted⟩ }
+  let start ← if replaced then some ⟨0, 0⟩ else
+    edit.textEdits.foldl (init := none) fun start? (uri', e) =>
+      if uri' != uri then start? else
+      some <| start?.elim e.range.start fun start =>
+        if compare e.range.start start == .lt then e.range.start else start
+  return { uri, range := ⟨start, start⟩ }
 
 /-- The files which `edit` creates, renames (by either name) or deletes. -/
 def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
