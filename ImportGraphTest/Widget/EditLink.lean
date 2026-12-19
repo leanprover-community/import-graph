@@ -135,7 +135,7 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
    has been created since this link was made." (if link 1 was clicked). An insertion at the top of
    a file fits any unsaved changes to it, so it asks nothing else.
 5. Inserts a line at the top of `new.txt` without asking
-   (`confirmCfg := { changes := false, unseen := false }`).
+   (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was cancelled." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
@@ -187,7 +187,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 12 below).
   let link12 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
-    (confirmCfg := { unseen := false })
+    (confirmCfg := { ifDependsOnDiskText := false })
   let preview12 ← link12.widget (.text "[…]" (hasIcon := false))
     (hoverText := "Show the edit before applying it") (confirmInEditor := true)
   let msgs := [
@@ -196,10 +196,10 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (replaceFirstLine existingTxt) "3. Replace the first line of existing.txt",
     ← editLink (insert newTxt) "4. Insert into new.txt",
     ← editLink (insert newTxt) "5. Insert into new.txt (unchecked)"
-      (confirmCfg := { changes := false, unseen := false }),
+      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
       "6. Insert into new.txt (unchecked, VS Code confirms)"
-      (confirmCfg := { changes := false, unseen := false }),
+      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
       "7. Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),

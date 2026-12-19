@@ -107,7 +107,7 @@ structure EditLinkData where
   /-- What the editor shows once the edit has been applied. -/
   reveal : RevealLocation
   /-- What the files the edit depends on were like when the link was made, if they are to be
-  checked (see `precheck`): if `confirmCfg.changes`. -/
+  checked (see `precheck`): if `confirmCfg.ifDependenciesChanged`. -/
   baseline? : Option Baseline
   /-- Why the editor did not apply the edit, if neither the editor nor `guessNotAppliedReason?` can
   say. -/
@@ -485,13 +485,13 @@ of them asks for confirmation (see `EditLinkData.applied`).
   are opened, so that the user sees that they need saving (see `documentsToShow`).
 * `confirmCfg` says which concerns the user is asked to confirm the edit despite (see `Concerns`);
   by default, all of them:
-  * `alreadyApplied`: the edit has already been applied from this link;
-  * `changes`: what the edit depends on in a file has changed by the time the link is clicked (see
-    `Baseline` and `editDependencies`). For the current document, this is the Lean server's copy,
-    which includes unsaved changes; for other files, it is the file on disk. Without it, the files
-    are not read when the link is made;
-  * `unseen`: the edit depends on the existing text of files other than the current document,
-    whose unsaved changes cannot be seen (see `unseenFiles`).
+  * `ifAlreadyApplied`: the edit has already been applied from this link;
+  * `ifDependenciesChanged`: what the edit depends on in a file has changed by the time the link is
+    clicked (see `Baseline` and `editDependencies`). For the current document, this is the Lean
+    server's copy, which includes unsaved changes; for other files, it is the file on disk. Without
+    it, the files are not read when the link is made;
+  * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
+    editor buffer, if there is one, may differ from (see `diskTextDependencies`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 
@@ -502,7 +502,7 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
     (confirmCfg : ConfirmConfig := {})
     (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
-  let baseline? ← if confirmCfg.changes then
+  let baseline? ← if confirmCfg.ifDependenciesChanged then
     let disk ← FileSnapshot.take (editDependencies edit)
     pure <| some { document := ← getFileMap, disk }
   else pure none
