@@ -34,7 +34,7 @@ them.) So the current document and the other files an edit touches are checked d
   current document is open in the editor, so its changes are where the user sees them.
 
 Which of the files an edit touches is the current document is decided when the link is clicked,
-by comparing their URIs with the document's (see `isDocumentUri`), and nowhere else.
+by comparing their URIs with the document's (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`).
 
 ## Checks before sending an edit
 
@@ -56,8 +56,8 @@ changed. The edit's caller can add to this, e.g. the declaration below an insert
 A file can be named by URIs which escape its path differently: the editor spells the current
 document's URI its own way, while a metaprogram typically builds an edit's URIs with
 `System.Uri.pathToUri`. So URIs are normalized (see `ImportGraph.Lean.Lsp.DocumentUri.normalize`)
-before they are compared, as by `isDocumentUri` and `unseenFiles`, or used as keys, as by
-`editDependencies`. The edit sent to the editor keeps the URIs it was given.
+before they are compared (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`) or used as keys, as by
+`editDependencies` and `unseenFiles`. The edit sent to the editor keeps the URIs it was given.
 
 Normalizing does not resolve `.` or `..` segments or symbolic links, so the URIs of two different
 paths to the same file still differ. That does not happen between the URI of the document and the
@@ -73,17 +73,6 @@ open ImportGraph Lean Server
 public section
 
 namespace ImportGraph.Widget
-
-/-- The paths of the `file://` URIs among `uris`. -/
-def filePaths (uris : Std.TreeSet Lsp.DocumentUri) : Array System.FilePath :=
-  uris.foldl (init := #[]) fun paths uri => (System.Uri.fileUriToPath? uri).elim paths paths.push
-
-/-- Whether `uri` names the document `doc`: whether it is the URI of `doc`, once both are normalized
-(see "URIs" in the module documentation).
-
-This is where the files an edit touches are told apart from the current document. -/
-def isDocumentUri (doc : DocumentMeta) (uri : Lsp.DocumentUri) : Bool :=
-  uri.normalize == doc.uri.normalize
 
 /-- The name of the file at `path`, in backticks, for use in messages. -/
 def fileDisplayName (path : System.FilePath) : String :=
@@ -247,11 +236,6 @@ def editDependencies (edit : CheckableWorkspaceEdit) :
   edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
     add dependences uri dependence
 
-/-- What `edit` depends on in the document `doc`, if anything (see `editDependencies`). -/
-def documentDependence? (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    Option EditDependence :=
-  (editDependencies edit)[doc.uri.normalize]?
-
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
 to compare with what they are like when it is clicked. -/
 structure Baseline where
@@ -268,18 +252,19 @@ from the document `doc`: in the current document, in the server's copy of its te
 files, on disk. -/
 def Baseline.changeReasons (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     IO (Array String) := do
-  let documentReason? := documentDependence? doc edit |>.bind fun dependence => do
+  let documentReason? := (editDependencies edit)[doc.uri.normalize]? |>.bind fun dependence => do
     guard (dependence.slice b.document != dependence.slice doc.text)
     return s!"{documentDisplayName doc} has changed{dependence.changeLocation} since this link \
       was made."
-  let others : FileSnapshot := { records := b.disk.records.filter (!isDocumentUri doc ·.uri) }
+  let others : FileSnapshot := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
   return documentReason?.toArray ++ (← others.changeReasons)
 
 /-- If `edit` would create files without overwriting them (see
 `Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
 refuse it. -/
 def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.pathExists)
+  let existing ← edit.nonOverwritingCreates.toArray.filterMap System.Uri.fileUriToPath?
+    |>.filterM (·.pathExists)
   if existing.isEmpty then return none
   let names := ", ".intercalate (existing.map fileDisplayName).toList
   return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
@@ -291,8 +276,9 @@ def unseenFiles (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) : Array System.F
   let normalized (uris : Std.TreeSet Lsp.DocumentUri) :=
     uris.foldl (init := (∅ : Std.TreeSet Lsp.DocumentUri)) (·.insert ·.normalize)
   let created := normalized edit.createdFiles
-  filePaths <| (normalized edit.textEditedFiles).filter fun uri =>
-    !created.contains uri && !isDocumentUri doc uri
+  (normalized edit.textEditedFiles).toArray.filterMap fun uri => do
+    guard (!created.contains uri && !uri.normEq doc.uri)
+    System.Uri.fileUriToPath? uri
 
 /-- What happens to an edit before it is sent to the editor. -/
 inductive Precheck where
@@ -375,7 +361,7 @@ def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     IO (Option String) := do
   if let some reason ← existingCreatesReason? edit then return reason
   if edit.needsConfirmation then return "The edit was cancelled."
-  if edit.textEditedFiles.any (isDocumentUri doc) then
+  if edit.textEditedFiles.any (·.normEq doc.uri) then
     return s!"{documentDisplayName doc} changed in the editor while the edit was being applied."
   return none
 
