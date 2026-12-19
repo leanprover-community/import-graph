@@ -90,10 +90,6 @@ def fileDisplayNames (paths : Array NormalPath) : String :=
 def filePaths (uris : Array Lsp.DocumentUri) : Array NormalPath :=
   uris.filterMap NormalPath.ofUri?
 
-/-- The reason given for not applying an edit which would create the existing files `paths`. -/
-def alreadyExistReason (paths : Array NormalPath) : String :=
-  s!"{fileDisplayNames paths} already exist{if paths.size == 1 then "s" else ""}."
-
 /-- A hash of `text` which ignores the difference between `\r\n` and `\n` line endings, as the Lean
 server's copy of a document does (see `Lean.Server.DocumentMeta.text`). -/
 def hashText (text : String) : UInt64 :=
@@ -276,6 +272,14 @@ def Expected.snapshotFor (e : Expected) (edit : Lsp.WorkspaceEdit) : IO FileSnap
   | .snapshot s => return s
   | .document doc => FileSnapshot.take doc <| (fileExtents edit).filter (doc.isAtPath ·.1)
 
+/-- If `edit` would create files without overwriting them (see
+`Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
+refuse it. -/
+def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
+  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
+  if existing.isEmpty then return none
+  return s!"{fileDisplayNames existing} already exist{if existing.size == 1 then "s" else ""}."
+
 /-- The files other than `doc` whose text `edit` changes. -/
 def textEditedFiles (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) : Array NormalPath :=
   (filePaths edit.textEditedFiles).filter (!doc.isAtPath ·)
@@ -310,8 +314,7 @@ it if
 def precheck (caps : Lsp.ClientCapabilities) (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit)
     (expected : Expected) (confirmUnseen force : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
-  unless existing.isEmpty do return .refuse (alreadyExistReason existing)
+  if let some reason ← existingCreatesReason? edit then return .refuse reason
   if force then return .send
   let mut concerns ← (← expected.snapshotFor edit).changeReasons doc
   let unseen := unseenFiles doc edit
@@ -330,8 +333,7 @@ does not say. (VS Code never does.) Returns `none` if there is no good guess.
   date. -/
 def guessNotAppliedReason? (doc : CurrentDocument) (edit : Lsp.WorkspaceEdit) :
     IO (Option String) := do
-  let existing ← (filePaths edit.nonOverwritingCreates).filterM (·.path.pathExists)
-  if !existing.isEmpty then return alreadyExistReason existing
+  if let some reason ← existingCreatesReason? edit then return reason
   if edit.needsConfirmation then return "The edit was cancelled."
   if edit.textEditedFiles.any doc.isAt then
     return s!"{fileDisplayName doc.path} changed in the editor while the edit was being applied."
