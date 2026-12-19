@@ -32,29 +32,36 @@ structure Deferred (α : Type) where
 
 /-- The computation `x`, to be run later in the context in which `ofCoreM` itself is run: with the
 same environment, options and file map, for instance. Only its result is kept: messages, traces and
-info trees which it produces are discarded, and it starts without those produced before `ofCoreM`
-(which are not kept alive with it).
+info trees which it produces are discarded.
 
-As in `Core.wrapAsync`, `x` gets its own name generators, so that the names it generates do not
-clash with those generated after `ofCoreM`. It is cancelled by the token given to `Deferred.run`,
-not by the cancellation of the elaboration it was captured in, and its heartbeats are counted from
-when it starts. -/
+This is `Core.wrapAsync`, which gives `x` its own name generators, so that the names it generates do
+not clash with those generated after `ofCoreM`, and discards its final state. It differs in three
+ways, each marked below, since the computation is run later, perhaps several times, rather than at
+once in another thread:
+
+* Each run gets its own cancel token, the one given to `Deferred.run`, rather than one fixed when
+  the computation is captured. (It is not cancelled with the elaboration it was captured in.)
+* A run's heartbeats are counted from its start, rather than from the start of the elaboration it
+  was captured in.
+* The messages, traces, info trees and other output which elaboration has collected before
+  `ofCoreM` are not captured, since they would be kept alive for as long as the computation is. -/
 def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
-  let (childNGen, parentNGen) := (← getNGen).mkChild
-  setNGen parentNGen
-  let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
-  setDeclNGen parentDeclNGen
-  -- Keep only what `x` needs to run, not what elaboration has collected so far, which would
-  -- otherwise be kept alive for as long as the deferred computation is.
-  let st := { (← get) with
-    ngen := childNGen, auxDeclNGen := childDeclNGen
+  -- Third difference: `wrapAsync` captures the current state, so clear the output collected so
+  -- far for the capture, and restore it afterwards, keeping the name generators `wrapAsync`
+  -- advanced.
+  let saved ← get
+  modify fun st => { st with
     traceState := {}, cache := {}, messages := {}, infoState := { enabled := false }
     snapshotTasks := #[] }
-  let ctx ← read
+  let run ← Core.wrapAsync (cancelTk? := none) fun (cancelTk : IO.CancelToken) =>
+    -- First difference: the cancel token of each run.
+    withReader ({ · with cancelTk? := some cancelTk }) <|
+    -- Second difference: `wrapAsync` counts the heartbeats elaboration has used; start afresh.
+    withCurrHeartbeats x
+  modify fun st => { saved with ngen := st.ngen, auxDeclNGen := st.auxDeclNGen }
   return { run := fun cancelTk => do
-    let ctx := { ctx with cancelTk? := some cancelTk, initHeartbeats := ← IO.getNumHeartbeats }
-    match ← (x.run ctx st).toBaseIO with
-    | .ok (a, _) => return .ok a
+    match ← (run cancelTk).toBaseIO with
+    | .ok a => return .ok a
     | .error e => return .error (← e.toMessageData.toString) }
 
 /-- The cancellation of the calls of an RPC method made on behalf of one client object, such as a
