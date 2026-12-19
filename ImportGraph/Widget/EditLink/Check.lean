@@ -235,10 +235,10 @@ to compare with what they are like when it is clicked. -/
 structure Baseline where
   /-- The text of the current document, which the edit was computed against. -/
   document : FileMap
-  /-- The states on disk of the parts of the files which the edit depends on (see `fileExtents`),
-  if the edit was known when the link was made. Since which file is the current document is only
-  decided when the link is clicked, this may include its file, whose record is then ignored. -/
-  disk : FileSnapshot := {}
+  /-- The states on disk of the parts of the files which the edit depends on (see `fileExtents`).
+  Since which file is the current document is only decided when the link is clicked, this may
+  include its file, whose record is then ignored. -/
+  disk : FileSnapshot
   deriving Inhabited
 
 /-- How the parts of the files which `edit` depends on have changed since `b` was taken, as seen

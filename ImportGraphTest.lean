@@ -26,7 +26,6 @@ import ImportGraphTest.Shake.Workspace
 import ImportGraphTest.ToTarget
 import ImportGraphTest.Unused
 import ImportGraphTest.Used
-import ImportGraphTest.Util.Deferred
 import ImportGraphTest.Widget.GoToModule.Msg
 import ImportGraphTest.Widget.Collapsible
 import ImportGraphTest.Widget.Copy
