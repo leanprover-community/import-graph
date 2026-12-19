@@ -48,7 +48,7 @@ VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses
 the edit itself; see `guessNotAppliedReason?`.
 -/
 
-open Lean Server
+open ImportGraph Lean Server
 
 public meta section
 
@@ -154,9 +154,9 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   | .refuse reason => return ServerTask.pure <| .ok (.notApplied reason)
   | .confirm reason => return ServerTask.pure <| .ok (.unconfirmed reason)
   | .send =>
-  let edit := edit.withVersion (isDocumentUri doc) doc.version
+  let edit := edit.withVersion (·.normEq doc.uri) doc.version
   -- To tell which of the other files whose text the edit changes it leaves unsaved.
-  let others := edit.textEditedFiles.filter (!isDocumentUri doc ·)
+  let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
   let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
   let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
   let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult

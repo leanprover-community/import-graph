@@ -8,13 +8,12 @@ module
 public import Lean.Data.Lsp.BasicAux
 
 /-!
-# Document URIs
-
-`ImportGraph.Lean.Lsp.DocumentUri.normalize`, which puts a URI into one spelling for each file, so
-that `uri.normalize` is available under `open ImportGraph`.
+# Additional utilities for URIs
 -/
 
 public section
+
+namespace ImportGraph
 
 /-- `uri` in one spelling for each file it names: a `file://` URI is decoded into its path (see
 `System.Uri.fileUriToPath?`) and encoded again (see `System.Uri.pathToUri`), and any other URI is
@@ -25,6 +24,11 @@ Only the spelling is normalized. `.` and `..` segments and symbolic links are no
 URIs of two different paths to the same file normalize differently. The host of a `file://` URI is
 dropped, as `System.Uri.fileUriToPath?` drops it. On Windows, the drive letter and the separators
 are made uniform (see `System.FilePath.normalize`). -/
-def _root_.ImportGraph.Lean.Lsp.DocumentUri.normalize (uri : Lean.Lsp.DocumentUri) :
+def Lean.Lsp.DocumentUri.normalize (uri : Lean.Lsp.DocumentUri) :
     Lean.Lsp.DocumentUri :=
   (System.Uri.fileUriToPath? uri).elim uri System.Uri.pathToUri
+
+/-- Whether `uri` and `uri'` normalize to the same URI (see `normalize`): whether they name the same
+file, up to what normalizing does not resolve. -/
+def Lean.Lsp.DocumentUri.normEq (uri uri' : Lean.Lsp.DocumentUri) : Bool :=
+  normalize uri == normalize uri'
