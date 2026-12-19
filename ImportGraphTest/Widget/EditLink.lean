@@ -69,7 +69,7 @@ info: [{"uri": "file:///d/c.txt",
 meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied) :
     IO EditLinkData := do
   let disk ← match source with
-    | .eager edit => FileSnapshot.take (fileExtents edit)
+    | .eager edit => FileSnapshot.take (editDependencies edit)
     | .lazy _ => pure {}
   let baseline : Baseline := { document := doc.text, disk }
   let applied ← IO.mkRef status
@@ -172,8 +172,9 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     `[apply anyway]` and `[cancel]`; `[cancel]` returns to the check mark. Move the cursor away from
     the message and back, or reload the infoview: the link still shows the check mark, and clicking
     it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
-    again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
-    Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
+    again: it asks only about having been applied, since the edit depends only on the text before
+    the old end of this file. Typing *above* `#edit_link_demo` re-elaborates the command instead,
+    making a new link.
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top
     (after confirming, as in 3). Clicking `[apply anyway]` again after saving shows a new count.
 12. Lazy, failing: shows "Could not compute the edit: " followed by the error.
@@ -233,17 +234,17 @@ elab "#edit_link_demo" : command => liftCoreM do
       "10. Append a comment to this file",
     ← lazyEditLink (display := "11. Insert the line count of existing.txt (lazy)") do
       let lines := (← IO.FS.lines (dir / "existing.txt")).size
-      return .insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n",
+      return WorkspaceEdit.insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n",
     ← lazyEditLink (display := "12. Fail to compute an edit (lazy)") do
       throwError "this edit cannot be computed",
     ← lazyEditLink (display := "13. Create slow.txt slowly (lazy)") do
       for _ in [0:50] do
         IO.sleep 100
         Core.checkSystem "edit link demo"
-      return .createFile (System.Uri.pathToUri (dir / "slow.txt")) "slow\n",
+      return WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "slow.txt")) "slow\n",
     ← lazyEditLink (display := "14. Create stuck.txt slowly, uninterruptibly (lazy)") do
       IO.sleep 5000
-      return .createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
+      return WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 16\n")
@@ -254,7 +255,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← lazyEditLink (display := "18. Append the time to this file (lazy, also a quick fix here)")
       (codeAction? := some { ref := ← getRef, title := "Append the time (link 18)" }) do
       let comment := s!"\n-- appended by link 18, {← IO.monoMsNow} ms after an arbitrary moment\n"
-      return .insertText thisFile endOfThisFile comment,
+      return WorkspaceEdit.insertText thisFile endOfThisFile comment,
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 

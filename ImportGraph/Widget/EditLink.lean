@@ -80,9 +80,9 @@ namespace ImportGraph.Widget
 /-- Where an edit link's edit comes from. -/
 inductive EditSource where
   /-- The edit was computed when the link was made. -/
-  | eager (edit : Lsp.WorkspaceEdit)
-  /-- The edit is computed when the link is clicked. -/
-  | lazy (edit : Deferred Lsp.WorkspaceEdit)
+  | eager (edit : CheckableWorkspaceEdit)
+  /-- The edit is computed when the link is clicked, together with what it depends on. -/
+  | lazy (edit : Deferred CheckableWorkspaceEdit)
 
 /-- What the editor shows once an edit link's edit has been applied, after opening the files whose
 changes the edit left unsaved (see `documentsToShow`). -/
@@ -113,7 +113,7 @@ def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
 /-- What the server knows about an edit link. The widget refers to it with a `WithRpcRef`, without
 seeing it. -/
 structure EditLinkData where
-  /-- The edit. -/
+  /-- The edit, with what it depends on, or how to compute it. -/
   source : EditSource
   /-- A label for the edit in the editor's undo stack. -/
   label? : Option String
@@ -170,7 +170,7 @@ Edits to the text of the current document are given its current version (see
 editor applies the edit, reports which files it changed the text of without saving them (see
 `FileSnapshot.unchangedFiles`). If it does not, and gives no reason, guesses the reason with
 `guessNotAppliedReason?`, or else gives the link's `notAppliedHint`. -/
-def applyChecked (link : EditLinkData) (edit : Lsp.WorkspaceEdit) (force : Bool)
+def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (force : Bool)
     (cancelTk : IO.CancelToken) : RequestM (RequestTask ApplyEditOutcome) := do
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
@@ -299,15 +299,15 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     | .error msg => return .error s!"Could not compute the edit: {msg}"
 where
   /-- Checks the edit `edit` of `link`, as above. -/
-  check (edit : Lsp.WorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
+  check (edit : CheckableWorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
     let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
-    if (versioned edit).hasUnversionedTextEdits then
+    if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
     let opts := { confirmUnseen := link.confirmUnseen, applied := ← link.applied.get }
     match ← precheck caps doc edit link.baseline? opts with
     | .refuse reason => return .error reason
-    | .send => return .ok (versioned edit)
+    | .send => return .ok (versioned edit.toWorkspaceEdit)
     | .confirm reason =>
       let edit := edit.requireConfirmation title reason
       if let some unsupported := edit.unsupportedReason? caps then
@@ -540,10 +540,12 @@ editor applied it.
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
   first change (see `RevealLocation`). Before that, the files whose changes the edit left unsaved
   are opened, so that the user sees that they need saving (see `documentsToShow`).
-* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if a part of a
-  file which it depends on has changed by the time the link is clicked (see `Baseline` and
-  `FileExtent`). For the current document, this is the Lean server's copy, which includes unsaved
-  changes; for other files, it is the file on disk.
+* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if what it
+  depends on in a file has changed by the time the link is clicked (see `Baseline` and
+  `editDependencies`). For the current document, this is the Lean server's copy, which includes
+  unsaved changes; for other files, it is the file on disk.
+* `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
+  below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
@@ -556,10 +558,13 @@ edit when the link is clicked. -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
-    CoreM MessageData := do
+    (checkUpToDate := true) (confirmUnseen := true)
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
   let baseline? ← if checkUpToDate then
-    pure <| some { document := ← getFileMap, disk := ← FileSnapshot.take (fileExtents edit) }
+    let disk ← FileSnapshot.take (editDependencies edit)
+    pure <| some { document := ← getFileMap, disk }
   else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
@@ -578,12 +583,13 @@ not applied, and the error is shown. While `mkEdit` runs, the link offers to can
 The edit is computed from the files as they are on disk when the link is clicked, and so needs no
 check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
 when the link was made (e.g. through `getFileMap`). So if `checkUpToDate` is true (the default), the
-user is asked to confirm an edit to the current document if the part of it which the edit depends on
-has changed since then (see `Baseline`).
+user is asked to confirm an edit to the current document if what the edit depends on in it has
+changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what else it depends on
+there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it returns is coerced.
 
 If `codeAction?` is given, the edit is also offered as a code action, which computes it when chosen
 (see `codeActionEdit`). -/
-def lazyEditLink (mkEdit : CoreM Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
+def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
