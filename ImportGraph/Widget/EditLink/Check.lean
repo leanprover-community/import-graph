@@ -42,12 +42,13 @@ which already exists. Otherwise, it asks the user to confirm an edit if the part
 depends on has changed since the link was made (see `Baseline`), or if it changes the existing text
 of files other than the current document.
 
-The part of a file which an edit depends on (see `FileExtent`) is the whole file if the edit
-creates, renames or deletes it. If the edit only changes its text, it is the text up to the end of
-the last line the edit reaches: the edit's positions count lines and characters from the start, so
+What an edit depends on in a file (see `EditDependence` and `editDependencies`) is the whole file
+if the edit creates, renames or deletes it. If the edit only changes its text, it is the text before
+the end of its last change: the edit's positions count lines and characters from the start, so
 nothing after that matters. In particular, an edit made by a command whose elaboration is reused
 after a later part of the document changes still passes, since the text up to that command has not
-changed.
+changed. The edit's caller can add to this, e.g. the declaration below an insertion (see
+`CheckableWorkspaceEdit`).
 
 ## Paths
 
@@ -102,32 +103,42 @@ URI if it is not a `file://` URI. -/
 def documentDisplayName (doc : DocumentMeta) : String :=
   (filePath? doc.uri).elim s!"`{doc.uri}`" fileDisplayName
 
-/-- The part of a file which an edit depends on. -/
-inductive FileExtent where
-  /-- The whole file. -/
+/-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
+to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
+inductive EditDependence where
+  /-- All of the file, e.g. because the edit creates, renames or deletes it. -/
   | whole
-  /-- The lines from the start of the file through line `line` (counting from `0`), including
-  that line's end. -/
-  | throughLine (line : Nat)
+  /-- The text before the position `pos`, and whether the file exists. In particular,
+  `upTo ⟨0, 0⟩` is only whether the file exists. -/
+  | upTo (pos : Lsp.Position)
   deriving Inhabited, BEq, Repr
 
-namespace FileExtent
+namespace EditDependence
 
-/-- The part `extent` of the text `text`. -/
-def slice (extent : FileExtent) (text : FileMap) : String.Slice :=
-  match extent with
+instance : Max EditDependence where
+  max
+    | .upTo pos, .upTo pos' => .upTo (if compare pos pos' == .lt then pos' else pos)
+    | _, _ => .whole
+
+/-- The text in `text` which `dependence` is on.
+
+A position is converted with `FileMap.lspPosToUtf8Pos`, which reads only the text before it, so the
+texts which agree before a position give the same slice. A character past the end of its line runs
+on into the following lines, which only makes the slice longer; past the end of the text, the slice
+is the whole text. -/
+def slice (dependence : EditDependence) (text : FileMap) : String.Slice :=
+  match dependence with
   | .whole => text.source.toSlice
-  -- `FileMap.lineStart` counts lines from `1`, so line `line` (counting from `0`) ends where line
-  -- `line + 2` starts.
-  | .throughLine line => text.source.sliceTo (text.source.pos! (text.lineStart (line + 2)))
+  | .upTo pos =>
+    text.source.sliceTo ((text.source.pos? (text.lspPosToUtf8Pos pos)).getD text.source.endPos)
 
-/-- Where a change to the part `extent` of a file is, to follow "has changed" in messages. -/
-def changeLocation : FileExtent → String
+/-- Where a change in what `dependence` is on is, to follow "has changed" in messages. -/
+def changeLocation : EditDependence → String
   | .whole => ""
-  | .throughLine 0 => " in its first line"
-  | .throughLine line => s!" in its first {line + 1} lines"
+  | .upTo ⟨line, 0⟩ => s!" above line {line + 1}"
+  | .upTo ⟨line, _⟩ => s!" at or above line {line + 1}"
 
-end FileExtent
+end EditDependence
 
 /-- The state of a file on disk. -/
 inductive FileState where
@@ -139,20 +150,20 @@ inductive FileState where
 
 namespace FileState
 
-/-- The state of the part `extent` of a file whose text is `text`. -/
-def ofText (text : FileMap) (extent : FileExtent := .whole) : FileState :=
-  .present (hash (extent.slice text))
+/-- The state of what `dependence` is on in a file whose text is `text`. -/
+def ofText (text : FileMap) (dependence : EditDependence := .whole) : FileState :=
+  .present (hash (dependence.slice text))
 
-/-- The current state of the part `extent` of the file at `path` on disk.
+/-- The current state of what `dependence` is on in the file at `path` on disk.
 
 Contents which are valid UTF-8 are read with `\r\n` line endings as `\n`, as the Lean server reads a
 document (see `Lean.Server.DocumentMeta.text`): line endings do not change where an edit's
 positions point. Other contents are hashed whole, as bytes. -/
-def readDisk (path : System.FilePath) (extent : FileExtent := .whole) : IO FileState := do
+def readDisk (path : System.FilePath) (dependence : EditDependence := .whole) : IO FileState := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
   let some text := String.fromUTF8? bytes | return .present bytes.hash
-  return ofText (FileMap.ofString text.crlfToLf) extent
+  return ofText (FileMap.ofString text.crlfToLf) dependence
 
 /-- Whether a file in state `after` has the same contents as one in state `before`, or is empty
 having been absent. In other words, whether a text edit to the file has not reached it. -/
@@ -161,17 +172,17 @@ def unchangedBy (before after : FileState) : Bool :=
 
 end FileState
 
-/-- The state of a part of a file on disk at some moment. -/
+/-- The state on disk of what a dependence is on in a file, at some moment. -/
 structure FileRecord where
   /-- The path of the file, normalized (see "Paths" in the module documentation). -/
   path : System.FilePath
-  /-- The part of the file. -/
-  extent : FileExtent
-  /-- The state of that part. -/
+  /-- What is recorded of the file. -/
+  dependence : EditDependence
+  /-- Its state. -/
   state : FileState
   deriving Inhabited, BEq, Repr
 
-/-- The states of parts of some files on disk at some moment. -/
+/-- The states on disk of what dependences are on in some files, at some moment. -/
 structure FileSnapshot where
   /-- The parts of the files, with their states. -/
   records : Array FileRecord := #[]
@@ -179,23 +190,23 @@ structure FileSnapshot where
 
 namespace FileSnapshot
 
-/-- The states on disk now of the parts `parts` of files, given by their URIs. Files without
-`file://` URIs are left out. -/
-def take (parts : Std.TreeMap Lsp.DocumentUri FileExtent) : IO FileSnapshot := do
-  let records ← parts.foldlM (init := #[]) fun records uri extent => do
+/-- The states on disk now of what `dependences` are on, in the files given by their URIs. Files
+without `file://` URIs are left out. -/
+def take (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) : IO FileSnapshot := do
+  let records ← dependences.foldlM (init := #[]) fun records uri dependence => do
     let some path := filePath? uri | return records
-    return records.push { path, extent, state := ← FileState.readDisk path extent }
+    return records.push { path, dependence, state := ← FileState.readDisk path dependence }
   return { records }
 
-/-- How each part of a file in `s` has changed on disk since `s` was taken, if it has. -/
+/-- How what each record of `s` is on has changed on disk since `s` was taken, if it has. -/
 def changeReasons (s : FileSnapshot) : IO (Array String) :=
   s.records.filterMapM fun r => do
-    let now ← FileState.readDisk r.path r.extent
+    let now ← FileState.readDisk r.path r.dependence
     if now == r.state then return none
     let what := match r.state, now with
       | .absent, _ => "has been created"
       | _, .absent => "has been deleted"
-      | _, _ => s!"has changed{r.extent.changeLocation}"
+      | _, _ => s!"has changed{r.dependence.changeLocation}"
     return s!"{fileDisplayName r.path} {what} since this link was made."
 
 /-- The files of `s` which have not changed on disk since `s` was taken, counting a file which was
@@ -204,52 +215,73 @@ just before an edit which changes their text was applied, these are the files wh
 the editor, but not yet saved. -/
 def unchangedFiles (s : FileSnapshot) : IO (Array System.FilePath) :=
   s.records.filterMapM fun r => do
-    let now ← FileState.readDisk r.path r.extent
+    let now ← FileState.readDisk r.path r.dependence
     return if r.state.unchangedBy now then some r.path else none
 
 end FileSnapshot
 
-/-- The part of each file which `edit` touches that it depends on: the whole file if `edit`
-creates, renames or deletes it, and otherwise the lines through the last line its text edits reach.
--/
-def fileExtents (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri FileExtent :=
-  let whole := edit.resourceOperationFiles
-  let lines := edit.lastEditedLines
-  edit.touchedFiles.foldl (init := ∅) fun extents uri =>
-    let extent : FileExtent :=
-      if whole.contains uri then .whole else lines[uri]?.elim .whole .throughLine
-    extents.insert uri extent
+/-- A workspace edit, with what it depends on besides what `editDependencies` finds in the edit
+itself, so that it can be checked before it is applied (see `precheck`). -/
+structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
+  /-- What the edit depends on in some files, besides the text which it changes, e.g. the
+  declaration below an insertion. -/
+  dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]
 
-/-- The part of the document `doc` which `edit` depends on, if `edit` touches it (see
-`fileExtents`). If `edit` names `doc` by several URIs, the part covers what each of them needs. -/
-def documentExtent? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) : Option FileExtent :=
-  (fileExtents edit).foldl (init := none) fun extent? uri extent =>
-    if !isDocumentUri doc uri then extent? else
-    some <| match extent?, extent with
-      | none, _ => extent
-      | some (.throughLine line), .throughLine line' => .throughLine (max line line')
-      | _, _ => .whole
+instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
+
+/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`:
+
+* all of a file which it creates, renames or deletes, or changes the text of in more than one
+  `TextDocumentEdit` (whose positions refer to the text after the ones before, and so cannot be
+  compared with the text before the edit), and
+* otherwise the text before the end of its last-ending change to a file,
+
+together with what `edit.dependsOn` names. -/
+def editDependencies (edit : CheckableWorkspaceEdit) :
+    Std.TreeMap Lsp.DocumentUri EditDependence :=
+  let own := edit.allDocumentChanges.foldl (init := ∅) fun dependences change =>
+    match change with
+    | .edit e =>
+      let dependence? := e.edits.foldl (init := none) fun dependence? e =>
+        if e.isTrivial then dependence? else max dependence? (some (.upTo e.range.end))
+      match dependence? with
+      | none => dependences
+      | some dependence =>
+        let uri := e.textDocument.uri
+        dependences.insert uri (if dependences.contains uri then .whole else dependence)
+    | .create c => dependences.insert c.uri .whole
+    | .rename r => (dependences.insert r.oldUri .whole).insert r.newUri .whole
+    | .delete d => dependences.insert d.uri .whole
+  edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
+    dependences.alter uri (max · (some dependence))
+
+/-- What `edit` depends on in the document `doc`, if anything (see `editDependencies`). If `edit`
+names `doc` by several URIs, this covers what it depends on through each of them. -/
+def documentDependence? (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
+    Option EditDependence :=
+  (editDependencies edit).foldl (init := none) fun dependence? uri dependence =>
+    if isDocumentUri doc uri then max dependence? (some dependence) else dependence?
 
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
 to compare with what they are like when it is clicked. -/
 structure Baseline where
   /-- The text of the current document, which the edit was computed against. -/
   document : FileMap
-  /-- The states on disk of the parts of the files which the edit depends on (see `fileExtents`).
+  /-- The states on disk of what the edit depends on in each file (see `editDependencies`).
   Since which file is the current document is only decided when the link is clicked, this may
   include its file, whose record is then ignored. -/
   disk : FileSnapshot
   deriving Inhabited
 
-/-- How the parts of the files which `edit` depends on have changed since `b` was taken, as seen
-when the link is clicked from the document `doc`: the current document in the server's copy of its
-text, and other files on disk. -/
-def Baseline.changeReasons (b : Baseline) (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
+/-- How what `edit` depends on has changed since `b` was taken, as seen when the link is clicked
+from the document `doc`: in the current document, in the server's copy of its text, and in other
+files, on disk. -/
+def Baseline.changeReasons (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     IO (Array String) := do
-  let documentReason? := documentExtent? doc edit |>.bind fun extent => do
-    guard (extent.slice b.document != extent.slice doc.text)
-    return s!"{documentDisplayName doc} has changed{extent.changeLocation} since this link was \
-      made."
+  let documentReason? := documentDependence? doc edit |>.bind fun dependence => do
+    guard (dependence.slice b.document != dependence.slice doc.text)
+    return s!"{documentDisplayName doc} has changed{dependence.changeLocation} since this link \
+      was made."
   let others : FileSnapshot := { records := b.disk.records.filter (!isDocumentPath doc ·.path) }
   return documentReason?.toArray ++ (← others.changeReasons)
 
@@ -324,15 +356,15 @@ confirm it if
   given (see `Baseline.changeReasons`), or
 * `opts.confirmUnseen` is true and the edit changes the existing text of files other than `doc`
   (see `unseenFiles`). -/
-def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
     (baseline? : Option Baseline) (opts : PrecheckOptions := {}) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
-  if let some reason ← existingCreatesReason? edit then return .refuse reason
+  if let some reason ← existingCreatesReason? edit.toWorkspaceEdit then return .refuse reason
   if opts.force then return .send
   let mut concerns := opts.applied.concern?.toArray
   if let some baseline := baseline? then
     concerns := concerns ++ (← baseline.changeReasons doc edit)
-  let unseen := unseenFiles doc edit
+  let unseen := unseenFiles doc edit.toWorkspaceEdit
   if opts.confirmUnseen && !unseen.isEmpty then
     let names := ", ".intercalate (unseen.map fileDisplayName).toList
     concerns := concerns.push s!"Unsaved changes to {names} in the editor cannot be seen from \

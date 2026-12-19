@@ -66,7 +66,7 @@ info: [{"uri": "file:///d/c.txt",
 /-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
     IO EditLinkData := do
-  let disk ← FileSnapshot.take (fileExtents edit)
+  let disk ← FileSnapshot.take (editDependencies edit)
   let baseline : Baseline := { document := doc.text, disk }
   let applied ← IO.mkRef status
   return { edit, label? := none, reveal := .none, baseline? := some baseline,
@@ -145,8 +145,9 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     `[apply anyway]` and `[cancel]`; `[cancel]` returns to the check mark. Move the cursor away from
     the message and back, or reload the infoview: the link still shows the check mark, and clicking
     it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
-    again: it also says "`EditLink.lean` has changed in its first … lines since this link was made."
-    Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new link.
+    again: it asks only about having been applied, since the edit depends only on the text before
+    the old end of this file. Typing *above* `#edit_link_demo` re-elaborates the command instead,
+    making a new link.
 11. Asks to confirm inserting into `existing.txt` and `other.txt`. `[apply anyway]` inserts a line
     at the top of each, and, if VS Code leaves them unsaved, opens both and then shows this file
     again (`reveal := .none`). **Experiment:** record whether VS Code keeps a tab for each, or

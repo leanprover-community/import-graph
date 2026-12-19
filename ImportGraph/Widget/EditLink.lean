@@ -98,8 +98,8 @@ def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
 /-- What the server knows about an edit link. The widget refers to it with a `WithRpcRef`, without
 seeing it. -/
 structure EditLinkData where
-  /-- The edit. -/
-  edit : Lsp.WorkspaceEdit
+  /-- The edit, with what it depends on. -/
+  edit : CheckableWorkspaceEdit
   /-- A label for the edit in the editor's undo stack. -/
   label? : Option String
   /-- What the editor shows once the edit has been applied. -/
@@ -221,13 +221,13 @@ text of files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`)
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (isDocumentUri doc) doc.version
-  if (versioned link.edit).hasUnversionedTextEdits then
+  if (versioned link.edit.toWorkspaceEdit).hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   let opts := { confirmUnseen := link.confirmUnseen, applied := ← link.applied.get }
   match ← precheck caps doc link.edit link.baseline? opts with
   | .refuse reason => return .error reason
-  | .send => return .ok (versioned link.edit)
+  | .send => return .ok (versioned link.edit.toWorkspaceEdit)
   | .confirm reason =>
     let edit := link.edit.requireConfirmation title reason
     if let some unsupported := edit.unsupportedReason? caps then
@@ -421,10 +421,12 @@ editor applied it.
 * `reveal` is what the editor shows once the edit has been applied: by default, the start of its
   first change (see `RevealLocation`). Before that, the files whose changes the edit left unsaved
   are opened, so that the user sees that they need saving (see `documentsToShow`).
-* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if a part of a
-  file which it depends on has changed by the time the link is clicked (see `Baseline` and
-  `FileExtent`). For the current document, this is the Lean server's copy, which includes unsaved
-  changes; for other files, it is the file on disk.
+* If `checkUpToDate` is true (the default), the user is asked to confirm the edit if what it
+  depends on in a file has changed by the time the link is clicked (see `Baseline` and
+  `editDependencies`). For the current document, this is the Lean server's copy, which includes
+  unsaved changes; for other files, it is the file on disk.
+* `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
+  below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 * If `confirmUnseen` is true (the default), the user is asked to confirm the edit if it changes the
   existing text of files other than the current document, whose unsaved changes cannot be seen
   (see `unseenFiles`).
@@ -436,10 +438,13 @@ See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 def editLink (edit : Lsp.WorkspaceEdit) (display : LinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") (label? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (checkUpToDate := true) (confirmUnseen := true) (codeAction? : Option EditCodeAction := none) :
-    CoreM MessageData := do
+    (checkUpToDate := true) (confirmUnseen := true)
+    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
+    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
+  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
   let baseline? ← if checkUpToDate then
-    pure <| some { document := ← getFileMap, disk := ← FileSnapshot.take (fileExtents edit) }
+    let disk ← FileSnapshot.take (editDependencies edit)
+    pure <| some { document := ← getFileMap, disk }
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
