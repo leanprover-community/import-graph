@@ -438,7 +438,8 @@ shown, even with `.text s (hasIcon := false)`. Only the codicon takes the color 
 error, not the link's text. Below the link, on a line of its own which begins with `warning:` or
 `error:`, it shows
 
-* why the edit needs confirmation, with links to apply it anyway or cancel it;
+* why the edit needs confirmation, followed on a line of their own by links to apply it anyway or
+  cancel it;
 * why the edit was not applied, if it was not.
 
 While the edit is being applied, the link is followed by a link to cancel it, and while cancelling,
@@ -594,9 +595,11 @@ export default function ({ link, display, icon, hoverText, confirmInEditor }) {
   }[state.kind]?.()
   // On a line of its own below the link, after a line break. (A block would end its line too, so
   // that a newline after the widget in its message would leave an empty line.)
+  // Its links, if any, follow on a line of their own.
   const responseLine = response && h('span', { role: response.role },
     h('span', { style: tone }, `${response.severity}: ${state.reason}`),
-    ...response.actions.flatMap(a => [' ', a]))
+    ...(response.actions.length > 0
+      ? [h('br'), ...response.actions.flatMap((a, i) => i > 0 ? [' ', a] : [a])] : []))
   return h('span', {}, main, ...controls.flatMap(c => [' ', c]), response && h('br'),
     responseLine)
 }
