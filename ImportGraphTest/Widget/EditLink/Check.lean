@@ -14,7 +14,8 @@ meta def thisFile : IO DocumentUri := do
     (← IO.currentDir) / "ImportGraphTest" / "Widget" / "EditLink" / "Check.lean"
 
 /-- A current document which none of the edits below touch, unless they say so. -/
-meta def elsewhere : CurrentDocument := { path := .of "/nonexistent/Elsewhere.lean", text := "" }
+meta def elsewhere : CurrentDocument :=
+  { path := .of "/nonexistent/Elsewhere.lean", text := FileMap.ofString "" }
 
 /-- info: some "`Check.lean` already exists." -/
 #guard_msgs in #eval do guessNotAppliedReason? elsewhere (.createFile (← thisFile) "")
@@ -43,7 +44,7 @@ meta def elsewhere : CurrentDocument := { path := .of "/nonexistent/Elsewhere.le
 #guard_msgs in #eval (unseenFiles elsewhere mixedEdit).map toString
 
 /-- info: #[] -/
-#guard_msgs in #eval unseenFiles { path := .of "/c.txt", text := "" } mixedEdit
+#guard_msgs in #eval unseenFiles { path := .of "/c.txt", text := FileMap.ofString "" } mixedEdit
 
 /-! ## Snapshots of files -/
 
@@ -121,7 +122,7 @@ meta def insertAtLine (file : String) (line : Nat) (dir : System.FilePath) : Wor
 
 /-- `Doc.lean` in `dir`, as the current document with text `text`. -/
 meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
-  { path := .of (dir / "Doc.lean"), text }
+  { path := .of (dir / "Doc.lean"), text := FileMap.ofString text }
 
 -- The current document is read from the server's copy, not from disk: here, there is no file.
 /-- info: #[] -/
@@ -135,19 +136,20 @@ meta def docWith (text : String) (dir : System.FilePath) : CurrentDocument :=
 -- A file which is the current document at one moment but not the other is compared by contents.
 /-- info: #[] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
-  { path := .of (dir / "old.txt"), text := "old\n" })
+  { path := .of (dir / "old.txt"), text := FileMap.ofString "old\n" })
 
 /-- info: #["`old.txt` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun dir =>
-  { path := .of (dir / "old.txt"), text := "unsaved\n" })
+  { path := .of (dir / "old.txt"), text := FileMap.ofString "unsaved\n" })
 
 /-- info: #[] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
-  (before := fun dir => { path := .of (dir / "old.txt"), text := "old\n" })
+  (before := fun dir => { path := .of (dir / "old.txt"), text := FileMap.ofString "old\n" })
 
 /-- info: #["`old.txt` has changed in its first line since this link was made."] -/
 #guard_msgs in #eval changeReasons (insertInto "old.txt") (after := fun _ => elsewhere)
-  (before := fun dir => { path := .of (dir / "old.txt"), text := "unsaved\n" })
+  (before := fun dir =>
+    { path := .of (dir / "old.txt"), text := FileMap.ofString "unsaved\n" })
 
 /-! ## Unsaved changes -/
 

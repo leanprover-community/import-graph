@@ -96,27 +96,6 @@ def fileDisplayNames (paths : Array NormalPath) : String :=
 def filePaths (uris : Array Lsp.DocumentUri) : Array NormalPath :=
   uris.filterMap NormalPath.ofUri?
 
-/-- A hash of `text` which ignores the difference between `\r\n` and `\n` line endings, as the Lean
-server's copy of a document does (see `Lean.Server.DocumentMeta.text`). -/
-def hashText (text : String) : UInt64 :=
-  hash text.crlfToLf
-
-/-- The state of a copy of a file. -/
-inductive FileState where
-  /-- There is no file. -/
-  | absent
-  /-- There is a file, and `hash` is the hash of its contents. -/
-  | present (hash : UInt64)
-  deriving Inhabited, BEq, Repr
-
-namespace FileState
-
-/-- The state of a file whose contents are `text`. -/
-def ofText (text : String) : FileState :=
-  .present (hashText text)
-
-end FileState
-
 /-- The part of a file which an edit depends on. -/
 inductive FileExtent where
   /-- The whole file. -/
@@ -126,31 +105,47 @@ inductive FileExtent where
   | throughLine (line : Nat)
   deriving Inhabited, BEq, Repr
 
-/-- The part `extent` of `text`. -/
-def FileExtent.restrict (extent : FileExtent) (text : String) : String :=
+/-- The part `extent` of the text `text`. -/
+def FileExtent.slice (extent : FileExtent) (text : FileMap) : String.Slice :=
   match extent with
-  | .whole => text
-  | .throughLine line => "\n".intercalate ((text.crlfToLf.splitOn "\n").take (line + 1))
+  | .whole => text.source.toSlice
+  -- `FileMap.lineStart` counts lines from `1`, so line `line` (counting from `0`) ends where line
+  -- `line + 2` starts.
+  | .throughLine line => text.source.sliceTo (text.source.pos! (text.lineStart (line + 2)))
+
+/-- The state of a copy of a file. -/
+inductive FileState where
+  /-- There is no file. -/
+  | absent
+  /-- There is a file, and `hash` is the hash of the part of its contents in question. -/
+  | present (hash : UInt64)
+  deriving Inhabited, BEq, Repr
 
 namespace FileState
 
-/-- The state of the part `extent` of a file whose contents are `text`. -/
-def ofTextIn (extent : FileExtent) (text : String) : FileState :=
-  .ofText (extent.restrict text)
+/-- The state of the part `extent` of a file whose text is `text`. -/
+def ofText (text : FileMap) (extent : FileExtent := .whole) : FileState :=
+  .present (hash (extent.slice text))
+
+/-- The state of an empty file. -/
+def empty : FileState :=
+  ofText (FileMap.ofString "")
 
 /-- The current state of the part `extent` of the file at `path` on disk.
 
-Contents which are valid UTF-8 are hashed with `hashText`, so that the state can be compared with
-the state of the Lean server's copy of a document. Other contents are hashed whole, as bytes. -/
+Contents which are valid UTF-8 are read as the Lean server reads a document, with `\r\n` line
+endings as `\n` (see `Lean.Server.DocumentMeta.text`), so that the state can be compared with the
+state of the server's copy of a document. Other contents are hashed whole, as bytes. -/
 def readDisk (path : System.FilePath) (extent : FileExtent := .whole) : IO FileState := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
-  return (String.fromUTF8? bytes).elim (.present bytes.hash) (ofTextIn extent)
+  let some text := String.fromUTF8? bytes | return .present bytes.hash
+  return ofText (FileMap.ofString text.crlfToLf) extent
 
 /-- Whether a file in state `after` has the same contents as one in state `before`, or is empty
 having been absent. In other words, whether a text edit to the file has not reached it. -/
 def unchangedBy (before after : FileState) : Bool :=
-  after == before || (before == .absent && after == .ofText "")
+  after == before || (before == .absent && after == .empty)
 
 end FileState
 
@@ -158,20 +153,21 @@ end FileState
 structure CurrentDocument where
   /-- The path of the document. -/
   path : NormalPath
-  /-- The text of the document, including changes which have not been saved in the editor. -/
-  text : String
-  deriving Inhabited, Repr
+  /-- The text of the document, including changes which have not been saved in the editor, with
+  `\r\n` line endings as `\n` (as in `Lean.Server.DocumentMeta.text`). -/
+  text : FileMap
+  deriving Inhabited
 
 namespace CurrentDocument
 
 /-- The document being elaborated. -/
 def get : CoreM CurrentDocument :=
-  return { path := .of (← getFileName), text := (← getFileMap).source }
+  return { path := .of (← getFileName), text := ← getFileMap }
 
 /-- The document `doc`, as `Lean.Server.DocumentMeta.mkInputContext` names it. -/
 def ofMeta (doc : DocumentMeta) : CurrentDocument where
   path := .of <| (System.Uri.fileUriToPath? doc.uri).getD doc.uri
-  text := doc.text.source
+  text := doc.text
 
 /-- Whether `path` is the path of `doc`. -/
 def isAtPath (doc : CurrentDocument) (path : NormalPath) : Bool :=
@@ -185,7 +181,7 @@ def isAt (doc : CurrentDocument) (uri : Lsp.DocumentUri) : Bool :=
 is `doc`, and the file on disk otherwise. -/
 def read (doc : CurrentDocument) (path : NormalPath) (extent : FileExtent := .whole) :
     IO FileState := do
-  if doc.isAtPath path then return .ofTextIn extent doc.text
+  if doc.isAtPath path then return .ofText doc.text extent
   FileState.readDisk path.path extent
 
 end CurrentDocument
