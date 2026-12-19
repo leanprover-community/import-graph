@@ -24,6 +24,20 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
     .refused "r", .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
+/-! ## Displays, as the widget reads them -/
+
+/--
+info: [{"main": {"text": "a", "hasIcon": true}},
+ {"main": "iconOnly"},
+ {"main": {"text": "b", "hasIcon": false},
+  "confirmInEditorIcon":
+  {"side": "before",
+   "icon": "diff",
+   "hoverText": "Show the edit before applying it"}}]
+-/
+#guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
+  { main := .text "b" (hasIcon := false), confirmInEditorIcon? := some { side := .before } }]
+
 /-! ## What is shown once an edit is applied -/
 
 /-- A current document. -/
@@ -65,23 +79,25 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
-/-- A link to the edit from `source`, made from `doc`, whose edit has been applied as `status` says.
--/
-meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied) :
-    IO EditLinkData := do
+/-- A link to the edit from `source`, made from `doc`, whose edit has been applied as `status` says,
+and is being applied if `applying`. -/
+meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
+    (applying := false) : IO EditLinkData := do
   let disk ← match source with
     | .eager edit => FileSnapshot.take (editDependencies edit)
     | .lazy _ => pure {}
   let baseline : Baseline := { document := doc.text, disk }
   let applied ← IO.mkRef status
+  let applying ← IO.mkRef applying
   let cancellation ← CallCancellation.new
   return { source, label? := none, reveal := .none, baseline? := some baseline,
-           notAppliedHint := "", confirmCfg := {}, cancellation, applied }
+           notAppliedHint := "", confirmCfg := {}, cancellation, applied, applying }
 
-/-- A link to `edit` from `doc`, whose edit has been applied as `status` says. -/
-meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied) :
-    IO EditLinkData :=
-  linkFrom (.eager edit) status
+/-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and is being applied
+if `applying`. -/
+meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
+    (applying := false) : IO EditLinkData :=
+  linkFrom (.eager edit) status applying
 
 /-- Prints the edit which the code action of `link` gives, or why it gives none. -/
 meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
@@ -190,11 +206,14 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     leaves them unsaved, opens both and then shows this file again (`reveal := .none`).
     **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with
     the other.
-16. Two widgets for the same link, which inserts a line at the top of `new.txt`: the first applies
-    the edit directly, and `[…]` shows VS Code's preview first (`confirmInEditor := true`). Once the
-    edit has been applied from either, clicking either asks "This edit has already been applied."
-    The other shows the check mark only once it is mounted again, e.g. after moving the cursor away
-    from the message and back.
+16. A link which inserts a line at the top of `new.txt`, with a codicon after it
+    (`confirmInEditorIcon?`): clicking the text applies the edit directly, and clicking the codicon
+    shows VS Code's preview first. While VS Code asks, neither can be clicked, and the status
+    codicon is a spinner for both.
+    **Experiment:** the second widget, after it, shows the same link. While VS Code asks, clicking
+    it says "This edit is already being applied." Once the edit has been applied from either
+    widget, clicking either asks "This edit has already been applied." The other shows the check
+    mark only once it is mounted again, e.g. after moving the cursor away from the message and back.
 17. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 17)" appends a
     comment to the end of this file. Move the cursor to the message and back: link 17 shows a check
     mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
@@ -226,8 +245,6 @@ elab "#edit_link_demo" : command => liftCoreM do
   -- Two widgets for the same link (see 16 below).
   let link16 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
     (confirmCfg := { ifDependsOnDiskText := false })
-  let preview16 ← link16.widget (.text "[…]" (hasIcon := false))
-    (hoverText := "Show the edit before applying it") (confirmInEditor := true)
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
@@ -263,7 +280,8 @@ elab "#edit_link_demo" : command => liftCoreM do
       return WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    m!"{← link16.widget "16. Insert into new.txt"} {preview16}",
+    m!"{← link16.widget { main := "16. Insert into new.txt", confirmInEditorIcon? := some {} }} \
+      {← link16.widget (.text "(the same link)" (hasIcon := false))}",
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 17\n")
       "17. Append a comment to this file (also a quick fix here)"
       (codeAction? := some { ref := ← getRef, title := "Append a comment (link 17)" }),
