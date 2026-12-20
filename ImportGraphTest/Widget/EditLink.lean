@@ -177,7 +177,7 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     leaves them unsaved, opens both and then shows this file again (`reveal := .none`).
     **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with
     the other.
-12. A link which inserts a line at the top of `new.txt`, with a codicon after it
+12. A link which inserts a line at the top of `new.txt`, with a codicon before it
     (`confirmInEditorIcon?`): clicking the text applies the edit directly, and clicking the codicon
     shows VS Code's preview first. While VS Code asks, neither can be clicked, and the status
     codicon is a spinner for both.
@@ -235,7 +235,8 @@ elab "#edit_link_demo" : command => liftCoreM do
       "Append a comment to this file",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    m!"{← link12.widget { content := "Insert into new.txt", confirmInEditorIcon? := some {} }} \
+    m!"{← link12.widget { content := "Insert into new.txt"
+                          confirmInEditorIcon? := some { side := .before } }} \
       {← link12.widget (.text "(the same link)" (hasIcon := false))}",
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 13\n")
       "Append a comment to this file (also a quick fix here)"
