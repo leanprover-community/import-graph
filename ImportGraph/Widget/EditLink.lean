@@ -670,15 +670,17 @@ messages.
   codicon next to it which has the editor ask the user to confirm the edit before applying it. A
   `String` is displayed as text preceded by the codicon.
 * `icon` is the codicon shown while idle, if given; by default, the one for what the edit does
-  (see `Lsp.WorkspaceEdit.codicon?`), or `edit-sparkle` if it does nothing. It turns into a check
-  once the edit has been applied. Codicons are named as at
+  (see `Lsp.WorkspaceEdit.codicon?`), or `edit-sparkle` if it does nothing or is lazy. It turns into
+  a check once the edit has been applied. Codicons are named as at
   https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
   renders as nothing.
 * `hoverText` is the text shown on hover over the content while idle: by default, "Apply edit".
 -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
     (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := icon.getD (link.edit.codicon?.getD "edit-sparkle")
+  let icon := icon.getD <| match link.source with
+    | .eager edit => edit.codicon?.getD "edit-sparkle"
+    | .lazy _ => "edit-sparkle"
   let props : EditLinkProps := {
     link := ← WithRpcRef.mk link, display, icon, hoverText
     editAsksEditor := match link.source with
@@ -734,9 +736,10 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
-    (icon := "edit") (hoverText := "Apply edit") (editorLabel? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
+    (icon : Option String := none) (hoverText := "Apply edit")
+    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
+    CoreM MessageData := do
   let link ← EditLinkData.newLazy mkEdit editorLabel? notAppliedHint? reveal confirmCfg
   link.widget display icon hoverText
 
