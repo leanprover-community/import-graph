@@ -182,8 +182,10 @@ def nonOverwritingCreates (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
         files.insert c.uri
     | _ => files
 
-/-- The files which `edit` touches: every file it edits, creates or deletes, and both the old and
-new names of every file it renames. -/
+/-- The files which `edit` touches: every file it names. These are the files of its
+`TextDocumentEdit`s, even if all their text edits are trivial (see `Lean.Lsp.TextEdit.isTrivial`),
+since a versioned one still names a version of its file; the files it creates or deletes; and both
+the old and new names of every file it renames. -/
 def touchedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .edit e => files.insert e.textDocument.uri
@@ -197,6 +199,18 @@ def createdFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .create c => files.insert c.uri
     | _ => files
 
+/-- The files which `edit` deletes. -/
+def deletedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .delete d => files.insert d.uri
+    | _ => files
+
+/-- The new names of the files which `edit` renames. -/
+def renameTargets (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .rename r => files.insert r.newUri
+    | _ => files
+
 /-- Whether `e` changes nothing: it inserts nothing, and replaces nothing. -/
 def _root_.Lean.Lsp.TextEdit.isTrivial (e : TextEdit) : Bool :=
   e.newText.isEmpty && e.range.start == e.range.end
@@ -207,8 +221,9 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
     | .edit e => e.edits.filterMap fun te => if te.isTrivial then none else (e.textDocument.uri, te)
     | _ => #[]
 
-/-- The files whose text `edit` changes: those with a nontrivial text edit. -/
-def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+/-- The files whose text `edit` changes: those with a nontrivial text edit (see
+`Lean.Lsp.TextEdit.isTrivial`), including files which it creates or renames other files to. -/
+def modifiedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
 
 /-- The start of the topmost change which `edit` makes to the first file it changes, if any: the
@@ -248,31 +263,25 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
 /-- The codicon (see https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
 does to files, if it does anything:
 
-* `new-file` if it only creates files: it may edit their text, but no other text;
+* `new-file` if it only creates files: it may modify them, but no other files;
 * `trash` if it only deletes files;
 * `diff-renamed` if it only renames files;
 * otherwise, `diff-single` if it changes one file, and `diff-multiple` if it changes several.
 
-A file which `edit` renames counts once, under its new name. Trivial text edits do not count (see
-`Lean.Lsp.TextEdit.isTrivial`). -/
+A file which `edit` renames counts once, under its new name (see `renameTargets`); trivial text
+edits do not count (see `modifiedFiles`). -/
 def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
-  let (created, deleted, renamed) := edit.allDocumentChanges.foldl
-    (init := ((∅ : Std.TreeSet DocumentUri), (∅ : Std.TreeSet DocumentUri),
-      (∅ : Std.TreeSet DocumentUri)))
-    fun (created, deleted, renamed) change => match change with
-      | .create c => (created.insert c.uri, deleted, renamed)
-      | .delete d => (created, deleted.insert d.uri, renamed)
-      | .rename r => (created, deleted, renamed.insert r.newUri)
-      | .edit _ => (created, deleted, renamed)
-  let textEdited := edit.textEditedFiles
-  let files := textEdited.insertMany created |>.insertMany deleted |>.insertMany renamed
+  let created := edit.createdFiles
+  let deleted := edit.deletedFiles
+  let renamed := edit.renameTargets
+  let modified := edit.modifiedFiles
+  let files := modified.insertMany created |>.insertMany deleted |>.insertMany renamed
   if files.isEmpty then return none
-  let noTextEdits := textEdited.isEmpty
-  if !created.isEmpty && deleted.isEmpty && renamed.isEmpty && textEdited.all created.contains then
+  if !created.isEmpty && deleted.isEmpty && renamed.isEmpty && modified.all created.contains then
     return "new-file"
-  if created.isEmpty && renamed.isEmpty && noTextEdits then
+  if created.isEmpty && renamed.isEmpty && modified.isEmpty then
     return "trash"
-  if created.isEmpty && deleted.isEmpty && noTextEdits then
+  if created.isEmpty && deleted.isEmpty && modified.isEmpty then
     return "diff-renamed"
   return if files.size == 1 then "diff-single" else "diff-multiple"
 

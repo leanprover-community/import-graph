@@ -574,7 +574,7 @@ does not say (VS Code never does), and `edit` creates no file which now exists (
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
   if edit.needsConfirmation then some "The edit was cancelled."
-  else if edit.textEditedFiles.any (·.normEq doc.uri) then
+  else if edit.modifiedFiles.any (·.normEq doc.uri) then
     some s!"{documentDisplayName doc} changed in the editor while the edit was being applied."
   else none
 
