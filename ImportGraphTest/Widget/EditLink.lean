@@ -215,32 +215,32 @@ elab "#edit_link_demo" : command => liftCoreM do
   let link12 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
     (confirmCfg := { ifDependsOnDiskText := false })
   let msgs := [
-    ← editLink (.createFile newTxt "created\n") "1. Create new.txt",
-    ← editLink (.createFile newTxt "overwritten!\n") "2. Create new.txt again",
-    ← editLink (replaceFirstLine existingTxt) "3. Replace the first line of existing.txt",
-    ← editLink (insert newTxt) "4. Insert into new.txt",
-    ← editLink (insert newTxt) "5. Insert into new.txt (unchecked)"
+    ← editLink (.createFile newTxt "created\n") "Create new.txt",
+    ← editLink (.createFile newTxt "overwritten!\n") "Create new.txt again",
+    ← editLink (replaceFirstLine existingTxt) "Replace the first line of existing.txt",
+    ← editLink (insert newTxt) "Insert into new.txt",
+    ← editLink (insert newTxt) "Insert into new.txt (unchecked)"
       (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
-      "6. Insert into new.txt (unchecked, VS Code confirms)"
+      "Insert into new.txt (unchecked, VS Code confirms)"
       (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
-      "7. Create revealed.txt and show its second line"
+      "Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n") .iconOnly
       (icon := "new-file") (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
-      (.text "9. Create plain.txt" (hasIcon := false)),
+      (.text "Create plain.txt" (hasIcon := false)),
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
-      "10. Append a comment to this file",
+      "Append a comment to this file",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
-      "11. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    m!"{← link12.widget { content := "12. Insert into new.txt", confirmInEditorIcon? := some {} }} \
+      "Insert into existing.txt and other.txt, staying here" (reveal := .none),
+    m!"{← link12.widget { content := "Insert into new.txt", confirmInEditorIcon? := some {} }} \
       {← link12.widget (.text "(the same link)" (hasIcon := false))}",
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 13\n")
-      "13. Append a comment to this file (also a quick fix here)"
+      "Append a comment to this file (also a quick fix here)"
       (codeAction? := some { ref := ← getRef, title := "Append a comment (link 13)" }),
-    ← editLink (insert existingTxt) "14. Insert into existing.txt (its quick fix refuses)"
+    ← editLink (insert existingTxt) "Insert into existing.txt (its quick fix refuses)"
       (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 14)" }),
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
