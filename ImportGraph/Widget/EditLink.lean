@@ -83,13 +83,12 @@ def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   | some loc => opened.push { uri := loc.uri, selection? := loc.range }
   | none => if opened.isEmpty then #[] else opened.push { uri := doc.uri }
 
-/-- What is under way with an edit link's edit, from when the link is clicked until the outcome is
-known. -/
+/-- What is under way with an edit link's edit from the link: whether the edit has been sent to the
+editor, which has not yet replied, and how the editor is handling it. -/
 inductive EditProgress where
-  /-- Nothing. -/
+  /-- Nothing: the editor has no request to apply the edit from the link. -/
   | idle
-  /-- The edit is being applied: it is being checked, or has been sent to the editor, which applies
-  it without asking the user. -/
+  /-- The edit has been sent to the editor, which applies it without asking the user. -/
   | applying
   /-- The edit has been sent to the editor, which is handling it in its preview, where the user
   confirms or discards it. The editor may leave it there for as long as the user does neither, e.g.
@@ -125,7 +124,7 @@ structure EditLinkData where
   /-- Whether the edit has been applied from this link, by any widget showing it. -/
   applied : IO.Ref Bool
   /-- What is under way with the edit from this link, by any widget showing it. While anything is,
-  `applyEditViaServer` does not apply it again (see `EditLinkData.whileApplying`). -/
+  `applyEditViaServer` does not send it again (see `EditLinkData.claimFor`). -/
   progress : IO.Ref EditProgress
   deriving TypeName
 
@@ -162,23 +161,15 @@ structure ApplyEditParams where
   confirmInEditor : Bool := false
   deriving RpcEncodable
 
-/-- Runs `k`, which applies the edit of `link`, unless something is already under way with the
-edit from `link`, and records that it is being applied until the outcome of `k` is known (see
-`EditLinkData.progress`). `k` records when it hands the edit to the editor preview. -/
-def EditLinkData.whileApplying (link : EditLinkData)
-    (k : RequestM (RequestTask ApplyEditOutcome)) : RequestM (RequestTask ApplyEditOutcome) := do
-  let busyReason? ← link.progress.modifyGet fun
-    | .idle => (none, .applying)
-    | progress => (progress.busyReason?, progress)
-  if let some reason := busyReason? then
-    return ServerTask.pure <| .ok (.notApplied reason)
-  let release : BaseIO Unit := link.progress.set .idle
-  let task ← try k catch e => release; throw e
-  RequestM.mapTaskCheap task fun outcome => do
-    release
-    match outcome with
-    | .ok outcome => return outcome
-    | .error e => throw e
+/-- Claims `link` for sending `edit` to the editor, which handles it as `edit` says: in its preview
+if it needs confirmation, and otherwise by applying it (see `EditLinkData.progress`). Returns why
+not if something is already under way with the edit from `link` (see `EditProgress.busyReason?`).
+The claim is released by setting `link.progress` to `.idle` once the editor has replied. -/
+def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
+    BaseIO (Option String) :=
+  link.progress.modifyGet fun
+    | .idle => (none, if edit.needsConfirmation then .inEditorPreview else .applying)
+    | current => (current.busyReason?, current)
 
 /-- Checks the edit of an edit link with `precheck`. Unless it is refused, or has concerns which
 the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user has not
@@ -186,8 +177,9 @@ confirmed (`p.force`), asks the editor to apply it by sending it a `workspace/ap
 `p.confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first,
 labelled with the link's `editorLabel?`. If the editor is to ask the user to confirm the edit, the
 user is asked only about the concerns which the editor's preview does not show (see
-`Concerns.notShownInPreview`). While the edit is being applied from the link, by this call or
-another, it is not sent (see `EditLinkData.whileApplying`).
+`Concerns.notShownInPreview`). While the editor has not yet replied to a request to apply the edit
+from the link, e.g. from another widget showing it, the edit is not sent again (see
+`EditLinkData.claimFor`).
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -198,7 +190,6 @@ gives the link's `notAppliedHint`. -/
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
-  link.whileApplying do
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
   let edit : CheckableWorkspaceEdit := if p.confirmInEditor then
@@ -221,11 +212,18 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
-    if edit.needsConfirmation then link.progress.set .inEditorPreview
-    let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
-      "workspace/applyEdit" params.toJsonWithNullVersions
-    RequestM.mapTaskCheap response fun
-      | .success result => do
+    -- Claim the link until the editor replies, so that the edit is not sent twice at once.
+    if let some reason ← link.claimFor edit then
+      return ServerTask.pure <| .ok (.notApplied reason)
+    let release : BaseIO Unit := link.progress.set .idle
+    let response ← try
+        RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
+          "workspace/applyEdit" params.toJsonWithNullVersions
+      catch e => release; throw e
+    RequestM.mapTaskCheap response fun response => do
+      release
+      match response with
+      | .success result =>
         if result.applied then
           link.applied.set true
           return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
