@@ -168,12 +168,17 @@ inductive ApplyEditOutcome where
   /-- The editor applied the edit. The widget then shows the documents `toShow`, in order (see
   `documentsToShow`). -/
   | applied (toShow : Array Lsp.ShowDocumentParams)
-  /-- The edit was not applied, because of `reason`. Clicking the link again may apply it. -/
+  /-- The editor did not apply the edit, because of `reason`, e.g. since the user declined it, or
+  the link was busy (see `EditLinkData.claimFor`). Clicking the link again may apply it. -/
   | notApplied (reason : String)
-  /-- The edit cannot be applied as it is, because of `reason`, which no confirmation overrides:
-  the editor cannot apply it as intended, or it would create a file which exists (see `precheck`).
-  -/
-  | refused (reason : String)
+  /-- The editor reported an error while applying the edit, `reason`. -/
+  | failed (reason : String)
+  /-- The edit was not sent, since the editor cannot apply it as intended, because of `reason` (see
+  `Precheck.unsupported`). -/
+  | unsupported (reason : String)
+  /-- The edit was not applied, since it would create files which already exist, named by `reason`
+  (see `Precheck.filesAlreadyExist`). Clicking the link again may apply it once they are gone. -/
+  | filesAlreadyExist (reason : String)
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
@@ -216,7 +221,7 @@ widget showing it, the edit is not sent again (see `EditLinkData.claimFor`).
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
 editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
-not, the edit was refused if it would create a file which now exists (see `existingCreatesReason?`).
+not, the edit was refused if it would create a file which now exists (see `existingCreates`).
 Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
 gives the link's `notAppliedHint`. -/
 def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
@@ -229,7 +234,9 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       { edit with toWorkspaceEdit := edit.requireConfirmation label }
     else edit
   match ← precheck caps doc edit link.baseline? (← link.applied.get) with
-  | .refuse reason => return ServerTask.pure <| .ok (.refused reason)
+  | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
+  | .filesAlreadyExist files =>
+    return ServerTask.pure <| .ok (.filesAlreadyExist (existingFilesMessage files))
   | .concerns found =>
     unless force do
       let toConfirm := found.filter link.confirmCfg
@@ -260,10 +267,11 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
         if result.applied then
           link.applied.set .applied
           return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-        if let some reason ← existingCreatesReason? edit then return .refused reason
+        let existing ← existingCreates edit
+        unless existing.isEmpty do return .filesAlreadyExist (existingFilesMessage existing)
         let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
         return .notApplied (reason?.getD link.notAppliedHint)
-      | .failure _ msg => return .notApplied s!"The editor reported an error: {msg}"
+      | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
 /-- The parameters of `applyEditViaServer`. -/
 structure ApplyEditParams where
@@ -378,7 +386,8 @@ where
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
     match ← precheck caps doc edit link.baseline? (← link.applied.get) with
-    | .refuse reason => return .error reason
+    | .unsupported reason => return .error reason
+    | .filesAlreadyExist files => return .error (existingFilesMessage files)
     | .concerns found =>
       let toConfirm := found.filter link.confirmCfg
       if toConfirm.isEmpty then return .ok (versioned edit.toWorkspaceEdit)
@@ -590,10 +599,12 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
     notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
       color: warn },
-    refused:     { iconName: 'error', title: 'Edit cannot be applied; click to try again',
-      color: err },
-    error:       { iconName: 'error', title: 'Could not apply the edit; click to try again',
-      color: err },
+    filesAlreadyExist: { iconName: 'warning',
+      title: 'Edit not applied: it would create files which already exist', color: warn },
+    failed:      { iconName: 'error', title: 'The editor could not apply the edit', color: err },
+    unsupported: { iconName: 'error', title: 'The editor cannot apply this edit', color: err },
+    error:       { iconName: 'error',
+      title: 'Request to the Lean server failed; see the developer console', color: err },
   }
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
@@ -716,7 +727,9 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
         () => void apply(true, state.confirmInEditor)),
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
     notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
-    refused: () => ({ severity: 'error', role: 'alert', actions: [] }),
+    filesAlreadyExist: () => ({ severity: 'warning', role: 'status', actions: [] }),
+    failed: () => ({ severity: 'error', role: 'alert', actions: [] }),
+    unsupported: () => ({ severity: 'error', role: 'alert', actions: [] }),
     error: () => ({ severity: 'error', role: 'alert', actions: [] }),
   }[state.kind]?.()
   // On a line of its own below the link, after a line break. (A block would end its line too, so
