@@ -83,10 +83,9 @@ info: [{"uri": "file:///d/c.txt",
 and is being applied if `applying`. -/
 meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
     (applying := false) : IO EditLinkData := do
-  let disk ← match source with
-    | .eager edit => FileSnapshot.take (editDependencies edit)
-    | .lazy _ => pure {}
-  let baseline : Baseline := { document := doc.text, disk }
+  let baseline : Baseline ← match source with
+    | .eager edit => Baseline.take doc.text edit
+    | .lazy _ => pure { document := doc.text }
   let applied ← IO.mkRef status
   let applying ← IO.mkRef applying
   let cancellation ← CallCancellation.new
@@ -198,8 +197,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     the old end of this file. Typing *above* `#edit_link_demo` re-elaborates the command instead,
     making a new link.
 11. Lazy: counts the lines of `existing.txt` on disk when clicked, and inserts the count at its top,
-    after confirming: the count depends on all of `existing.txt` (`dependsOn`), which may have
-    unsaved changes. Clicking `[apply anyway]` again after saving shows a new count.
+    after confirming: the count depends on all of `existing.txt` (`extraDependencies`), which may
+    have unsaved changes. Clicking `[apply anyway]` again after saving shows a new count.
 12. Lazy, failing: shows "Could not compute the edit: " followed by the error.
 13. Lazy and slow (about five seconds): shows a spinner and `[cancel]`. `[cancel]` shows
     "Cancelling..." with `[stop waiting]`, then returns to the initial state, and `slow.txt` is not
@@ -272,7 +271,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← lazyEditLink (display := "11. Insert the line count of existing.txt (lazy)") do
       let lines := (← IO.FS.lines (dir / "existing.txt")).size
       return { toWorkspaceEdit := .insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n"
-               dependsOn := #[(existingTxt, .whole)] },
+               extraDependencies := #[(existingTxt, .whole)] },
     ← lazyEditLink (display := "12. Fail to compute an edit (lazy)") do
       throwError "this edit cannot be computed",
     ← lazyEditLink (display := "13. Create slow.txt slowly (lazy)") do
