@@ -295,8 +295,9 @@ nothing. -/
 structure EditLinkDisplay.ConfirmInEditorIcon where
   /-- Which side of the content it is on. -/
   side : EditLinkDisplay.Side := .after
-  /-- The codicon, named as at https://microsoft.github.io/vscode-codicons/dist/codicon.html. -/
-  icon : String := "diff"
+  /-- The codicon, named as at https://microsoft.github.io/vscode-codicons/dist/codicon.html: by
+  default, `code-review`, for reviewing the edit before applying it. -/
+  icon : String := "code-review"
   /-- The text shown on hover. -/
   hoverText : String := "Show the edit before applying it"
   deriving Inhabited, BEq, Repr, ToJson, FromJson
