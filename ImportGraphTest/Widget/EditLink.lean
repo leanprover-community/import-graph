@@ -31,7 +31,7 @@ info: [{"content": {"text": "a", "hasIcon": true}},
  {"content": {"text": "b", "hasIcon": false},
   "confirmInEditorIcon":
   {"side": "before",
-   "icon": "code-review",
+   "icon": "go-to-editing-session",
    "hoverText": "Show the edit before applying it"}}]
 -/
 #guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
@@ -162,7 +162,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was cancelled." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
-8. A `new-file` codicon alone, with the hover text "Create icon.txt": creates `icon.txt`. While
+8. A `new-file` codicon alone, the one for an edit which only creates a file (see
+   `Lsp.WorkspaceEdit.codicon?`), with the hover text "Create icon.txt": creates `icon.txt`. While
    pending and once applied, the codicon is replaced by a spinner and then a check.
 9. Text without a codicon: creates `plain.txt`. A check appears before the text once applied.
 10. Appends a comment to the end of this file, without asking: it is the current document. The
@@ -228,7 +229,7 @@ elab "#edit_link_demo" : command => liftCoreM do
       "Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n") .iconOnly
-      (icon := "new-file") (hoverText := "Create icon.txt"),
+      (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
       (.text "Create plain.txt" (hasIcon := false)),
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
