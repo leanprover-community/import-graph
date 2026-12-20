@@ -158,13 +158,13 @@ info: {"documentChanges":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
      "newText": "x"}]}]}
 -/
-#guard_msgs in #eval do
+#guard_msgs in run_cmd do
   let edit : WorkspaceEdit := .insertText doc.uri ⟨0, 0⟩ "x"
-  printCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) }))
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) }))
 
 /-- info: Could not compute the edit: boom -/
-#guard_msgs in #eval do
-  printCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") }))
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") }))
 
 /-! ## Manual checks
 
