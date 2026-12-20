@@ -30,7 +30,7 @@ info: [{"content": {"text": "a", "hasIcon": true}},
  {"content": {"text": "b", "hasIcon": false},
   "confirmInEditorIcon":
   {"side": "before",
-   "icon": "go-to-editing-session",
+   "icon": "surround-with",
    "hoverText": "Review and apply in editor preview"}}]
 -/
 #guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
