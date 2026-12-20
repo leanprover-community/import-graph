@@ -218,7 +218,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     -- refuses the edits to it if the document changes before the edits are applied.
     let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
-    let others := edit.modifiedFiles.filter (!·.normEq doc.uri)
+    let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.

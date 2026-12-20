@@ -3,8 +3,7 @@ module
 public meta import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Elab.Command
 
-open Lean Lsp
-open ImportGraph ImportGraph.Lean.Lsp
+open Lean Lsp ImportGraph ImportGraph.Lean.Lsp
 
 /-! ## Serialization -/
 
@@ -150,7 +149,7 @@ public meta def mixedEdit : WorkspaceEdit :=
 /--
 info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList ["file:///a.txt", "file:///c.txt"])
 -/
-#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.modifiedFiles)
+#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
 
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval

@@ -267,7 +267,7 @@ does to files, if it does anything:
 * otherwise, `diff-single` if it changes one file, and `diff-multiple` if it changes several.
 
 A file which `edit` renames counts once, under its new name (see `renameTargets`); trivial text
-edits do not count (see `modifiedFiles`). -/
+edits do not count (see `textEditedFiles`). -/
 def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
   let created := edit.createdFiles
   let deleted := edit.deletedFiles
