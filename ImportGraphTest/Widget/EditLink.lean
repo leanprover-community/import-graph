@@ -31,7 +31,7 @@ info: [{"content": {"text": "a", "hasIcon": true}},
   "confirmInEditorIcon":
   {"side": "before",
    "icon": "go-to-editing-session",
-   "hoverText": "Show the edit before applying it"}}]
+   "hoverText": "Review and apply in editor preview"}}]
 -/
 #guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
   { content := .text "b" (hasIcon := false), confirmInEditorIcon? := some { side := .before } }]
@@ -96,7 +96,7 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
 5. Inserts a line at the top of `new.txt` without asking
    (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
-   should show "The edit was cancelled." Then click again and accept.
+   should show "The edit was not applied." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
 8. A `new-file` codicon alone, the one for an edit which only creates a file (see
    `Lsp.WorkspaceEdit.codicon?`), with the hover text "Create icon.txt": creates `icon.txt`. While
