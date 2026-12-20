@@ -453,6 +453,14 @@ def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
   diskTextDependencies :=
     if cfg.ifDependsOnDiskText then c.diskTextDependencies else #[]
 
+/-- The concerns of `c` which the editor's preview of the edit does not show: that it has already
+been applied. When the editor asks the user to confirm an edit (see
+`Lsp.WorkspaceEdit.requireConfirmation`), it shows the edit against its own copies of the files,
+including unsaved changes, so that the user sees where the edit lands, whatever has changed in what
+it depends on and whatever text it was computed from. -/
+def beyondPreview (c : Concerns) : Concerns :=
+  { c with dependencyChanges := #[], diskTextDependencies := #[] }
+
 /-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
 def message (c : Concerns) : String := Id.run do
   let mut sentences := c.applied.concern?.toArray
