@@ -487,24 +487,24 @@ info: asks: This edit has already been applied. `old.txt` has changed above line
 
 /-! ## Edits computed when the link is clicked -/
 
-/-- Prechecks `edit dir`, computed only when the link is clicked against the current document as it
-was with text `before`, when it now has text `after`: what the user would be asked about. -/
+/-- In a scratch directory `dir` (see `withScratchDir`), prechecks `edit dir`, computed only when
+the link is clicked against the current document as it was with text `before`, when it now has text
+`after`, and logs what the user would be asked about. -/
 meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
-    IO String := do
-  let dir ← scratchDir
+    CommandElabM Unit := withScratchDir fun dir => do
   let found ← precheck vscodeCaps (docWith after dir) (edit dir)
     (some { document := FileMap.ofString before }) (applied := .notApplied)
-  return match found with
+  logInfo <| match found with
     | .refuse reason => s!"refused: {reason}"
     | .concerns found => if found.isEmpty then "nothing to ask" else s!"asks: {found.message}"
 
 -- An edit which does not touch the current document does not depend on it.
-/-- info: "nothing to ask" -/
-#guard_msgs in #eval precheckDocument (createIn "new.txt") "a\n" "b\n"
+/-- info: nothing to ask -/
+#guard_msgs in run_cmd precheckDocument (createIn "new.txt") "a\n" "b\n"
 
 -- An edit replacing its first line depends only on that line.
-/-- info: "nothing to ask" -/
-#guard_msgs in #eval precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "a\nchanged\n"
+/-- info: nothing to ask -/
+#guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "a\nchanged\n"
 
-/-- info: "asks: `Doc.lean` has changed above line 2 since this link was made." -/
-#guard_msgs in #eval precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "changed\nb\n"
+/-- info: asks: `Doc.lean` has changed above line 2 since this link was made. -/
+#guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "changed\nb\n"
