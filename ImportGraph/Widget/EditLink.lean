@@ -583,6 +583,9 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
     : h('a', { onClick: () => void apply(false, confirmInEditor), title: partTitle,
         className: 'link pointer dim ' + className, style }, ...children)
 
+  // A margin of `width` on one side of a codicon, which sets it off from what is next to it: 0.4em
+  // between the status codicon and the text, and 0.2em beside the confirm-in-editor codicon.
+  const gap = (side, width) => side === 'after' ? { marginRight: width } : { marginLeft: width }
   // Icon-only: the codicon is the content. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
   const { content, confirmInEditorIcon: confirmIcon } = display
@@ -590,12 +593,13 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
   const contentPart = content === 'iconOnly'
     ? part(false, title, codicon(iconName), tone)
     : part(false, title, '', undefined,
-        showIcon && h('span', { className: codicon(iconName), style: tone }), showIcon && ' ',
+        showIcon &&
+          h('span', { className: codicon(iconName), style: { ...tone, ...gap('after', '0.4em') } }),
         content.text)
-  const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon))
+  const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon),
+    gap(confirmIcon.side === 'before' ? 'after' : 'before', '0.2em'))
   const parts = !confirmIcon ? [contentPart]
-    : confirmIcon.side === 'before' ? [confirmPart, ' ', contentPart]
-    : [contentPart, ' ', confirmPart]
+    : confirmIcon.side === 'before' ? [confirmPart, contentPart] : [contentPart, confirmPart]
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
