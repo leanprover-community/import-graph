@@ -548,16 +548,16 @@ messages.
 * `display` is how the link is displayed (see `EditLinkDisplay`): its content, and optionally a
   codicon next to it which has the editor ask the user to confirm the edit before applying it. A
   `String` is displayed as text preceded by the codicon.
-* `icon?` is the codicon shown while idle: by default, the one for what the edit does (see
-  `Lsp.WorkspaceEdit.codicon?`), or `edit` if it does nothing. It turns into a check once the edit
-  has been applied. Codicons are named as at
+* `icon` is the codicon shown while idle, if given; by default, the one for what the edit does
+  (see `Lsp.WorkspaceEdit.codicon?`), or `edit` if it does nothing. It turns into a check once the
+  edit has been applied. Codicons are named as at
   https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
   renders as nothing.
 * `hoverText` is the text shown on hover over the content while idle: by default, "Apply edit".
 -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
-    (icon? : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := icon?.getD (link.edit.codicon?.getD "edit")
+    (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
+  let icon := icon.getD (link.edit.codicon?.getD "edit")
   let props : EditLinkProps := {
     link := ← WithRpcRef.mk link, display, icon, hoverText
     editAsksEditor := link.edit.needsConfirmation }
@@ -570,11 +570,12 @@ def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
 editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose arguments it takes.
 -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (icon? : Option String := none) (hoverText := "Apply edit")
-    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (icon : Option String := none) (hoverText := "Apply edit")
+    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
   let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
-  link.widget display icon? hoverText
+  link.widget display icon hoverText
 
 end ImportGraph.Widget
