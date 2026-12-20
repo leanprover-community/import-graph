@@ -171,7 +171,8 @@ inductive ApplyEditOutcome where
   /-- The editor did not apply the edit, because of `reason`, e.g. since the user declined it, or
   the link was busy (see `EditLinkData.claimFor`). Clicking the link again may apply it. -/
   | notApplied (reason : String)
-  /-- The editor reported an error while applying the edit, `reason`. -/
+  /-- The editor answered the request to apply the edit with an error, or with a reply which could
+  not be read, as `reason` says. -/
   | failed (reason : String)
   /-- The edit was not sent, since the editor cannot apply it as intended, because of `reason` (see
   `Precheck.unsupported`). -/
@@ -271,6 +272,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
         unless existing.isEmpty do return .filesAlreadyExist (existingFilesMessage existing)
         let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
         return .notApplied (reason?.getD link.notAppliedHint)
+      | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
 /-- The parameters of `applyEditViaServer`. -/
@@ -601,8 +603,10 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
       color: warn },
     filesAlreadyExist: { iconName: 'warning',
       title: 'Edit not applied: it would create files which already exist', color: warn },
-    failed:      { iconName: 'error', title: 'The editor could not apply the edit', color: err },
-    unsupported: { iconName: 'error', title: 'The editor cannot apply this edit', color: err },
+    failed:      { iconName: 'error', title: 'Edit not applied: the editor reported an error',
+      color: err },
+    unsupported: { iconName: 'error', title: 'Edit not applied: the editor does not support it',
+      color: err },
     error:       { iconName: 'error',
       title: 'Request to the Lean server failed; see the developer console', color: err },
   }
