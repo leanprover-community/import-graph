@@ -49,7 +49,7 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   computation cannot be interrupted, the user may stop waiting instead.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
   it. (VS Code shows a preview of the change against the editor's copies of the files.) An edit
-  link can instead offer this next to its main part, as a codicon of its own
+  link can instead offer this next to its content, as a codicon of its own
   (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose.
 * While the edit is being applied from a link, the link cannot apply it again, even from another
   widget showing it (`EditLinkData.applying`).
@@ -402,57 +402,60 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
         discard <| EIO.toIO (fun e => .userError e.message) (request.run rc)
         return { title, kind? := "quickfix" } }
 
-/-- Which side of the main part of an edit link another of its parts is on (see
+/-- Which side of the content of an edit link another of its parts is on (see
 `EditLinkDisplay`). -/
 inductive EditLinkDisplay.Side where
   | before
   | after
   deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-/-- How the main part of an edit link, which applies its edit when clicked, is displayed: as text,
-with or without a preceding codicon, or as a codicon alone. The codicon itself is chosen separately
-(see `EditLinkData.widget`).
+/-- What an edit link shows, which applies its edit when clicked: text, with or without a preceding
+codicon, or a codicon alone. The codicon itself is chosen separately (see `EditLinkData.widget`).
 
-Unlike e.g. an `Option String` for the text and a `hasIcon : Bool`, this cannot describe a main part
-which displays nothing at all. -/
-inductive EditLinkDisplay.Main where
+Unlike e.g. an `Option String` for the text and a `hasIcon : Bool`, this cannot describe content
+which shows nothing at all. -/
+inductive EditLinkDisplay.Content where
   /-- Displays `s`, preceded by a codicon if `hasIcon` is true.
 
-  `(s : EditLinkDisplay.Main)` is `.text s`, with a codicon. -/
+  `(s : EditLinkDisplay.Content)` is `.text s`, with a codicon. -/
   | text (s : String) (hasIcon := true)
   /-- Displays just a codicon. -/
   | iconOnly
   deriving Inhabited, BEq, Repr
 
-namespace EditLinkDisplay.Main
+namespace EditLinkDisplay.Content
 
-instance : Coe String EditLinkDisplay.Main where
+instance : Coe String EditLinkDisplay.Content where
   coe s := .text s
 
 /-- The text displayed, if any. -/
-def text? : EditLinkDisplay.Main → Option String
+def text? : EditLinkDisplay.Content → Option String
   | .text s _ => s
   | .iconOnly => none
 
 /-- Encodes `.text s hasIcon` as `{"text": s, "hasIcon": hasIcon}` and `.iconOnly` as
 `"iconOnly"`. -/
-instance : ToJson EditLinkDisplay.Main where
+instance : ToJson EditLinkDisplay.Content where
   toJson
     | .text s hasIcon => Json.mkObj [("text", s), ("hasIcon", hasIcon)]
     | .iconOnly => "iconOnly"
 
-instance : FromJson EditLinkDisplay.Main where
+instance : FromJson EditLinkDisplay.Content where
   fromJson? json := do
     if json == "iconOnly" then return .iconOnly
     return .text (← json.getObjValAs? String "text") (← json.getObjValAs? Bool "hasIcon")
 
-end EditLinkDisplay.Main
+end EditLinkDisplay.Content
 
-/-- A codicon next to the main part of an edit link which applies the edit after the editor has
+/-- A codicon next to the content of an edit link which applies the edit after the editor has
 asked the user to confirm it, as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a
-preview of the change.) Its confirmation is labelled with the link's `label?`. -/
+preview of the change.) Its confirmation is labelled with the link's `label?`.
+
+If the edit itself already asks the editor to confirm it (see
+`Lsp.WorkspaceEdit.requireConfirmation`), clicking the content does so too, and this codicon adds
+nothing. -/
 structure EditLinkDisplay.ConfirmInEditorIcon where
-  /-- Which side of the main part it is on. -/
+  /-- Which side of the content it is on. -/
   side : EditLinkDisplay.Side := .after
   /-- The codicon, named as at https://microsoft.github.io/vscode-codicons/dist/codicon.html. -/
   icon : String := "diff"
@@ -460,17 +463,17 @@ structure EditLinkDisplay.ConfirmInEditorIcon where
   hoverText : String := "Show the edit before applying it"
   deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-/-- How an edit link is displayed: its main part, which applies the edit when clicked, and, if
+/-- How an edit link is displayed: its content, which applies the edit when clicked, and, if
 `confirmInEditorIcon?` is given, a codicon next to it which applies the edit after the editor has
 asked the user to confirm it.
 
-The link's status, e.g. a check once the edit has been applied, is shown by the main part's codicon
+The link's status, e.g. a check once the edit has been applied, is shown by the content's codicon
 (see `EditLink`), and concerns both parts: while the edit is being applied, neither can be clicked.
 
-`(s : EditLinkDisplay)` is `{ main := .text s }`, displayed as `s` preceded by a codicon. -/
+`(s : EditLinkDisplay)` is `{ content := .text s }`, displayed as `s` preceded by a codicon. -/
 structure EditLinkDisplay where
-  /-- How the main part is displayed. -/
-  main : EditLinkDisplay.Main
+  /-- What the link shows, which applies the edit when clicked. -/
+  content : EditLinkDisplay.Content
   /-- The codicon which applies the edit after the editor has asked the user to confirm it, if
   any. -/
   confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
@@ -478,23 +481,23 @@ structure EditLinkDisplay where
 
 namespace EditLinkDisplay
 
-instance : Coe Main EditLinkDisplay where
-  coe main := { main }
+instance : Coe Content EditLinkDisplay where
+  coe content := { content }
 
 instance : Coe String EditLinkDisplay where
-  coe s := { main := .text s }
+  coe s := { content := .text s }
 
 /-- Displays `s`, preceded by a codicon if `hasIcon` is true, with no other codicon. -/
 abbrev text (s : String) (hasIcon := true) : EditLinkDisplay :=
-  { main := .text s hasIcon }
+  { content := .text s hasIcon }
 
 /-- Displays just a codicon, with no other codicon. -/
 abbrev iconOnly : EditLinkDisplay :=
-  { main := .iconOnly }
+  { content := .iconOnly }
 
 /-- The text displayed, if any. -/
 def text? (display : EditLinkDisplay) : Option String :=
-  display.main.text?
+  display.content.text?
 
 end EditLinkDisplay
 
@@ -515,7 +518,7 @@ structure EditLinkProps where
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
 `applyEditViaServer`, and the codicon `display.confirmInEditorIcon?`, if given, as a link which does
-the same with `confirmInEditor`. With `.iconOnly`, the main part's codicon is itself the link. That
+the same with `confirmInEditor`. With `.iconOnly`, the content's codicon is itself the link. That
 codicon shows the link's status, e.g. a check once the edit has been applied; whenever the status is
 not idle, it is shown, even with `.text s (hasIcon := false)`. While the edit is being applied,
 neither link can be clicked. Only the status codicon takes the color of a warning or an error, not
@@ -649,18 +652,19 @@ export default function ({ link, display, icon, hoverText }) {
     : h('a', { onClick: () => void apply(false, confirmInEditor), title: partTitle,
         className: 'link pointer dim ' + className, style }, ...children)
 
-  // Icon-only: the codicon is the main part. Otherwise, its text is preceded by the codicon if
+  // Icon-only: the codicon is the content. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
-  const { main: mainDisplay, confirmInEditorIcon: confirmIcon } = display
-  const showIcon = mainDisplay === 'iconOnly' || mainDisplay.hasIcon || state.kind !== 'idle'
-  const main = mainDisplay === 'iconOnly'
+  const { content, confirmInEditorIcon: confirmIcon } = display
+  const showIcon = content === 'iconOnly' || content.hasIcon || state.kind !== 'idle'
+  const contentPart = content === 'iconOnly'
     ? part(false, title, codicon(iconName), tone)
     : part(false, title, '', undefined,
         showIcon && h('span', { className: codicon(iconName), style: tone }), showIcon && ' ',
-        mainDisplay.text)
+        content.text)
   const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon))
-  const parts = !confirmIcon ? [main]
-    : confirmIcon.side === 'before' ? [confirmPart, ' ', main] : [main, ' ', confirmPart]
+  const parts = !confirmIcon ? [contentPart]
+    : confirmIcon.side === 'before' ? [confirmPart, ' ', contentPart]
+    : [contentPart, ' ', confirmPart]
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
@@ -747,14 +751,14 @@ def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String
 whether the editor applied it. Several widgets can be built for the same `link`, e.g. in different
 messages.
 
-* `display` is how the link is displayed (see `EditLinkDisplay`): its main part, and optionally a
+* `display` is how the link is displayed (see `EditLinkDisplay`): its content, and optionally a
   codicon next to it which has the editor ask the user to confirm the edit before applying it. A
   `String` is displayed as text preceded by the codicon.
 * `icon` is the codicon shown while idle: by default, `edit`. It turns into a check once the edit
   has been applied. Codicons are named as at
   https://microsoft.github.io/vscode-codicons/dist/codicon.html; a name which is not a codicon
   renders as nothing.
-* `hoverText` is the text shown on hover over the main part while idle: by default, "Apply edit".
+* `hoverText` is the text shown on hover over the content while idle: by default, "Apply edit".
 -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") : CoreM MessageData := do

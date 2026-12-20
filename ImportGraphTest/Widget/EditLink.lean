@@ -27,16 +27,16 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
 /-! ## Displays, as the widget reads them -/
 
 /--
-info: [{"main": {"text": "a", "hasIcon": true}},
- {"main": "iconOnly"},
- {"main": {"text": "b", "hasIcon": false},
+info: [{"content": {"text": "a", "hasIcon": true}},
+ {"content": "iconOnly"},
+ {"content": {"text": "b", "hasIcon": false},
   "confirmInEditorIcon":
   {"side": "before",
    "icon": "diff",
    "hoverText": "Show the edit before applying it"}}]
 -/
 #guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
-  { main := .text "b" (hasIcon := false), confirmInEditorIcon? := some { side := .before } }]
+  { content := .text "b" (hasIcon := false), confirmInEditorIcon? := some { side := .before } }]
 
 /-! ## What is shown once an edit is applied -/
 
@@ -285,7 +285,7 @@ elab "#edit_link_demo" : command => liftCoreM do
       return WorkspaceEdit.createFile (System.Uri.pathToUri (dir / "stuck.txt")) "stuck\n",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "15. Insert into existing.txt and other.txt, staying here" (reveal := .none),
-    m!"{← link16.widget { main := "16. Insert into new.txt", confirmInEditorIcon? := some {} }} \
+    m!"{← link16.widget { content := "16. Insert into new.txt", confirmInEditorIcon? := some {} }} \
       {← link16.widget (.text "(the same link)" (hasIcon := false))}",
     ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 17\n")
       "17. Append a comment to this file (also a quick fix here)"
