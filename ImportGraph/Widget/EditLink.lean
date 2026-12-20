@@ -256,7 +256,7 @@ def AppliedStatus.hoverText? : AppliedStatus → Option String
   | .applied => "Edit applied"
   | .chosenAsCodeAction false => "Edit applied as a code action"
   | .chosenAsCodeAction true =>
-    "Edit chosen as a code action; it may have been cancelled in the editor"
+    "Edit chosen as a code action; the editor may not have applied it"
 
 /-- If the edit of the link `link` has been applied (see `EditLinkData.applied`), the text to show
 on hover over it. For a widget which has just been mounted: the infoview mounts a message's widgets
