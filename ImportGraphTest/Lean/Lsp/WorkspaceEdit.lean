@@ -219,3 +219,33 @@ info: {"documentChanges":
       documentChanges? :=
         (WorkspaceEdit.insertText "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
     : WorkspaceEdit).withVersion (· == "file:///a.txt") 7 |>.toJsonWithNullVersions
+
+/-! ## Codicons -/
+
+/-- The codicon for each of these edits, in order. -/
+meta def codicons (edits : List WorkspaceEdit) : List (Option String) :=
+  edits.map (·.codicon?)
+
+/--
+info: [some "new-file", some "trash", some "diff-renamed", some "diff-single", some "diff-multiple", some "diff-multiple",
+  none, none]
+-/
+#guard_msgs in #eval codicons [
+  -- Creating a file with its text.
+  .createFile "file:///a.txt" "hello\n",
+  { documentChanges? := some #[.delete { uri := "file:///a.txt" }] },
+  { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] },
+  .insertText "file:///a.txt" ⟨0, 0⟩ "x",
+  .insertText "file:///a.txt" ⟨0, 0⟩ "x" ++ .insertText "file:///b.txt" ⟨0, 0⟩ "y",
+  -- Creating one file and editing another.
+  .createFile "file:///a.txt" "hello\n" ++ .insertText "file:///b.txt" ⟨0, 0⟩ "y",
+  -- Nothing, and a trivial text edit.
+  ∅,
+  .insertText "file:///a.txt" ⟨0, 0⟩ ""]
+
+-- Renaming a file and editing its text under its new name changes one file.
+/-- info: some "diff-single" -/
+#guard_msgs in #eval ({ documentChanges? := some #[
+  .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
+  .edit { textDocument := { uri := "file:///b.txt" }, edits := #[
+    { range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] }] } : WorkspaceEdit).codicon?

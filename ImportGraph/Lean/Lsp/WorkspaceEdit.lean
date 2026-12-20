@@ -245,6 +245,37 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .delete d => files.insert d.uri
     | .edit _ => files
 
+/-- The codicon (see https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
+does to files, if it does anything:
+
+* `new-file` if it only creates files: it may edit their text, but no other text;
+* `trash` if it only deletes files;
+* `diff-renamed` if it only renames files;
+* otherwise, `diff-single` if it changes one file, and `diff-multiple` if it changes several.
+
+A file which `edit` renames counts once, under its new name. Trivial text edits do not count (see
+`Lean.Lsp.TextEdit.isTrivial`). -/
+def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
+  let (created, deleted, renamed) := edit.allDocumentChanges.foldl
+    (init := ((∅ : Std.TreeSet DocumentUri), (∅ : Std.TreeSet DocumentUri),
+      (∅ : Std.TreeSet DocumentUri)))
+    fun (created, deleted, renamed) change => match change with
+      | .create c => (created.insert c.uri, deleted, renamed)
+      | .delete d => (created, deleted.insert d.uri, renamed)
+      | .rename r => (created, deleted, renamed.insert r.newUri)
+      | .edit _ => (created, deleted, renamed)
+  let textEdited := edit.textEditedFiles
+  let files := textEdited.insertMany created |>.insertMany deleted |>.insertMany renamed
+  if files.isEmpty then return none
+  let noTextEdits := textEdited.isEmpty
+  if !created.isEmpty && deleted.isEmpty && renamed.isEmpty && textEdited.all created.contains then
+    return "new-file"
+  if created.isEmpty && renamed.isEmpty && noTextEdits then
+    return "trash"
+  if created.isEmpty && deleted.isEmpty && noTextEdits then
+    return "diff-renamed"
+  return if files.size == 1 then "diff-single" else "diff-multiple"
+
 /-- Gives every unversioned text edit to a document whose URI satisfies `isTarget` the version
 `version`, after moving `changes?` into `documentChanges?` (see `toDocumentChanges`).
 
