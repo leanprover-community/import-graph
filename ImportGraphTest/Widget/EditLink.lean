@@ -90,7 +90,7 @@ meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
   let applied ← IO.mkRef status
   let applying ← IO.mkRef applying
   let cancellation ← CallCancellation.new
-  return { source, label? := none, reveal := .none, baseline? := some baseline,
+  return { source, editorLabel? := none, reveal := .none, baseline? := some baseline,
            notAppliedHint := "", confirmCfg := {}, cancellation, applied, applying }
 
 /-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and is being applied
@@ -248,7 +248,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 16 below).
-  let link16 ← EditLinkData.new (insert newTxt) (label? := "Insert into new.txt")
+  let link16 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
     (confirmCfg := { ifDependsOnDiskText := false })
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "1. Create new.txt",

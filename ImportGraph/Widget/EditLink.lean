@@ -50,7 +50,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
   it. (VS Code shows a preview of the change against the editor's copies of the files.) An edit
   link can instead offer this next to its content, as a codicon of its own
-  (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose.
+  (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose. The widget then asks only
+  about what the preview does not show: that the edit has already been applied (see
+  `Concerns.beyondPreview`).
 * While the edit is being applied from a link, the link cannot apply it again, even from another
   widget showing it (`EditLinkData.applying`).
 
@@ -119,8 +121,9 @@ seeing it. -/
 structure EditLinkData where
   /-- The edit, with what it depends on, or how to compute it. -/
   source : EditSource
-  /-- A label for the edit in the editor's undo stack. -/
-  label? : Option String
+  /-- The label which the editor gives the edit in its menus, windows and dialogs, e.g. in its undo
+  stack, or when it asks the user to confirm the edit. -/
+  editorLabel? : Option String
   /-- What the editor shows once the edit has been applied. -/
   reveal : RevealLocation
   /-- What the files the edit depends on were like when the link was made, if they are to be
@@ -192,8 +195,9 @@ def EditLinkData.whileApplying (link : EditLinkData)
 concerns which the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user
 has not confirmed (`force`), asks the editor to apply it by sending it a `workspace/applyEdit`
 request. If `confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation`
-first, labelled with the link's `label?`. If `cancelTk` is set before the edit is sent, it is not
-sent.
+first, labelled with the link's `editorLabel?`. If the editor is to ask the user to confirm the
+edit, the user is asked only about the concerns which the editor's preview does not show (see
+`Concerns.beyondPreview`). If `cancelTk` is set before the edit is sent, it is not sent.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -207,7 +211,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
   let edit : CheckableWorkspaceEdit := if confirmInEditor then
-      let label := link.label?.getD "Apply edit"
+      let label := link.editorLabel?.getD "Apply edit"
       { edit with toWorkspaceEdit := edit.requireConfirmation label }
     else edit
   match ← precheck caps doc edit link.baseline? (← link.applied.get) with
@@ -215,6 +219,8 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
   | .concerns found =>
     unless force do
       let toConfirm := found.filter link.confirmCfg
+      -- The editor's own confirmation, if it asks for one, shows the rest.
+      let toConfirm := if edit.needsConfirmation then toConfirm.beyondPreview else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     unlessCancelled cancelTk do
@@ -224,7 +230,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
-    let params : Lsp.ApplyWorkspaceEditParams := { label? := link.label?, edit }
+    let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
       "workspace/applyEdit" params.toJsonWithNullVersions
     RequestM.mapTaskCheap response fun
@@ -449,7 +455,7 @@ end EditLinkDisplay.Content
 
 /-- A codicon next to the content of an edit link which applies the edit after the editor has
 asked the user to confirm it, as `Lsp.WorkspaceEdit.requireConfirmation` makes it. (VS Code shows a
-preview of the change.) Its confirmation is labelled with the link's `label?`.
+preview of the change.) Its confirmation is labelled with the link's `editorLabel?`.
 
 If the edit itself already asks the editor to confirm it (see
 `Lsp.WorkspaceEdit.requireConfirmation`), clicking the content does so too, and this codicon adds
@@ -703,7 +709,8 @@ then share it: in particular, once the edit has been applied from one of them, a
 of them asks for confirmation (see `EditLinkData.applied`), and while it is being applied from one
 of them, none of them can apply it (see `EditLinkData.applying`).
 
-* `label?` labels the edit in the editor's undo stack, and in its confirmation (see
+* `editorLabel?` is the label which the editor gives the edit in its menus, windows and dialogs,
+  e.g. in its undo stack, or when it asks the user to confirm the edit (see
   `EditLinkDisplay.ConfirmInEditorIcon`).
 * `notAppliedHint?` is shown if the editor does not apply the edit, and neither the editor nor
   `applyEditViaServer` can say why (see `guessNotAppliedReason?`).
@@ -719,13 +726,16 @@ of them, none of them can apply it (see `EditLinkData.applying`).
     it, the files are not read when the link is made;
   * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
     editor buffer, if there is one, may differ from (see `diskTextDependencies`).
+
+  When the editor asks the user to confirm the edit, it shows the user what the last two would
+  say, so only the first is asked about (see `Concerns.beyondPreview`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `EditLinkData.newLazy` for
 computing the edit when the link is clicked. -/
-def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
+def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
@@ -738,7 +748,7 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (label? : Option String := none)
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
   let applying ← IO.mkRef false
-  return { source := .eager edit, label?, reveal, baseline?, notAppliedHint, confirmCfg,
+  return { source := .eager edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg,
            cancellation, applied, applying }
 
 /-- Offers the edit of `link` as a code action titled `title`, at the syntax `ref`: whenever the
@@ -773,12 +783,12 @@ editor applied it: `EditLinkData.new` followed by `EditLinkData.widget`, whose a
 If `codeAction?` is given, the edit is also offered as a code action (see
 `EditLinkData.codeAction`). -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "edit")
-    (hoverText := "Apply edit") (label? : Option String := none)
+    (hoverText := "Apply edit") (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.new edit label? notAppliedHint? reveal confirmCfg dependsOn
+  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg dependsOn
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText
 
@@ -794,8 +804,9 @@ depends on in it has changed since then (see `Baseline`). Besides the edit, `mkE
 else it depends on there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it
 returns is coerced.
 -/
-def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
+    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
   let baseline? : Option Baseline ←
     if confirmCfg.ifDependenciesChanged then pure <| some { document := ← getFileMap }
@@ -805,7 +816,7 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
   let applying ← IO.mkRef false
-  return { source := .lazy lazy, label?, reveal, baseline?, notAppliedHint, confirmCfg,
+  return { source := .lazy lazy, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg,
            cancellation, applied, applying }
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
@@ -813,11 +824,11 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit) (label? : Optio
 is given, the edit is also offered as a code action, which computes it when chosen (see
 `EditLinkData.codeAction` and `codeActionEdit`). -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
-    (icon := "edit") (hoverText := "Apply edit") (label? : Option String := none)
+    (icon := "edit") (hoverText := "Apply edit") (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.newLazy mkEdit label? notAppliedHint? reveal confirmCfg
+  let link ← EditLinkData.newLazy mkEdit editorLabel? notAppliedHint? reveal confirmCfg
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText
 
