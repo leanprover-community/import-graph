@@ -82,8 +82,7 @@ info: [{"uri": "file:///d/c.txt",
 if `applying`. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
     (applying := false) : IO EditLinkData := do
-  let disk ← FileSnapshot.take (editDependencies edit)
-  let baseline : Baseline := { document := doc.text, disk }
+  let baseline ← Baseline.take doc.text edit
   let applied ← IO.mkRef status
   let applying ← IO.mkRef applying
   return { edit, editorLabel? := none, reveal := .none, baseline? := some baseline,
