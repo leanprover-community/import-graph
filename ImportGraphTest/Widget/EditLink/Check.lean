@@ -20,10 +20,10 @@ meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
 meta def elsewhere : DocumentMeta :=
   docAt "file:///nonexistent/Elsewhere.lean"
 
-/-- info: some "`Check.lean` already exists." -/
+/-- info: `Check.lean` already exists. -/
 #guard_msgs in run_cmd do
   let path ← IO.FS.realPath (← getFileName)
-  logInfo (repr (← existingCreatesReason? (.createFile (System.Uri.pathToUri path) "")))
+  logInfo (existingFilesMessage (← existingCreates (.createFile (System.Uri.pathToUri path) "")))
 
 /-- info: some "The edit was not applied." -/
 #guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
@@ -406,7 +406,8 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
   let baseline ← Baseline.take (FileMap.ofString doc) (edit dir)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
-    | .refuse reason => s!"refused: {reason}"
+    | .unsupported reason => s!"unsupported: {reason}"
+    | .filesAlreadyExist files => s!"files already exist: {existingFilesMessage files}"
     | .concerns found =>
       let toConfirm := found.filter confirmCfg
       let toConfirm := if editorConfirms then toConfirm.notShownInPreview else toConfirm
@@ -470,7 +471,7 @@ info: asks: This edit has already been applied. `old.txt` has changed above line
 #guard_msgs in run_cmd precheckAfter (insertInto "old.txt") (status := .requestedAsCodeAction)
 
 -- Nothing lets an edit overwrite a file.
-/-- info: refused: `new.txt` already exists. -/
+/-- info: files already exist: `new.txt` already exists. -/
 #guard_msgs in run_cmd
   precheckAfter (createIn "new.txt") fun dir =>
     IO.FS.writeFile (dir / "new.txt") "new\n"

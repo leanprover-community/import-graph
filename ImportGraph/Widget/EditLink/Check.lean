@@ -41,11 +41,11 @@ by comparing their URIs with the document's (see `ImportGraph.Lean.Lsp.DocumentU
 
 ## Checks before sending an edit
 
-`precheck` refuses an edit which the editor cannot apply as intended, or which would create a file
-which already exists. Otherwise, it asks the user to confirm an edit if the part of a file which it
-depends on has changed since the link was made (see `Baseline`), or if it depends on text which the
-server read from disk, which an editor buffer, if there is one, may differ from (see
-`diskTextDependencies`).
+`precheck` refuses an edit which the editor cannot apply as intended (`Precheck.unsupported`), or
+which would create a file which already exists (`Precheck.filesAlreadyExist`). Otherwise, it asks
+the user to confirm an edit if the part of a file which it depends on has changed since the link
+was made (see `Baseline`), or if it depends on text which the server read from disk, which an
+editor buffer, if there is one, may differ from (see `diskTextDependencies`).
 
 What an edit depends on in a file (see `EditDependence` and `editDependencies`) is the whole file
 if the edit renames or deletes it. If the edit changes its existing text, it is the text before the
@@ -63,7 +63,7 @@ the user to confirm an edit, the widget does not ask about changes to it (see
 
 A file which the edit creates is not depended on: what creating it needs is that it does not exist
 when the edit is sent, not that it is as it was when the link was made, and `precheck` checks that
-directly (see `existingCreatesReason?`).
+directly (see `existingCreates`).
 
 ## URIs
 
@@ -335,7 +335,7 @@ it was meant to: what `edit.extraDependencies` names, and all of each file which
 either name) or deletes. Files are given by their normalized URIs.
 
 Creating a file depends on nothing: the file must not exist when the edit is sent, whatever it was
-like when the link was made, which `existingCreatesReason?` checks. -/
+like when the link was made, which `existingCreates` checks. -/
 def otherDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
   let dependences := addDependences ∅ edit.extraDependencies
@@ -407,15 +407,17 @@ def otherChanges (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceE
 
 end Baseline
 
-/-- If `edit` would create files without overwriting them (see
-`Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
-refuse it. -/
-def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
-  let existing ← edit.nonOverwritingCreates.toArray.filterMap System.Uri.fileUriToPath?
-    |>.filterM (·.pathExists)
-  if existing.isEmpty then return none
-  let names := (existing.map fileDisplayName).toList.toOxford
-  return s!"{names} already exist{if existing.size == 1 then "s" else ""}."
+/-- The files which `edit` would create without overwriting them (see
+`Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist on disk, which the editor would
+therefore refuse to create. Files without `file://` URIs are left out. -/
+def existingCreates (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.DocumentUri) :=
+  edit.nonOverwritingCreates.toArray.filterM fun uri =>
+    (System.Uri.fileUriToPath? uri).elim (pure false) (·.pathExists)
+
+/-- A sentence saying that the files `files` already exist, for messages. -/
+def existingFilesMessage (files : Array Lsp.DocumentUri) : String :=
+  let names := (files.map uriDisplayName).toList.toOxford
+  s!"{names} already exist{if files.size == 1 then "s" else ""}."
 
 /-- The files on whose text, as the server reads it from disk, `edit` depends, by their normalized
 URIs: those other than the document `doc` on whose existing text `edit` depends (see
@@ -551,8 +553,13 @@ end Concerns
 
 /-- What `precheck` finds about an edit. -/
 inductive Precheck where
-  /-- The edit cannot be sent, because of `reason`; no confirmation overrides it. -/
-  | refuse (reason : String)
+  /-- The edit cannot be sent, since the editor cannot apply it as intended, because of `reason`
+  (see `Lean.Lsp.WorkspaceEdit.unsupportedReason?`). Nothing the user does fixes this. -/
+  | unsupported (reason : String)
+  /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
+  and they already exist (see `existingCreates`). No confirmation overrides this, but removing the
+  files does. -/
+  | filesAlreadyExist (files : Array Lsp.DocumentUri)
   /-- The edit can be sent, and `found` is what the user may be asked to confirm it despite first;
   it may be empty. -/
   | concerns (found : Concerns)
@@ -560,8 +567,9 @@ inductive Precheck where
 
 /-- Checks `edit`, to be sent to an editor with capabilities `caps` from the document `doc`.
 
-The edit is refused if the editor cannot apply it as intended, or if it would create a file without
-overwriting it which already exists. Otherwise, its concerns are
+The edit is refused if the editor cannot apply it as intended (`Precheck.unsupported`), or if it
+would create a file without overwriting it which already exists (`Precheck.filesAlreadyExist`).
+Otherwise, its concerns are
 
 * whether, and how, it has already been applied, as `applied` says,
 * how what it depends on has changed since `baseline?` was taken, if it is given (see
@@ -572,8 +580,9 @@ Which of them the user is asked to confirm the edit despite, and whether the use
 confirmed it, is for the caller to decide. -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
     (baseline? : Option Baseline) (applied : AppliedStatus) : IO Precheck := do
-  if let some reason := edit.unsupportedReason? caps then return .refuse reason
-  if let some reason ← existingCreatesReason? edit.toWorkspaceEdit then return .refuse reason
+  if let some reason := edit.unsupportedReason? caps then return .unsupported reason
+  let existing ← existingCreates edit.toWorkspaceEdit
+  unless existing.isEmpty do return .filesAlreadyExist existing
   let textChanges ← baseline?.elim (pure #[]) (·.textChanges doc edit)
   let otherChanges ← baseline?.elim (pure #[]) (·.otherChanges doc edit)
   let diskTextDependencies := diskTextDependencies doc edit
@@ -581,7 +590,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
 does not say (VS Code never does), and `edit` creates no file which now exists (see
-`existingCreatesReason?`). Returns `none` if there is no good guess.
+`existingCreates`). Returns `none` if there is no good guess.
 
 * If `edit` needs confirmation, the editor asked the user to confirm it, e.g. in a preview, and
   did not apply it: whether the user declined it or applied none of its changes, no more can be
