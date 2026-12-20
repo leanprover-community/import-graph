@@ -98,11 +98,11 @@ meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData :=
   linkFrom (.eager edit) status progress
 
-/-- Prints the edit which the code action of `link` gives, or why it gives none. -/
-meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
+/-- Logs the edit which the code action of `link` gives, or why it gives none. -/
+meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
   match ← codeActionEdit vscodeCaps doc link "Title" with
-  | .ok edit => IO.println edit.toJsonWithNullVersions
-  | .error reason => IO.println reason
+  | .ok edit => logInfo (toString edit.toJsonWithNullVersions)
+  | .error reason => logInfo reason
 
 -- An edit to the current document is given its version.
 /--
@@ -113,7 +113,7 @@ info: {"documentChanges":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
      "newText": "x"}]}]}
 -/
-#guard_msgs in #eval do printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x"))
+#guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x"))
 
 -- An edit which needs confirmation asks for it in the editor, with the reason.
 /--
@@ -130,24 +130,24 @@ info: {"documentChanges":
    "label": "Title",
    "description": "This edit has already been applied."}}}
 -/
-#guard_msgs in #eval do
-  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
 
 -- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/
-#guard_msgs in #eval do
-  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .applying))
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .applying))
 
 /-- info: This edit is already being handled in the editor preview. -/
-#guard_msgs in #eval do
-  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
 
 -- An edit to the text of another file cannot be a code action yet.
 /--
 info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
 -/
-#guard_msgs in #eval do
-  printCodeActionEdit (← linkTo (.insertText "file:///d/a.txt" ⟨0, 0⟩ "x"))
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkTo (.insertText "file:///d/a.txt" ⟨0, 0⟩ "x"))
 
 -- A lazy edit is computed when the code action is chosen, and checked as an eager one is.
 /--
