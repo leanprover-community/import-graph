@@ -42,7 +42,9 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
 * `Lsp.WorkspaceEdit.requireConfirmation` asks the editor to show the user the edit before applying
   it. (VS Code shows a preview of the change against the editor's copies of the files.) An edit
   link can instead offer this next to its content, as a codicon of its own
-  (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose.
+  (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose. The widget then asks only
+  about what the preview does not show: that the edit has already been applied (see
+  `Concerns.beyondPreview`).
 * While the edit is being applied from a link, the link cannot apply it again, even from another
   widget showing it (`EditLinkData.applying`).
 
@@ -160,7 +162,9 @@ def EditLinkData.whileApplying (link : EditLinkData)
 the link asks the user to confirm it despite (`EditLinkData.confirmCfg`) and the user has not
 confirmed (`p.force`), asks the editor to apply it by sending it a `workspace/applyEdit` request. If
 `p.confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation` first,
-labelled with the link's `label?`. While the edit is being applied from the link, by this call or
+labelled with the link's `label?`. If the editor is to ask the user to confirm the edit, the user is
+asked only about the concerns which the editor's preview does not show (see
+`Concerns.beyondPreview`). While the edit is being applied from the link, by this call or
 another, it is not sent (see `EditLinkData.whileApplying`).
 
 Edits to the text of the current document are given its current version (see
@@ -184,6 +188,8 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   | .concerns found =>
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
+      -- The editor's own confirmation, if it asks for one, shows the rest.
+      let toConfirm := if edit.needsConfirmation then toConfirm.beyondPreview else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Update the version of the current document just in case there's a race and the version
@@ -484,6 +490,9 @@ of them, none of them can apply it (see `EditLinkData.applying`).
     it, the files are not read when the link is made;
   * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
     editor buffer, if there is one, may differ from (see `diskTextDependencies`).
+
+  When the editor asks the user to confirm the edit, it shows the user what the last two would
+  say, so only the first is asked about (see `Concerns.beyondPreview`).
 * `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
   below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
 
