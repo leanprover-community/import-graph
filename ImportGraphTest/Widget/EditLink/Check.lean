@@ -25,7 +25,7 @@ meta def elsewhere : DocumentMeta :=
   let path ← IO.FS.realPath (← getFileName)
   logInfo (repr (← existingCreatesReason? (.createFile (System.Uri.pathToUri path) "")))
 
-/-- info: some "The edit was cancelled." -/
+/-- info: some "The edit was not applied." -/
 #guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
 
 /-- info: none -/

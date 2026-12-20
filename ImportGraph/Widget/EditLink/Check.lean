@@ -587,13 +587,15 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
 does not say (VS Code never does), and `edit` creates no file which now exists (see
 `existingCreatesReason?`). Returns `none` if there is no good guess.
 
-* If `edit` needs confirmation, the user cancelled it.
+* If `edit` needs confirmation, the editor asked the user to confirm it, e.g. in a preview, and
+  did not apply it: whether the user declined it or applied none of its changes, no more can be
+  said than that it was not applied.
 * Otherwise, if `edit` changes the text of `doc`, then `doc` changed in the editor while the edit
   was being sent, so that the edit's version of it (see `Lsp.WorkspaceEdit.withVersion`) was out of
   date. -/
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
-  if edit.needsConfirmation then some "The edit was cancelled."
+  if edit.needsConfirmation then some "The edit was not applied."
   else if edit.modifiedFiles.any (·.normEq doc.uri) then
     some s!"{documentDisplayName doc} changed in the editor while the edit was being applied."
   else none
