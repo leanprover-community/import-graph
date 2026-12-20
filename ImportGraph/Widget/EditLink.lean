@@ -44,8 +44,8 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   link can instead offer this next to its content, as a codicon of its own
   (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose. The widget then asks only
   about what the preview does not show (see `Concerns.notShownInPreview`).
-* While the edit is being applied from a link, the link cannot apply it again, even from another
-  widget showing it (`EditLinkData.applying`).
+* While the edit is being applied from a link, or handled in the editor preview, the link cannot
+  apply it again, even from another widget showing it (`EditLinkData.progress`).
 
 VS Code never says why it did not apply an edit, so `applyEditViaServer` guesses the reason from
 the edit itself; see `guessNotAppliedReason?`.
@@ -83,6 +83,26 @@ def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   | some loc => opened.push { uri := loc.uri, selection? := loc.range }
   | none => if opened.isEmpty then #[] else opened.push { uri := doc.uri }
 
+/-- What is under way with an edit link's edit, from when the link is clicked until the outcome is
+known. -/
+inductive EditProgress where
+  /-- Nothing. -/
+  | idle
+  /-- The edit is being applied: it is being checked, or has been sent to the editor, which applies
+  it without asking the user. -/
+  | applying
+  /-- The edit has been sent to the editor, which is handling it in its preview, where the user
+  confirms or discards it. The editor may leave it there for as long as the user does neither, e.g.
+  if the user closes the preview. -/
+  | inEditorPreview
+  deriving Inhabited, BEq, Repr
+
+/-- Why the edit cannot be applied again while `progress` is under way, unless it is idle. -/
+def EditProgress.busyReason? : EditProgress → Option String
+  | .idle => none
+  | .applying => "This edit is already being applied."
+  | .inEditorPreview => "This edit is already being handled in the editor preview."
+
 /-- What the server knows about an edit link. The widget refers to it with a `WithRpcRef`, without
 seeing it. -/
 structure EditLinkData where
@@ -104,10 +124,9 @@ structure EditLinkData where
   confirmCfg : ConfirmConfig
   /-- Whether the edit has been applied from this link, by any widget showing it. -/
   applied : IO.Ref Bool
-  /-- Whether the edit is being applied from this link, by any widget showing it: from when the link
-  is clicked until the outcome is known, e.g. while the editor asks the user to confirm the edit.
-  While it is, `applyEditViaServer` does not apply it again (see `EditLinkData.whileApplying`). -/
-  applying : IO.Ref Bool
+  /-- What is under way with the edit from this link, by any widget showing it. While anything is,
+  `applyEditViaServer` does not apply it again (see `EditLinkData.whileApplying`). -/
+  progress : IO.Ref EditProgress
   deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
@@ -143,14 +162,17 @@ structure ApplyEditParams where
   confirmInEditor : Bool := false
   deriving RpcEncodable
 
-/-- Runs `k`, which applies the edit of `link`, unless the edit is already being applied from
-`link`, and records that it is being applied until the outcome of `k` is known (see
-`EditLinkData.applying`). -/
+/-- Runs `k`, which applies the edit of `link`, unless something is already under way with the
+edit from `link`, and records that it is being applied until the outcome of `k` is known (see
+`EditLinkData.progress`). `k` records when it hands the edit to the editor preview. -/
 def EditLinkData.whileApplying (link : EditLinkData)
     (k : RequestM (RequestTask ApplyEditOutcome)) : RequestM (RequestTask ApplyEditOutcome) := do
-  unless ← link.applying.modifyGet (fun applying => (!applying, true)) do
-    return ServerTask.pure <| .ok (.notApplied "This edit is already being applied.")
-  let release : BaseIO Unit := link.applying.set false
+  let busyReason? ← link.progress.modifyGet fun
+    | .idle => (none, .applying)
+    | progress => (progress.busyReason?, progress)
+  if let some reason := busyReason? then
+    return ServerTask.pure <| .ok (.notApplied reason)
+  let release : BaseIO Unit := link.progress.set .idle
   let task ← try k catch e => release; throw e
   RequestM.mapTaskCheap task fun outcome => do
     release
@@ -199,6 +221,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
+    if edit.needsConfirmation then link.progress.set .inEditorPreview
     let response ← RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
       "workspace/applyEdit" params.toJsonWithNullVersions
     RequestM.mapTaskCheap response fun
@@ -365,6 +388,7 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
   const looks = {
     idle:        { iconName: icon, title: hoverText },
     pending:     { iconName: spinner, title: 'Applying edit...' },
+    inEditorPreview: { iconName: spinner, title: 'Edit is being handled in the editor preview...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
     notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
@@ -378,8 +402,7 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
   const rs = useRpcSession()
   // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
   // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
-  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same. It may
-  // say what to show on hover instead (`title`).
+  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which declining to confirm returns to.
   const lastApplied = React.useRef(null)
@@ -401,10 +424,9 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
   }, [rs, link])
 
   const apply = async (force, confirmInEditor) => {
-    // The editor may leave the edit waiting for the user to confirm it, e.g. in a preview.
-    setState(confirmInEditor || editAsksEditor
-      ? { kind: 'pending', title: 'Edit is being confirmed in the editor preview...' }
-      : { kind: 'pending' })
+    // If the editor asks the user to confirm the edit, in its preview, it may leave the edit there
+    // for as long as the user takes, so the wait is shown as that.
+    setState({ kind: confirmInEditor || editAsksEditor ? 'inEditorPreview' : 'pending' })
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
@@ -425,16 +447,15 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
     } else setState({ ...outcome, confirmInEditor })
   }
 
-  const { iconName, color } = looks[state.kind]
-  const title = state.title ?? looks[state.kind].title
+  const { iconName, title, color } = looks[state.kind]
   const codicon = name => 'font-codicon codicon codicon-' + name
   // The color of a warning or an error, which only codicons and the response's text take.
   const tone = color ? { color } : undefined
-  // A part of the link. While pending, no part can be clicked. Otherwise, clicking applies the
-  // edit; the link stays clickable once applied, since the server then asks for confirmation to
-  // apply it again.
-  const pending = state.kind === 'pending'
-  const part = (confirmInEditor, partTitle, className, style, ...children) => pending
+  // A part of the link. While the edit is being applied, or handled in the editor preview, no part
+  // can be clicked. Otherwise, clicking applies the edit; the link stays clickable once applied,
+  // since the server then asks for confirmation to apply it again.
+  const busy = state.kind === 'pending' || state.kind === 'inEditorPreview'
+  const part = (confirmInEditor, partTitle, className, style, ...children) => busy
     ? h('span', { title, className, style }, ...children)
     : h('a', { onClick: () => void apply(false, confirmInEditor), title: partTitle,
         className: 'link pointer dim ' + className, style }, ...children)
@@ -480,7 +501,7 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 /-- The data of an edit link for `edit`, for one or more widgets (see `EditLinkData.widget`), which
 then share it: in particular, once the edit has been applied from one of them, applying it from any
 of them asks for confirmation (see `EditLinkData.applied`), and while it is being applied from one
-of them, none of them can apply it (see `EditLinkData.applying`).
+of them, or handled in the editor preview, none of them can apply it (see `EditLinkData.progress`).
 
 * `editorLabel?` is the label which the editor gives the edit in its menus, windows and dialogs,
   e.g. in its undo stack, or when it asks the user to confirm the edit (see
@@ -518,8 +539,8 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
-  let applying ← IO.mkRef false
-  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, applied, applying }
+  let progress ← IO.mkRef .idle
+  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, applied, progress }
 
 /-- Builds a `MessageData` widget which applies the edit of `link` when clicked, and then shows
 whether the editor applied it. Several widgets can be built for the same `link`, e.g. in different
