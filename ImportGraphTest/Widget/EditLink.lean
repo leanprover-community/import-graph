@@ -80,23 +80,23 @@ info: [{"uri": "file:///d/c.txt",
 /-! ## Code actions -/
 
 /-- A link to the edit from `source`, made from `doc`, whose edit has been applied as `status` says,
-and is being applied if `applying`. -/
+and with which `progress` is under way. -/
 meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
-    (applying := false) : IO EditLinkData := do
+    (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline : Baseline ← match source with
     | .eager edit => Baseline.take doc.text edit
     | .lazy _ => pure { document := doc.text }
   let applied ← IO.mkRef status
-  let applying ← IO.mkRef applying
+  let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
   return { source, editorLabel? := none, reveal := .none, baseline? := some baseline,
-           notAppliedHint := "", confirmCfg := {}, cancellation, applied, applying }
+           notAppliedHint := "", confirmCfg := {}, cancellation, applied, progress }
 
-/-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and is being applied
-if `applying`. -/
+/-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and with which
+`progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
-    (applying := false) : IO EditLinkData :=
-  linkFrom (.eager edit) status applying
+    (progress : EditProgress := .idle) : IO EditLinkData :=
+  linkFrom (.eager edit) status progress
 
 /-- Prints the edit which the code action of `link` gives, or why it gives none. -/
 meta def printCodeActionEdit (link : EditLinkData) : IO Unit := do
@@ -133,10 +133,14 @@ info: {"documentChanges":
 #guard_msgs in #eval do
   printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
 
--- An edit which is being applied from its link gives no code action edit.
+-- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/
 #guard_msgs in #eval do
-  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (applying := true))
+  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .applying))
+
+/-- info: This edit is already being handled in the editor preview. -/
+#guard_msgs in #eval do
+  printCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
 
 -- An edit to the text of another file cannot be a code action yet.
 /--
