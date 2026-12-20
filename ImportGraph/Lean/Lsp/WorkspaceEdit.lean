@@ -59,11 +59,16 @@ def DocumentChange.annotateWith (id : String) : DocumentChange → DocumentChang
   | .delete d => .delete { d with annotationId? := id }
   | .edit e => .edit { e with edits := e.edits.map ({ · with annotationId? := id }) }
 
+/-- Whether `e` does not change anything. -/
+def TextEdit.isTrivial (e : TextEdit) : Bool :=
+  e.newText.isEmpty && e.range.start == e.range.end
+
 namespace WorkspaceEdit
 
 /-- A workspace edit which creates the file at `uri` with contents `content`.
 
-Note that if the file already exists, the edit will be refused. -/
+Note that if the file already exists, the result depends on the editor (e.g. VS code refuses the
+creation, but neovim overwrites the file.). -/
 def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit where
   documentChanges? := some #[
     .create { uri },
@@ -102,7 +107,8 @@ def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
-/-- Annotates every change in `edit` with the change annotation `id`. Overwrites any existing annotations of the changes.
+/-- Annotates every change in `edit` with the change annotation `id`. Overwrites any existing
+annotations of the changes.
 
 Moves `changes?` into `documentChanges?` if necessary first (see
 `migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
@@ -114,7 +120,7 @@ def annotateWith (id : String) (annotation : ChangeAnnotation) (edit : Workspace
     changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id annotation }
 
 /-- The annotation ID used by `requireConfirmation`. -/
-def ImportGraph.confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
+def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 
 /-- Marks every change in `edit` as needing editor preview confirmation by the user before it is
 applied, with the given `label` and `description?`. See `annotateWith`.
@@ -123,12 +129,12 @@ An editor which does not support change annotations may apply the edit without a
 `unsupportedReason?`. -/
 @[inline] def requireConfirmation (edit : WorkspaceEdit) (label : String)
     (description? : Option String := none) : WorkspaceEdit :=
-  edit.annotateWith ImportGraph.confirmationAnnotationId
+  edit.annotateWith confirmationAnnotationId
     { label, needsConfirmation := true, description? }
 
 /-- Serializes `edit`, writing `"version": null` into every `textDocument` which has no version.
 
-TODO: This should be removed once
+TODO: This and its related functions should be removed without deprecation once
 [lean4#17154](https://github.com/leanprover/lean4/pull/17154) propagates to `ImportGraph`, as it
 will be unnecessary. -/
 def _toJsonWithNullVersions (edit : WorkspaceEdit) : Json := Id.run do
@@ -175,10 +181,9 @@ def nonOverwritingCreates (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
         files.insert c.uri
     | _ => files
 
-/-- The files which `edit` touches: every file it names. These are the files of its
-`TextDocumentEdit`s, even if all their text edits are trivial (see `Lean.Lsp.TextEdit.isTrivial`),
-since a versioned one still names a version of its file; the files it creates or deletes; and both
-the old and new names of every file it renames. -/
+/-- The files touched in any way by `edit`. Note that this does not check that the edits are
+nontrivial (i.e. trivial edits still count as "touching" the file). For renames, this includes both
+the old and new files. -/
 def touchedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .edit e => files.insert e.textDocument.uri
@@ -186,27 +191,29 @@ def touchedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .rename r => (files.insert r.oldUri).insert r.newUri
     | .delete d => files.insert d.uri
 
-/-- The files which `edit` creates, with or without overwriting them. -/
+/-- The files which `edit` attempts to create. -/
 def createdFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .create c => files.insert c.uri
     | _ => files
 
-/-- The files which `edit` deletes. -/
+/-- The files which `edit` attempts to delete. -/
 def deletedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .delete d => files.insert d.uri
     | _ => files
 
-/-- The new names of the files which `edit` renames. -/
+/-- The new names of the files renamed by `edit`. -/
 def renameTargets (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .rename r => files.insert r.newUri
     | _ => files
 
-/-- Whether `e` changes nothing: it inserts nothing, and replaces nothing. -/
-def _root_.Lean.Lsp.TextEdit.isTrivial (e : TextEdit) : Bool :=
-  e.newText.isEmpty && e.range.start == e.range.end
+/-- The old names of the files renamed by `edit`. -/
+def renamedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+  edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
+    | .rename r => files.insert r.oldUri
+    | _ => files
 
 /-- The nontrivial text edits of `edit`, each with the URI of the file it edits. -/
 def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
@@ -214,19 +221,17 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
     | .edit e => e.edits.filterMap fun te => if te.isTrivial then none else (e.textDocument.uri, te)
     | _ => #[]
 
-/-- The files whose text `edit` changes: those with a nontrivial text edit (see
-`Lean.Lsp.TextEdit.isTrivial`), including files which it creates or renames other files to. -/
-def modifiedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+/-- The files modified by `edit` via an actual (nontrivial) `TextEdit`. File creations, deletions,
+and renames per se are not counted. -/
+def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
 
-/-- The start of the topmost change which `edit` makes to the first file it changes, if any: the
-start of the file if `edit` creates it or renames a file to it, and otherwise the topmost start of
-its nontrivial text edits to it. Deleting a file does not count as changing it.
+/-- The start of the topmost change made by `edit` to the first file it changes. (File deletions
+are ignored.)
 
-This is where the change starts in the file as it is after `edit`, since a change starting at or
-below a position does not move it. This assumes that the positions of all the text edits to a file
-refer to its text before `edit`, as they do if they are in a single `TextDocumentEdit`, as LSP
-intends. -/
+Note that this is intended to produce a location that is still meaningful to jump to
+after the edit has been applied despite being computed from pre-edit locations, since nothing is
+expected to have changed before the first edit (barring unsaved changes in the editor). -/
 def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
   let changes := edit.allDocumentChanges
   let uri ← changes.findSome? fun
@@ -267,7 +272,7 @@ def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
   let created := edit.createdFiles
   let deleted := edit.deletedFiles
   let renamed := edit.renameTargets
-  let modified := edit.modifiedFiles
+  let modified := edit.textEditedFiles
   let files := modified.insertMany created |>.insertMany deleted |>.insertMany renamed
   if files.isEmpty then return none
   if !created.isEmpty && deleted.isEmpty && renamed.isEmpty && modified.all created.contains then
@@ -306,4 +311,4 @@ TODO: remove along with `WorkspaceEdit._toJsonWithNullVersions`. -/
 def ApplyWorkspaceEditParams._toJsonWithNullVersions (p : ApplyWorkspaceEditParams) : Json :=
   (toJson p).setObjVal! "edit" p.edit._toJsonWithNullVersions
 
-end Lean.Lsp
+end ImportGraph.Lean.Lsp

@@ -188,7 +188,7 @@ from the link, e.g. from another widget showing it, the edit is not sent again (
 `EditLinkData.claimFor`).
 
 Edits to the text of the current document are given its current version (see
-`ImportGraph.Lean.Lsp.WorkspaceEdit.fillMissingVersion`), so that they are not applied if it has
+`Lsp.WorkspaceEdit.fillMissingVersion`), so that they are not applied if it has
 changed since. If the editor applies the edit, the outcome lists the documents to show (see
 `documentsToShow`). If it does not, the edit was refused if it would create a file which now exists
 (see `existingCreates`).

@@ -4,6 +4,7 @@ public meta import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Elab.Command
 
 open Lean Lsp
+open ImportGraph ImportGraph.Lean.Lsp
 
 /-! ## Serialization -/
 

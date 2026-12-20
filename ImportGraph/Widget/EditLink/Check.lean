@@ -24,7 +24,7 @@ them.) So the current document and the other files an edit touches are checked d
 * The current document is checked by its text: the text the edit was computed against, kept when
   the link was made (see `Baseline`), against the server's copy when the link is clicked. Edits to
   it also carry its version, so that the editor refuses them if it has changed by the time they
-  arrive (see `Lean.Lsp.WorkspaceEdit.fillMissingVersions`).
+  arrive (see `Lsp.WorkspaceEdit.fillMissingVersions`).
 * Other files are checked on disk. If one is open in an editor buffer, the server cannot see the
   buffer, but the editor applies an edit to the buffer's text. If that has unsaved changes, an edit
   which depends on the file's text may then land elsewhere than meant, since its positions were
@@ -37,7 +37,7 @@ them.) So the current document and the other files an edit touches are checked d
   current document is open in the editor, so its changes are where the user sees them.
 
 Which of the files an edit touches is the current document is decided when the link is clicked,
-by comparing their URIs with the document's (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`).
+by comparing their URIs with the document's (see `Lsp.DocumentUri.normEq`).
 
 ## Checks before sending an edit
 
@@ -69,8 +69,8 @@ directly (see `existingCreates`).
 
 A file can be named by URIs which escape its path differently: the editor spells the current
 document's URI its own way, while a metaprogram typically builds an edit's URIs with
-`System.Uri.pathToUri`. So URIs are normalized (see `ImportGraph.Lean.Lsp.DocumentUri.normalize`)
-before they are compared (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`) or used as keys, as by
+`System.Uri.pathToUri`. So URIs are normalized (see `Lsp.DocumentUri.normalize`)
+before they are compared (see `Lsp.DocumentUri.normEq`) or used as keys, as by
 `editDependencies` and `diskTextDependencies`. The edit sent to the editor keeps the URIs it was
 given.
 
@@ -416,7 +416,7 @@ def otherChanges (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceE
 end Baseline
 
 /-- The files which `edit` would create without overwriting them (see
-`Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist on disk, which the editor would
+`Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist on disk, which the editor would
 therefore refuse to create. Files without `file://` URIs are left out. -/
 def existingCreates (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.DocumentUri) :=
   edit.nonOverwritingCreates.toArray.filterM fun uri =>
@@ -544,7 +544,7 @@ end Concerns
 /-- What `precheck` finds about an edit. -/
 inductive Precheck where
   /-- The edit cannot be sent, since the editor cannot apply it as intended, because of `reason`
-  (see `Lean.Lsp.WorkspaceEdit.unsupportedReason?`). Nothing the user does fixes this. -/
+  (see `Lsp.WorkspaceEdit.unsupportedReason?`). Nothing the user does fixes this. -/
   | unsupported (reason : String)
   /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
   and they already exist (see `existingCreates`). No confirmation overrides this, but removing the
