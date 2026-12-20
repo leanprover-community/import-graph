@@ -242,7 +242,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     -- changes between clicking and applying.
     let edit := edit.withVersion (·.normEq doc.uri) doc.version
     -- Determine which files are left unsaved
-    let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
+    let others := edit.modifiedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.

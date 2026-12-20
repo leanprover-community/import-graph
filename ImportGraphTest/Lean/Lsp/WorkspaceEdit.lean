@@ -148,7 +148,7 @@ public meta def mixedEdit : WorkspaceEdit :=
 /--
 info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList ["file:///a.txt", "file:///c.txt"])
 -/
-#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
+#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.modifiedFiles)
 
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
@@ -156,6 +156,16 @@ info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList
       .create { uri := "file:///a.txt" },
       .rename { oldUri := "file:///b.txt", newUri := "file:///c.txt" },
       .delete { uri := "file:///d.txt" }] } : WorkspaceEdit).resourceOperationFiles
+
+/--
+info: (Std.TreeSet.ofList ["file:///d.txt"], Std.TreeSet.ofList ["file:///c.txt"])
+-/
+#guard_msgs in #eval
+  let edit : WorkspaceEdit := { documentChanges? := some #[
+      .create { uri := "file:///a.txt" },
+      .rename { oldUri := "file:///b.txt", newUri := "file:///c.txt" },
+      .delete { uri := "file:///d.txt" }] }
+  (edit.deletedFiles, edit.renameTargets)
 
 -- The topmost change to the first file changed: deleting a file does not change it, and trivial
 -- edits are not changes.
