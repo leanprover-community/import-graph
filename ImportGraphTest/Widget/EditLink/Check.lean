@@ -34,13 +34,14 @@ meta def elsewhere : DocumentMeta :=
 -- An edit to the text of the current document which was not applied was out of date.
 /-- info: some "`Elsewhere.lean` changed in the editor while the edit was being applied." -/
 #guard_msgs in #eval
-  guessNotAppliedReason? elsewhere (.insertText "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
+  guessNotAppliedReason? elsewhere
+    (.insertTextAt "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
 
 -- A document without a `file://` URI is recognized by its URI.
 /-- info: some "`untitled:Untitled-1` changed in the editor while the edit was being applied." -/
 #guard_msgs in #eval
   guessNotAppliedReason? (docAt "untitled:Untitled-1")
-    (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
+    (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x")
 
 /-! ## Files whose unsaved changes cannot be seen
 
@@ -48,7 +49,7 @@ One case for each case of `diskTextDependencies`'s documentation, in order. -/
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
-  .insertText uri ⟨line, 0⟩ "inserted\n"
+  .insertTextAt uri ⟨line, 0⟩ "inserted\n"
 
 /-- An edit creating the file at `uri` with options `options`. -/
 meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : WorkspaceEdit :=
@@ -159,7 +160,7 @@ meta def replaceFirstLine (file : String) (dir : System.FilePath) : WorkspaceEdi
 
 /-- An edit inserting a line at the start of `file` in `dir`. -/
 meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
-  .insertText (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
+  .insertTextAt (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
 
 /-- info: #[] -/
 #guard_msgs in run_cmd changeReasons (replaceFirstLine "old.txt")
@@ -276,7 +277,7 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 -- Files without `file://` URIs are not in the snapshot.
 /-- info: #[] -/
 #guard_msgs in
-run_cmd changeReasons (fun _ => .insertText "untitled:Untitled-1" ⟨0, 0⟩ "")
+run_cmd changeReasons (fun _ => .insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "")
 
 -- The current document is checked by its text: here, it has no file.
 /-- info: #[] -/

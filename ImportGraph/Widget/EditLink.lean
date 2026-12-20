@@ -188,8 +188,8 @@ from the link, e.g. from another widget showing it, the edit is not sent again (
 `EditLinkData.claimFor`).
 
 Edits to the text of the current document are given its current version (see
-`ImportGraph.Lean.Lsp.WorkspaceEdit.updateVersion`), so that they are not applied if it has changed
-since. If the editor applies the edit, the outcome lists the documents to show (see
+`ImportGraph.Lean.Lsp.WorkspaceEdit.fillMissingVersion`), so that they are not applied if it has
+changed since. If the editor applies the edit, the outcome lists the documents to show (see
 `documentsToShow`). If it does not, the edit was refused if it would create a file which now exists
 (see `existingCreates`).
 Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
@@ -214,9 +214,9 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       let toConfirm := if edit.needsConfirmation then toConfirm.notShownInPreview else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
-    -- Give edits to the current document the version which was just checked, so that the editor
-    -- refuses them if the document changes before they arrive.
-    let edit := edit.updateVersion doc
+    -- Attach the version of the document we just checked, so that the editor
+    -- refuses the edits to it if the document changes before the edits are applied.
+    let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
     let others := edit.modifiedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
@@ -227,7 +227,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     let release : BaseIO Unit := link.progress.set .idle
     let response ← try
         RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
-          "workspace/applyEdit" params.toJsonWithNullVersions
+          "workspace/applyEdit" params._toJsonWithNullVersions
       catch e => release; throw e
     RequestM.mapTaskCheap response fun response => do
       release
@@ -546,7 +546,7 @@ of them, or handled in the editor preview, none of them can apply it (see `EditL
 * `extraDependencies` is what else the edit depends on, besides what it changes, e.g. the
   declaration below an insertion (see `CheckableWorkspaceEdit.extraDependencies`).
 
-See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
+See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertTextAt` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
@@ -596,7 +596,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
+  let link ←
+    EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
   link.widget display icon hoverText
 
 end ImportGraph.Widget

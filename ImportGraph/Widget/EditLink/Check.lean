@@ -24,7 +24,7 @@ them.) So the current document and the other files an edit touches are checked d
 * The current document is checked by its text: the text the edit was computed against, kept when
   the link was made (see `Baseline`), against the server's copy when the link is clicked. Edits to
   it also carry its version, so that the editor refuses them if it has changed by the time they
-  arrive (see `Lean.Lsp.WorkspaceEdit.withVersions`).
+  arrive (see `Lean.Lsp.WorkspaceEdit.fillMissingVersions`).
 * Other files are checked on disk. If one is open in an editor buffer, the server cannot see the
   buffer, but the editor applies an edit to the buffer's text. If that has unsaved changes, an edit
   which depends on the file's text may then land elsewhere than meant, since its positions were
@@ -87,14 +87,12 @@ open ImportGraph Lean Server Lean.Internal.ErrorUtils
 
 public section
 
-/-- Gives each unversioned text edit to the document `doc` its current version, `doc.version`,
-whatever spelling of its URI the edit uses (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`), and
-leaves the edits to other documents unversioned (see `Lean.Lsp.WorkspaceEdit.withVersions`). An
-editor which checks versions then refuses the edits to `doc` if it has changed since `doc` was
-read. -/
-def ImportGraph.Lean.Lsp.WorkspaceEdit.updateVersion (edit : Lean.Lsp.WorkspaceEdit)
+/--
+Updates the `TextEdit`s for `doc` in `edit` that don't have a version to the version of `doc`.
+-/
+def ImportGraph.Lean.Lsp.WorkspaceEdit.fillMissingVersion (edit : Lean.Lsp.WorkspaceEdit)
     (doc : DocumentMeta) : Lean.Lsp.WorkspaceEdit :=
-  edit.withVersions fun uri => if uri.normEq doc.uri then some doc.version else none
+  edit.fillMissingVersions fun uri => if uri.normEq doc.uri then some doc.version else none
 
 namespace ImportGraph.Widget
 
@@ -324,7 +322,8 @@ positions of all the text edits to a file refer to its text before `edit`. LSP d
 the positions of a later `TextDocumentEdit` to the same file refer to. -/
 def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri EditDependence :=
   let (dependences, _) := edit.allDocumentChanges.foldl
-    (init := ((∅ : Std.TreeMap Lsp.DocumentUri EditDependence), (∅ : Std.TreeSet Lsp.DocumentUri)))
+    (init :=
+      ((∅ : Std.TreeMap Lsp.DocumentUri EditDependence), (∅ : Std.TreeSet Lsp.DocumentUri)))
     fun (dependences, created) change =>
       match change with
       | .edit e =>
@@ -587,8 +586,8 @@ does not say (VS Code never does), and `edit` creates no file which now exists (
   did not apply it: whether the user declined it or applied none of its changes, no more can be
   said than that it was not applied.
 * Otherwise, if `edit` changes the text of `doc`, then `doc` changed in the editor while the edit
-  was being sent, so that the edit's version of it (see `Lsp.WorkspaceEdit.withVersions`) was out of
-  date. -/
+  was being sent, so that the edit's version of it (see `Lsp.WorkspaceEdit.fillMissingVersions`) was
+  out of date. -/
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
   if edit.needsConfirmation then some "The edit was not applied."

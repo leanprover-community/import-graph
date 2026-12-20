@@ -15,11 +15,13 @@ public import Std.Data.TreeSet
 The functionality provided here is suitable for upstreaming to core, if desired.
 -/
 
-open Lean
+open Lean Lsp
 
 public section
 
-namespace Lean.Lsp
+namespace ImportGraph.Lean.Lsp
+
+open ImportGraph
 
 /-- The response received from a `workspace/applyEdit` request, i.e. the result of attempting to
 apply it.
@@ -74,7 +76,7 @@ def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit wher
 
 Note that `pos` will be interpreted in terms of the contents of the file in the editor's buffer at
 the time the edit is applied, which may differ from its contents on disk if unsaved. -/
-def insertTextAt (uri : DocumentUri) (pos : Position) (text : String) : WorkspaceEdit where
+def insertTextAt (uri : DocumentUri) (pos : Lsp.Position) (text : String) : WorkspaceEdit where
   documentChanges? := some #[
     .edit {
       textDocument := { uri }
@@ -96,44 +98,40 @@ def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
       changes? := none
       documentChanges? := some documentChanges }
 
-/-- All the changes of `edit`, as `DocumentChange`s: its `documentChanges?`, followed by its
-`changes?` as unversioned `TextDocumentEdit`s (see `toDocumentChanges`). The queries below read an
-edit through this, so that each handles one way of writing a change, not two. -/
+/-- All the changes of `edit` as `DocumentChange`s (migrating `changes?` first). -/
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
-/-- Annotates every change in `edit` with the change annotation `id`, which is given the `label`,
-`needsConfirmation` flag and `description?`. Overwrites any existing annotations of the changes.
+/-- Annotates every change in `edit` with the change annotation `id`. Overwrites any existing annotations of the changes.
 
-Moves `changes?` into `documentChanges?` if necessary first (see `toDocumentChanges`), since
-annotations of edits in `changes?` may be ignored. -/
-def annotateWith (id : String) (edit : WorkspaceEdit) (label : String)
-    (needsConfirmation := false)
-    (description? : Option String := none) : WorkspaceEdit :=
+Moves `changes?` into `documentChanges?` if necessary first (see
+`migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
+def annotateWith (id : String) (annotation : ChangeAnnotation) (edit : WorkspaceEdit)
+    : WorkspaceEdit :=
   let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
-    changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id
-      { label, needsConfirmation, description? } }
+    changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id annotation }
 
 /-- The annotation ID used by `requireConfirmation`. -/
-def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
+def ImportGraph.confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 
-/-- Marks every change in `edit` as needing confirmation by the user before it is applied, with the
-given `label` and `description?`. See `annotateWith`.
+/-- Marks every change in `edit` as needing editor preview confirmation by the user before it is
+applied, with the given `label` and `description?`. See `annotateWith`.
 
 An editor which does not support change annotations may apply the edit without asking; see
 `unsupportedReason?`. -/
 @[inline] def requireConfirmation (edit : WorkspaceEdit) (label : String)
     (description? : Option String := none) : WorkspaceEdit :=
-  edit.annotateWith confirmationAnnotationId label true description?
+  edit.annotateWith ImportGraph.confirmationAnnotationId
+    { label, needsConfirmation := true, description? }
 
 /-- Serializes `edit`, writing `"version": null` into every `textDocument` which has no version.
 
 TODO: This should be removed once
 [lean4#17154](https://github.com/leanprover/lean4/pull/17154) propagates to `ImportGraph`, as it
 will be unnecessary. -/
-def toJsonWithNullVersions (edit : WorkspaceEdit) : Json := Id.run do
+def _toJsonWithNullVersions (edit : WorkspaceEdit) : Json := Id.run do
   let json := toJson edit
   let .ok (changes : Array Json) := json.getObjValAs? (Array Json) "documentChanges" | return json
   let changes := changes.map fun change =>
@@ -280,13 +278,15 @@ def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
     return "diff-renamed"
   return if files.size == 1 then "diff-single" else "diff-multiple"
 
-/-- For every `TextEdit` in `documentChanges?`, sets the version to `versionOf` its targeted
-document's URI.
+/-- For every `TextEdit` in `documentChanges?`, sets the version to `newVersionOf?` its targeted
+document's URI, unless it already has one. (Migrates from `changes?` to `documentChanges?` first to
+ensure that this can be done.)
 
 Note that vscode-languageclient does not apply an edit if one of its versions differs from the
 version of the document open in the editor. This therefore allows updating the versions once
 they're known to encourage failing if out-of-date. -/
-def withVersions (edit : WorkspaceEdit) (versionOf : DocumentUri → Option Nat) : WorkspaceEdit :=
+def fillMissingVersions (edit : WorkspaceEdit) (newVersionOf? : DocumentUri → Option Nat)
+    : WorkspaceEdit :=
   let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map fun
@@ -294,16 +294,16 @@ def withVersions (edit : WorkspaceEdit) (versionOf : DocumentUri → Option Nat)
         -- Note: these should be changed to `version` after lean4#17154.
         if e.textDocument.version?.isNone then
           .edit { e with textDocument := { e.textDocument with
-            version? := versionOf e.textDocument.uri } }
+            version? := newVersionOf? e.textDocument.uri } }
         else .edit e
       | change => change) }
 
 end WorkspaceEdit
 
-/-- Serializes `p`, using `WorkspaceEdit.toJsonWithNullVersions` for `p.edit`.
+/-- Serializes `p`, using `WorkspaceEdit._toJsonWithNullVersions` for `p.edit`.
 
-TODO: remove along with `WorkspaceEdit.toJsonWithNullVersions`. -/
-def ApplyWorkspaceEditParams.toJsonWithNullVersions (p : ApplyWorkspaceEditParams) : Json :=
-  (toJson p).setObjVal! "edit" p.edit.toJsonWithNullVersions
+TODO: remove along with `WorkspaceEdit._toJsonWithNullVersions`. -/
+def ApplyWorkspaceEditParams._toJsonWithNullVersions (p : ApplyWorkspaceEditParams) : Json :=
+  (toJson p).setObjVal! "edit" p.edit._toJsonWithNullVersions
 
 end Lean.Lsp
