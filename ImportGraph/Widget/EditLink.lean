@@ -69,7 +69,7 @@ applies the edit itself, which leaves some things out:
 * The user is asked to confirm an edit in the editor's own preview, with the reason as its
   description, rather than in the widget.
 * The server is not told whether the editor applied the edit, so it records only that the code
-  action was chosen (see `AppliedStatus.chosenAsCodeAction`).
+  action was chosen (see `AppliedStatus.requestedAsCodeAction`).
 * No documents are shown once the edit has been applied (see `RevealLocation`).
 * An edit which changes the text of files other than the current document cannot be a code action
   yet: Lean core would send it without versions, and vscode-languageclient would reject it (see
@@ -325,9 +325,7 @@ public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bo
 def AppliedStatus.hoverText? : AppliedStatus → Option String
   | .notApplied => none
   | .applied => "Edit applied"
-  | .chosenAsCodeAction false => "Edit applied as a code action"
-  | .chosenAsCodeAction true =>
-    "Edit chosen as a code action; the editor may not have applied it"
+  | .requestedAsCodeAction => "Edit requested as code action"
 
 /-- If the edit of the link `link` has been applied (see `EditLinkData.applied`), the text to show
 on hover over it. For a widget which has just been mounted: the infoview mounts a message's widgets
@@ -394,7 +392,7 @@ where
 lines of `params.range`.
 
 When one is chosen, `codeActionEdit` gives its edit, and the link records that its code action was
-chosen (see `AppliedStatus.chosenAsCodeAction`). If it gives none, the editor is asked to show
+chosen (see `AppliedStatus.requestedAsCodeAction`). If it gives none, the editor is asked to show
 why, with a `window/showMessageRequest` request whose response is not awaited. Lean computes the
 code actions again when one is chosen (see `Lean.Server.handleCodeActionResolve`), so the document
 is then as it is at that moment. -/
@@ -417,7 +415,7 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
     lazy? := some do
       match ← codeActionEdit caps doc link title with
       | .ok edit =>
-        link.applied.set (.chosenAsCodeAction edit.needsConfirmation)
+        link.applied.set .requestedAsCodeAction
         return { title, kind? := "quickfix", edit? := edit }
       | .error reason =>
         let message : Lsp.ShowMessageRequestParams :=

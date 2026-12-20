@@ -465,10 +465,9 @@ info: asks: This edit has already been applied. `old.txt` has changed above line
     (confirmCfg := { ifDependsOnDiskText := false }) fun dir =>
       IO.FS.writeFile (dir / "old.txt") "new\n"
 
--- An edit chosen as a code action may not have been applied, if the editor asked to confirm it.
-/-- info: asks: This edit may already have been applied, as a code action. -/
-#guard_msgs in run_cmd
-  precheckAfter (insertInto "old.txt") (status := .chosenAsCodeAction (mayBeCancelled := true))
+-- The server is not told whether the editor applied an edit chosen as a code action.
+/-- info: asks: This edit has already been requested as a code action. -/
+#guard_msgs in run_cmd precheckAfter (insertInto "old.txt") (status := .requestedAsCodeAction)
 
 -- Nothing lets an edit overwrite a file.
 /-- info: refused: `new.txt` already exists. -/

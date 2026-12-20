@@ -225,8 +225,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     mark only once it is mounted again, e.g. after moving the cursor away from the message and back.
 17. With the cursor on `#edit_link_demo`, the quick fix "Append a comment (link 17)" appends a
     comment to the end of this file. Move the cursor to the message and back: link 17 shows a check
-    mark, with "Edit applied as a code action" on hover. Choosing the quick fix again opens VS
-    Code's preview, which says "This edit has already been applied, as a code action."
+    mark, with "Edit requested as code action" on hover. Choosing the quick fix again opens VS
+    Code's preview, which says "This edit has already been requested as a code action."
     **Experiment:** record whether merely highlighting the quick fix in the menu already marks it as
     chosen.
 18. With the cursor on `#edit_link_demo`, the quick fix "Insert into existing.txt (link 18)"
