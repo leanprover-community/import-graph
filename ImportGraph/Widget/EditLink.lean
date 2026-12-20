@@ -50,8 +50,7 @@ before and after sending an edit are in `ImportGraph.Widget.EditLink.Check`.
   it. (VS Code shows a preview of the change against the editor's copies of the files.) An edit
   link can instead offer this next to its content, as a codicon of its own
   (`EditLinkDisplay.confirmInEditorIcon?`), so that the user can choose. The widget then asks only
-  about what the preview does not show: that the edit has already been applied (see
-  `Concerns.beyondPreview`).
+  about what the preview does not show (see `Concerns.notShownInPreview`).
 * While the edit is being applied from a link, the link cannot apply it again, even from another
   widget showing it (`EditLinkData.applying`).
 
@@ -178,7 +177,7 @@ has not confirmed (`force`), asks the editor to apply it by sending it a `worksp
 request. If `confirmInEditor`, the edit is marked with `Lsp.WorkspaceEdit.requireConfirmation`
 first, labelled with the link's `editorLabel?`. If the editor is to ask the user to confirm the
 edit, the user is asked only about the concerns which the editor's preview does not show (see
-`Concerns.beyondPreview`). If `cancelTk` is set before the edit is sent, it is not sent.
+`Concerns.notShownInPreview`). If `cancelTk` is set before the edit is sent, it is not sent.
 
 Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
@@ -201,7 +200,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     unless force do
       let toConfirm := found.filter link.confirmCfg
       -- The editor's own confirmation, if it asks for one, shows the rest.
-      let toConfirm := if edit.needsConfirmation then toConfirm.beyondPreview else toConfirm
+      let toConfirm := if edit.needsConfirmation then toConfirm.notShownInPreview else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     unlessCancelled cancelTk do
@@ -607,10 +606,10 @@ of them, none of them can apply it (see `EditLinkData.applying`).
   * `ifDependsOnDiskText`: the edit depends on text which the server read from disk, which an
     editor buffer, if there is one, may differ from (see `diskTextDependencies`).
 
-  When the editor asks the user to confirm the edit, it shows the user what the last two would
-  say, so only the first is asked about (see `Concerns.beyondPreview`).
-* `dependsOn` is what else the edit depends on, besides the text it changes, e.g. the declaration
-  below an insertion (see `CheckableWorkspaceEdit.dependsOn`).
+  When the editor asks the user to confirm the edit, it shows where the edit's changes land, so
+  the user is asked only about what it does not show (see `Concerns.notShownInPreview`).
+* `extraDependencies` is what else the edit depends on, besides what it changes, e.g. the
+  declaration below an insertion (see `CheckableWorkspaceEdit.extraDependencies`).
 
 See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `EditLinkData.newLazy` for
@@ -618,11 +617,11 @@ computing the edit when the link is clicked. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM EditLinkData := do
-  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, dependsOn }
+    (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) :
+    CoreM EditLinkData := do
+  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
-    let disk ← FileSnapshot.take (editDependencies edit)
-    pure <| some { document := ← getFileMap, disk }
+    some <$> Baseline.take (← getFileMap) edit
   else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
@@ -659,8 +658,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay) (icon := "ed
     (hoverText := "Apply edit") (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg dependsOn
+    (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
+  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
   link.widget display icon hoverText
 
 /-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
@@ -672,8 +671,8 @@ check that they are up to date. The current document is the exception: `mkEdit` 
 when the link was made (e.g. through `getFileMap`). So if `confirmCfg.ifDependenciesChanged` is
 true (the default), the user is asked to confirm an edit to the current document if what the edit
 depends on in it has changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what
-else it depends on there (see `CheckableWorkspaceEdit.dependsOn`); a plain `Lsp.WorkspaceEdit` it
-returns is coerced.
+else it depends on there (see `CheckableWorkspaceEdit.extraDependencies`); a plain
+`Lsp.WorkspaceEdit` it returns is coerced.
 -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
