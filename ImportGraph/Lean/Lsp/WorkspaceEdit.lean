@@ -10,11 +10,9 @@ public import Std.Data.TreeMap
 public import Std.Data.TreeSet
 
 /-!
-# Workspace edits
+# Additional Utilities for `WorkspaceEdit`s
 
-Constructors of and queries about `Lean.Lsp.WorkspaceEdit`s, and the parts of the LSP protocol for
-applying them, and for showing their results, which Lean core lacks or gets wrong. Everything here
-is a candidate for upstreaming to Lean core; see the `TODO`s.
+The functionality provided here is suitable for upstreaming to core, if desired.
 -/
 
 open Lean
@@ -23,11 +21,10 @@ public section
 
 namespace Lean.Lsp
 
-/-- The response to a `workspace/applyEdit` request.
+/-- The response received from a `workspace/applyEdit` request, i.e. the result of attempting to
+apply it.
 
-[reference](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#applyWorkspaceEditResult)
-
-TODO: upstream to Lean core, which only has `ApplyWorkspaceEditParams`. -/
+[reference](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#applyWorkspaceEditResult) -/
 structure ApplyWorkspaceEditResult where
   /-- Whether the edit was applied. -/
   applied : Bool
@@ -35,14 +32,12 @@ structure ApplyWorkspaceEditResult where
   failureReason? : Option String := none
   /-- The index of the change in `documentChanges` that failed, if the client reports it. -/
   failedChange? : Option Nat := none
-  deriving Inhabited, ToJson, FromJson
+deriving Inhabited, ToJson, FromJson
 
 /-- The parameters of a `window/showDocument` request, which asks the editor to show a document.
-The infoview's `EditorApi.showDocument` takes the same parameters.
+These parameters are also taken by the infoview's `EditorApi.showDocument`.
 
-[reference](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showDocument)
-
-TODO: upstream to Lean core, which only has `ShowDocumentClientCapabilities`. -/
+[reference](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_showDocument) -/
 structure ShowDocumentParams where
   /-- The URI of the document to show. -/
   uri : DocumentUri
@@ -52,7 +47,7 @@ structure ShowDocumentParams where
   takeFocus? : Option Bool := none
   /-- A range to select in the document, if it is a text document. -/
   selection? : Option Range := none
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- Annotates the given `DocumentChange` (and all of its edits, if applicable) with `id`.
 Overwrites any existing annotations. -/
@@ -66,22 +61,23 @@ namespace WorkspaceEdit
 
 /-- A workspace edit which creates the file at `uri` with contents `content`.
 
-The file is not overwritten: if it already exists, the editor refuses the whole edit. -/
-def createFile (uri : DocumentUri) (content : String) : WorkspaceEdit where
+Note that if the file already exists, the edit will be refused. -/
+def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit where
   documentChanges? := some #[
     .create { uri },
     .edit {
-      textDocument := { uri, version? := none }
-      edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }]
+      textDocument := { uri }
+      edits := if content.isEmpty then #[] else
+        #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }]
 
 /-- A workspace edit which inserts `text` at `pos` in the existing file at `uri`.
 
-Note that `pos` refers to the contents of the file in the editor at the time the edit is applied,
-which may differ from its contents on disk; see the module documentation. -/
-def insertText (uri : DocumentUri) (pos : Position) (text : String) : WorkspaceEdit where
+Note that `pos` will be interpreted in terms of the contents of the file in the editor's buffer at
+the time the edit is applied, which may differ from its contents on disk if unsaved. -/
+def insertTextAt (uri : DocumentUri) (pos : Position) (text : String) : WorkspaceEdit where
   documentChanges? := some #[
     .edit {
-      textDocument := { uri, version? := none }
+      textDocument := { uri }
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
 /-- Moves the text edits in `edit.changes?` into `edit.documentChanges?`, as unversioned
@@ -90,12 +86,12 @@ def insertText (uri : DocumentUri) (pos : Position) (text : String) : WorkspaceE
 Clients which support `documentChanges` may ignore `changes` when both are present
 (vscode-languageclient does), and vscode-languageclient drops the annotations of edits in
 `changes`. -/
-def toDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
+def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
   match edit.changes? with
   | none => edit
   | some changes =>
     let documentChanges := changes.foldl (init := edit.documentChanges?.getD #[])
-      fun acc uri edits => acc.push <| .edit { textDocument := { uri, version? := none }, edits }
+      fun acc uri edits => acc.push <| .edit { textDocument := { uri }, edits }
     { edit with
       changes? := none
       documentChanges? := some documentChanges }
@@ -104,7 +100,7 @@ def toDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
 `changes?` as unversioned `TextDocumentEdit`s (see `toDocumentChanges`). The queries below read an
 edit through this, so that each handles one way of writing a change, not two. -/
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
-  edit.toDocumentChanges.documentChanges?.getD #[]
+  edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
 /-- Annotates every change in `edit` with the change annotation `id`, which is given the `label`,
 `needsConfirmation` flag and `description?`. Overwrites any existing annotations of the changes.
@@ -114,7 +110,7 @@ annotations of edits in `changes?` may be ignored. -/
 def annotateWith (id : String) (edit : WorkspaceEdit) (label : String)
     (needsConfirmation := false)
     (description? : Option String := none) : WorkspaceEdit :=
-  let edit := edit.toDocumentChanges
+  let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
     changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id
@@ -134,10 +130,9 @@ An editor which does not support change annotations may apply the edit without a
 
 /-- Serializes `edit`, writing `"version": null` into every `textDocument` which has no version.
 
-TODO: remove once Lean core does this itself. `ToJson VersionedTextDocumentIdentifier` omits
-`version` when `version? = none`, but LSP's `OptionalVersionedTextDocumentIdentifier` (which is what
-`TextDocumentEdit.textDocument` is) requires `version : integer | null`. vscode-languageclient
-checks this, and throws on a `TextDocumentEdit` without a `version`. -/
+TODO: This should be removed once
+[lean4#17154](https://github.com/leanprover/lean4/pull/17154) propagates to `ImportGraph`, as it
+will be unnecessary. -/
 def toJsonWithNullVersions (edit : WorkspaceEdit) : Json := Id.run do
   let json := toJson edit
   let .ok (changes : Array Json) := json.getObjValAs? (Array Json) "documentChanges" | return json
@@ -285,20 +280,21 @@ def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
     return "diff-renamed"
   return if files.size == 1 then "diff-single" else "diff-multiple"
 
-/-- Gives every unversioned text edit to a document whose URI satisfies `isTarget` the version
-`version`, after moving `changes?` into `documentChanges?` (see `toDocumentChanges`).
+/-- For every `TextEdit` in `documentChanges?`, sets the version to `versionOf` its targeted
+document's URI.
 
-vscode-languageclient does not apply an edit if one of its versions differs from the version of the
-document open in the editor. So if `version` is the version of the document whose contents the edit
-was computed against, the edit is not applied if the document has changed since. -/
-def withVersion (edit : WorkspaceEdit) (isTarget : DocumentUri → Bool) (version : Nat) :
-    WorkspaceEdit :=
-  let edit := edit.toDocumentChanges
+Note that vscode-languageclient does not apply an edit if one of its versions differs from the
+version of the document open in the editor. This therefore allows updating the versions once
+they're known to encourage failing if out-of-date. -/
+def withVersions (edit : WorkspaceEdit) (versionOf : DocumentUri → Option Nat) : WorkspaceEdit :=
+  let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map fun
       | .edit e =>
-        if isTarget e.textDocument.uri && e.textDocument.version?.isNone then
-          .edit { e with textDocument := { e.textDocument with version? := some version } }
+        -- Note: these should be changed to `version` after lean4#17154.
+        if e.textDocument.version?.isNone then
+          .edit { e with textDocument := { e.textDocument with
+            version? := versionOf e.textDocument.uri } }
         else .edit e
       | change => change) }
 

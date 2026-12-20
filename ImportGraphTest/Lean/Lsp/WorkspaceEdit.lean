@@ -228,7 +228,8 @@ info: {"documentChanges":
   ({ changesOnly with
       documentChanges? :=
         (WorkspaceEdit.insertText "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
-    : WorkspaceEdit).withVersion (· == "file:///a.txt") 7 |>.toJsonWithNullVersions
+    : WorkspaceEdit).withVersions (fun uri => if uri == "file:///a.txt" then some 7 else none)
+    |>.toJsonWithNullVersions
 
 /-! ## Codicons -/
 

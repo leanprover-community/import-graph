@@ -188,9 +188,10 @@ from the link, e.g. from another widget showing it, the edit is not sent again (
 `EditLinkData.claimFor`).
 
 Edits to the text of the current document are given its current version (see
-`Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
-editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
-not, the edit was refused if it would create a file which now exists (see `existingCreates`).
+`ImportGraph.Lean.Lsp.WorkspaceEdit.updateVersion`), so that they are not applied if it has changed
+since. If the editor applies the edit, the outcome lists the documents to show (see
+`documentsToShow`). If it does not, the edit was refused if it would create a file which now exists
+(see `existingCreates`).
 Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
 gives the link's `notAppliedHint`. -/
 @[server_rpc_method]
@@ -213,9 +214,9 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       let toConfirm := if edit.needsConfirmation then toConfirm.notShownInPreview else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
-    -- Update the version of the current document just in case there's a race and the version
-    -- changes between clicking and applying.
-    let edit := edit.withVersion (·.normEq doc.uri) doc.version
+    -- Give edits to the current document the version which was just checked, so that the editor
+    -- refuses them if the document changes before they arrive.
+    let edit := edit.updateVersion doc
     -- Determine which files are left unsaved
     let others := edit.modifiedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
@@ -400,14 +401,14 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
     inEditorPreview: { iconName: spinner, title: 'Edit is being handled in the editor preview...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
-    notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
-      color: warn },
+    notApplied:  { iconName: 'warning',
+      title: 'Edit not applied; click to try again', color: warn },
     filesAlreadyExist: { iconName: 'warning',
       title: 'Edit not applied: it would create files which already exist', color: warn },
-    failed:      { iconName: 'error', title: 'Edit not applied: the editor reported an error',
-      color: err },
-    unsupported: { iconName: 'error', title: 'Edit not applied: the editor does not support it',
-      color: err },
+    failed:      { iconName: 'error',
+      title: 'Edit not applied: the editor reported an error', color: err },
+    unsupported: { iconName: 'error',
+      title: 'Edit not applied: the editor does not support it', color: err },
     error:       { iconName: 'error',
       title: 'Request to the Lean server failed; see the developer console', color: err },
   }

@@ -24,7 +24,7 @@ them.) So the current document and the other files an edit touches are checked d
 * The current document is checked by its text: the text the edit was computed against, kept when
   the link was made (see `Baseline`), against the server's copy when the link is clicked. Edits to
   it also carry its version, so that the editor refuses them if it has changed by the time they
-  arrive (see `Lean.Lsp.WorkspaceEdit.withVersion`).
+  arrive (see `Lean.Lsp.WorkspaceEdit.withVersions`).
 * Other files are checked on disk. If one is open in an editor buffer, the server cannot see the
   buffer, but the editor applies an edit to the buffer's text. If that has unsaved changes, an edit
   which depends on the file's text may then land elsewhere than meant, since its positions were
@@ -86,6 +86,15 @@ version.
 open ImportGraph Lean Server Lean.Internal.ErrorUtils
 
 public section
+
+/-- Gives each unversioned text edit to the document `doc` its current version, `doc.version`,
+whatever spelling of its URI the edit uses (see `ImportGraph.Lean.Lsp.DocumentUri.normEq`), and
+leaves the edits to other documents unversioned (see `Lean.Lsp.WorkspaceEdit.withVersions`). An
+editor which checks versions then refuses the edits to `doc` if it has changed since `doc` was
+read. -/
+def ImportGraph.Lean.Lsp.WorkspaceEdit.updateVersion (edit : Lean.Lsp.WorkspaceEdit)
+    (doc : DocumentMeta) : Lean.Lsp.WorkspaceEdit :=
+  edit.withVersions fun uri => if uri.normEq doc.uri then some doc.version else none
 
 namespace ImportGraph.Widget
 
@@ -578,7 +587,7 @@ does not say (VS Code never does), and `edit` creates no file which now exists (
   did not apply it: whether the user declined it or applied none of its changes, no more can be
   said than that it was not applied.
 * Otherwise, if `edit` changes the text of `doc`, then `doc` changed in the editor while the edit
-  was being sent, so that the edit's version of it (see `Lsp.WorkspaceEdit.withVersion`) was out of
+  was being sent, so that the edit's version of it (see `Lsp.WorkspaceEdit.withVersions`) was out of
   date. -/
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
