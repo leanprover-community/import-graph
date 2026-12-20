@@ -70,19 +70,20 @@ a public-facing type. -/
 
 @[inline] public def resetNewExtraModUses (env : Environment) :
     Environment :=
-  PersistentEnvExtension.setState extraModUses env ([], {})
+  PersistentEnvExtension.setState extraModUses env ([], .pure {})
 
 @[inline] public def getNewExtraModUses (env : Environment)
     (asyncMode : EnvExtension.AsyncMode := extraModUsesAsyncMode)
     (asyncDecl : Name := Name.anonymous) :
     List ExtraModUse × PHashSet ExtraModUse :=
-  PersistentEnvExtension.getState extraModUses env asyncMode asyncDecl
+  let (entries, state) := PersistentEnvExtension.getState extraModUses env asyncMode asyncDecl
+  (entries, state.get)
 
 @[inline] public def setNewExtraModUses (env : Environment)
     (entries : List ExtraModUse)
     (state : PHashSet ExtraModUse) :
     Environment :=
-  PersistentEnvExtension.setState extraModUses env (entries, state)
+  PersistentEnvExtension.setState extraModUses env (entries, .pure state)
 
 /-- Gets and resets the new extra mod uses in the `extraModUses` extension. Note that the state
 does not include imported entries. -/

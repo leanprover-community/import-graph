@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": null,
    "scope": "leanprover",
-   "rev": "9fa0fa47ad078749f0fb4d8de1ba707bf5bdda01",
+   "rev": "648f989ddb0d1af53c1aebeeea9dbf88a6a4cff0",
    "name": "Cli",
    "manifestFile": "lake-manifest.json",
    "inputRev": "nightly-for/v4.39.0",
