@@ -362,10 +362,10 @@ document `doc` when the user chooses it, or why it gives none.
 
 It gives none while something is under way with the edit from the link (see
 `EditLinkData.progress`). Otherwise, a lazy edit is computed first, without a way to cancel it. The
-edit is then checked with `precheck`, as when the link is clicked. If it needs confirmation, it is marked with
-`Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it, with the
-reason as its description. It is refused if the editor cannot ask, or if it changes the text of
-files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
+edit is then checked with `precheck`, as when the link is clicked. If it needs confirmation, it is
+marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
+with the reason as its description. It is refused if the editor cannot ask, or if it changes the
+text of files other than `doc` (see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   if let some reason := (← link.progress.get).busyReason? then return .error reason
