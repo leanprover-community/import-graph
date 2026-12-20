@@ -513,12 +513,15 @@ Props for the edit link widget.
 * `display`: how the link is displayed.
 * `icon`: the codicon shown while idle.
 * `hoverText`: the text shown on hover while idle.
+* `editAsksEditor`: whether the edit itself asks the editor to confirm it (see
+  `Lsp.WorkspaceEdit.needsConfirmation`), so that clicking any part of the link has the editor ask.
 -/
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : EditLinkDisplay
   icon : String
   hoverText : String
+  editAsksEditor : Bool
   deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
@@ -554,7 +557,7 @@ const newCallId = () =>
   Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
     .join('')
 
-export default function ({ link, display, icon, hoverText }) {
+export default function ({ link, display, icon, hoverText, editAsksEditor }) {
   // How the link looks in each kind of state.
   const looks = {
     idle:        { iconName: icon, title: hoverText },
@@ -573,7 +576,8 @@ export default function ({ link, display, icon, hoverText }) {
   const rs = useRpcSession()
   // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
   // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
-  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same.
+  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same. It may
+  // say what to show on hover instead (`title`).
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which cancelling returns to.
   const lastApplied = React.useRef(null)
@@ -601,7 +605,10 @@ export default function ({ link, display, icon, hoverText }) {
   const apply = async (force, confirmInEditor) => {
     const id = newCallId()
     call.current = id
-    setState({ kind: 'pending' })
+    // The editor may leave the edit waiting for the user to confirm it, e.g. in a preview.
+    setState(confirmInEditor || editAsksEditor
+      ? { kind: 'pending', title: 'Edit is being confirmed in the editor preview...' }
+      : { kind: 'pending' })
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
@@ -642,7 +649,6 @@ export default function ({ link, display, icon, hoverText }) {
     setState(settled())
   }
 
-  // The state may say what to show on hover instead.
   const { iconName, color } = looks[state.kind]
   const title = state.title ?? looks[state.kind].title
   const codicon = name => 'font-codicon codicon codicon-' + name
@@ -771,7 +777,11 @@ messages.
 -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) (icon := "edit")
     (hoverText := "Apply edit") : CoreM MessageData := do
-  let props : EditLinkProps := { link := ← WithRpcRef.mk link, display, icon, hoverText }
+  let props : EditLinkProps := {
+    link := ← WithRpcRef.mk link, display, icon, hoverText
+    editAsksEditor := match link.source with
+      | .eager edit => edit.needsConfirmation
+      | .lazy _ => false }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
