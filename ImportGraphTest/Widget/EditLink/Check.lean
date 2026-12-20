@@ -333,10 +333,12 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : IO (Array Strin
 
 /-- Takes a baseline for `edit dir`, with `Doc.lean` as the current document with text `doc`, runs
 `change dir`, and prechecks the edit: whether it is refused, and otherwise what the user would be
-asked to confirm, as `confirmCfg` selects. -/
+asked to confirm, as `confirmCfg` selects, and, if `editorConfirms`, as the editor's preview of the
+edit does not show (see `Concerns.beyondPreview`). -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
-    (alreadyApplied := false) (confirmCfg : ConfirmConfig := {}) : IO String := do
+    (alreadyApplied := false) (confirmCfg : ConfirmConfig := {}) (editorConfirms := false) :
+    IO String := do
   let dir ← scratchDir
   let disk ← FileSnapshot.take (editDependencies (edit dir))
   let baseline : Baseline := { document := FileMap.ofString doc, disk }
@@ -345,6 +347,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     | .refuse reason => s!"refused: {reason}"
     | .concerns found =>
       let toConfirm := found.filter confirmCfg
+      let toConfirm := if editorConfirms then toConfirm.beyondPreview else toConfirm
       if toConfirm.isEmpty then "nothing to ask" else s!"asks: {toConfirm.message}"
 
 meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
@@ -376,6 +379,16 @@ info: "asks: `old.txt` has changed above line 2 since this link was made. This e
 #guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
   (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }) fun dir =>
     IO.FS.writeFile (dir / "old.txt") "new\n"
+
+-- If the editor asks for confirmation, its preview shows how the files are, so only having been
+-- applied is asked about.
+/-- info: "nothing to ask" -/
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (editorConfirms := true) fun dir =>
+  IO.FS.writeFile (dir / "old.txt") "new\n"
+
+/-- info: "asks: This edit has already been applied." -/
+#guard_msgs in #eval precheckAfter (replaceFirstLine "old.txt") (alreadyApplied := true)
+  (editorConfirms := true) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- An edit applied before needs confirmation to be applied again, first of all.
 /--
