@@ -454,9 +454,8 @@ inductive AppliedStatus where
   /-- The editor applied it when the link was clicked. -/
   | applied
   /-- The user chose the link's code action, so the editor was given the edit to apply. The server
-  is not told whether it applied it. If `mayBeCancelled`, the editor asked the user to confirm the
-  edit first, so that it may well not have; otherwise, it almost certainly did. -/
-  | chosenAsCodeAction (mayBeCancelled : Bool)
+  is not told whether it applied it. -/
+  | requestedAsCodeAction
   deriving Inhabited, BEq, Repr
 
 /-- Why applying an edit again needs confirmation, if it does, given that it has been applied as
@@ -464,8 +463,7 @@ inductive AppliedStatus where
 def AppliedStatus.concern? : AppliedStatus → Option String
   | .notApplied => none
   | .applied => "This edit has already been applied."
-  | .chosenAsCodeAction false => "This edit has already been applied, as a code action."
-  | .chosenAsCodeAction true => "This edit may already have been applied, as a code action."
+  | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
 /-- What `precheck` finds which the user may be asked to confirm an edit despite, before it is
 sent. -/
