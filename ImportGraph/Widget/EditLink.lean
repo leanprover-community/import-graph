@@ -404,10 +404,10 @@ structure EditLinkDisplay.ConfirmInEditorIcon where
   /-- Which side of the content it is on. -/
   side : EditLinkDisplay.Side := .after
   /-- The codicon, named as at https://microsoft.github.io/vscode-codicons/dist/codicon.html: by
-  default, `go-to-editing-session`. -/
-  icon : String := "go-to-editing-session"
+  default, `surround-with`. -/
+  icon : String := "surround-with"
   /-- The text shown on hover. -/
-  hoverText : String := "Show the edit before applying it"
+  hoverText : String := "Review and apply in editor preview"
   deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- How an edit link is displayed: its content, which applies the edit when clicked, and, if
