@@ -53,7 +53,13 @@ end of its last change: the edit's positions count lines and characters from the
 nothing after that matters. In particular, an edit made by a command whose elaboration is reused
 after a later part of the document changes still passes, since the text up to that command has not
 changed. The edit's caller can add to this, e.g. the declaration below an insertion (see
-`CheckableWorkspaceEdit`).
+`CheckableWorkspaceEdit.extraDependencies`).
+
+The text before the end of an edit's last change to a file says where its changes land (see
+`textDependencies`); everything else it depends on says whether it still does what it was meant to
+(see `otherDependencies`). The editor's preview of an edit shows the former, so when the editor asks
+the user to confirm an edit, the widget does not ask about changes to it (see
+`Concerns.notShownInPreview`). So the two are recorded and compared separately (see `Baseline`).
 
 A file which the edit creates is not depended on: what creating it needs is that it does not exist
 when the edit is sent, not that it is as it was when the link was made, and `precheck` checks that
@@ -271,12 +277,12 @@ def unchangedFiles (s : FileSnapshot) : IO (Array Lsp.DocumentUri) :=
 
 end FileSnapshot
 
-/-- A workspace edit, with what it depends on besides what `editDependencies` finds in the edit
-itself, so that it can be checked before it is applied (see `precheck`). -/
+/-- A workspace edit, with what it depends on besides what it changes, so that it can be checked
+before it is applied (see `precheck`). -/
 structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
-  /-- What the edit depends on in some files, besides the text which it changes, e.g. the
-  declaration below an insertion. -/
-  dependsOn : Array (Lsp.DocumentUri × EditDependence) := #[]
+  /-- What the edit depends on in some files, besides what `textDependencies` and
+  `otherDependencies` find in the edit itself, e.g. the declaration below an insertion. -/
+  extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
@@ -287,10 +293,17 @@ private def addDependence (dependences : Std.TreeMap Lsp.DocumentUri EditDepende
     Std.TreeMap Lsp.DocumentUri EditDependence :=
   dependences.alter uri.normalize (max · (some dependence))
 
-/-- What `edit` depends on in the text which each file has before `edit`: the text before the end
-of the last-ending change which `edit` makes to the file, together with what `edit.dependsOn` names.
-Files are given by their normalized URIs (see "URIs" in the module documentation), so that a file
-named by several URIs has one entry.
+/-- Adds what `extra` names to `dependences`, as `addDependence` does. -/
+private def addDependences (dependences : Std.TreeMap Lsp.DocumentUri EditDependence)
+    (extra : Array (Lsp.DocumentUri × EditDependence)) :
+    Std.TreeMap Lsp.DocumentUri EditDependence :=
+  extra.foldl (init := dependences) fun dependences (uri, dependence) =>
+    addDependence dependences uri dependence
+
+/-- What `edit` depends on in the text which each file has before `edit`, for its changes to land
+where they are meant to: the text before the end of the last-ending change which `edit` makes to
+the file. Files are given by their normalized URIs (see "URIs" in the module documentation), so
+that a file named by several URIs has one entry.
 
 Text edits to a file which `edit` has created by then, without `ignoreIfExists` (or with
 `overwrite`), are left out: they are to its new text. A file which `edit` has renamed to has the
@@ -300,9 +313,8 @@ This assumes that each file's text is changed in at most one `TextDocumentEdit`,
 (`documentChanges` expresses "changes to n different text documents"), or at least that the
 positions of all the text edits to a file refer to its text before `edit`. LSP does not say what
 the positions of a later `TextDocumentEdit` to the same file refer to. -/
-def textDependencies (edit : CheckableWorkspaceEdit) :
-    Std.TreeMap Lsp.DocumentUri EditDependence :=
-  let (own, _) := edit.allDocumentChanges.foldl
+def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri EditDependence :=
+  let (dependences, _) := edit.allDocumentChanges.foldl
     (init := ((∅ : Std.TreeMap Lsp.DocumentUri EditDependence), (∅ : Std.TreeSet Lsp.DocumentUri)))
     fun (dependences, created) change =>
       match change with
@@ -316,46 +328,84 @@ def textDependencies (edit : CheckableWorkspaceEdit) :
         if c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) then (dependences, created)
         else (dependences, created.insert c.uri.normalize)
       | _ => (dependences, created)
-  edit.dependsOn.foldl (init := own) fun dependences (uri, dependence) =>
-    addDependence dependences uri dependence
+  dependences
 
-/-- What `edit` depends on in each file which it touches or names in `edit.dependsOn`: all of a
-file which it renames or deletes, and otherwise what it depends on in the file's text (see
-`textDependencies`). Files are given by their normalized URIs.
+/-- What `edit` depends on besides `textDependencies edit.toWorkspaceEdit`, for it to still do what
+it was meant to: what `edit.extraDependencies` names, and all of each file which `edit` renames (by
+either name) or deletes. Files are given by their normalized URIs.
 
 Creating a file depends on nothing: the file must not exist when the edit is sent, whatever it was
 like when the link was made, which `existingCreatesReason?` checks. -/
-def editDependencies (edit : CheckableWorkspaceEdit) :
+def otherDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
-  edit.allDocumentChanges.foldl (init := textDependencies edit) fun dependences change =>
+  let dependences := addDependences ∅ edit.extraDependencies
+  edit.allDocumentChanges.foldl (init := dependences) fun dependences change =>
     match change with
     | .edit _ | .create _ => dependences
     | .rename r => addDependence (addDependence dependences r.oldUri .whole) r.newUri .whole
     | .delete d => addDependence dependences d.uri .whole
 
+/-- Everything `edit` depends on in each file which it touches or names in
+`edit.extraDependencies`: `textDependencies` and `otherDependencies` together. Files are given by
+their normalized URIs. -/
+def editDependencies (edit : CheckableWorkspaceEdit) :
+    Std.TreeMap Lsp.DocumentUri EditDependence :=
+  (otherDependencies edit).foldl (init := textDependencies edit.toWorkspaceEdit) addDependence
+
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
-to compare with what they are like when it is clicked. -/
+to compare with what they are like when it is clicked.
+
+What the edit depends on for its changes to land where they are meant to, and what else it depends
+on, are recorded separately (see `textDependencies` and `otherDependencies`), so that changes to
+each can be told apart: a file depended on both ways has a record of each. -/
 structure Baseline where
   /-- The text of the current document, which the edit was computed against. -/
   document : FileMap
-  /-- The states on disk of what the edit depends on in each file (see `editDependencies`).
-  Since which file is the current document is only decided when the link is clicked, this may
-  include its file, whose record is then ignored. -/
-  disk : FileSnapshot
+  /-- The states on disk of what the edit depends on for its changes to land where they are meant
+  to (see `textDependencies`). Since which file is the current document is only decided when the
+  link is clicked, this may include its file, whose record is then ignored, as in `otherDisk`. -/
+  textDisk : FileSnapshot := {}
+  /-- The states on disk of what else the edit depends on (see `otherDependencies`). -/
+  otherDisk : FileSnapshot := {}
   deriving Inhabited
 
-/-- How what `edit` depends on has changed since `b` was taken, as seen when the link is clicked
-from the document `doc`: in the current document, in the server's copy of its text, and in other
-files, on disk. -/
-def Baseline.changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
+namespace Baseline
+
+/-- A baseline for `edit`, computed against the text `document` of the current document, with the
+states on disk of what `edit` depends on. -/
+def take (document : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
+  return {
+    document
+    textDisk := ← FileSnapshot.take (textDependencies edit.toWorkspaceEdit)
+    otherDisk := ← FileSnapshot.take (otherDependencies edit) }
+
+/-- How what `dependences` names has changed since `b` was taken, given the records `disk` of it,
+as seen when the link is clicked from the document `doc`: in the current document, in the server's
+copy of its text, and in other files, on disk. -/
+private def changesIn (b : Baseline) (disk : FileSnapshot)
+    (dependences : Std.TreeMap Lsp.DocumentUri EditDependence) (doc : DocumentMeta) :
     IO (Array DependencyChange) := do
   let uri := doc.uri.normalize
-  let documentChange? : Option DependencyChange := (editDependencies edit)[uri]? |>.bind
-    fun dependence => do
-      guard (dependence.slice b.document != dependence.slice doc.text)
-      return { uri, kind := .changed dependence }
-  let others : FileSnapshot := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
+  let documentChange? : Option DependencyChange := dependences[uri]? |>.bind fun dependence => do
+    guard (dependence.slice b.document != dependence.slice doc.text)
+    return { uri, kind := .changed dependence }
+  let others : FileSnapshot := { records := disk.records.filter (!·.uri.normEq doc.uri) }
   return documentChange?.toArray ++ (← others.changes)
+
+/-- How what `edit` depends on for its changes to land where they are meant to (see
+`textDependencies`) has changed since `b` was taken, as seen when the link is clicked from the
+document `doc` (see `changesIn`). -/
+def textChanges (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
+    IO (Array DependencyChange) :=
+  b.changesIn b.textDisk (textDependencies edit.toWorkspaceEdit) doc
+
+/-- How what else `edit` depends on (see `otherDependencies`) has changed since `b` was taken, as
+seen when the link is clicked from the document `doc` (see `changesIn`). -/
+def otherChanges (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
+    IO (Array DependencyChange) :=
+  b.changesIn b.otherDisk (otherDependencies edit) doc
+
+end Baseline
 
 /-- If `edit` would create files without overwriting them (see
 `Lean.Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist, the reason the editor would
@@ -369,16 +419,16 @@ def existingCreatesReason? (edit : Lsp.WorkspaceEdit) : IO (Option String) := do
 
 /-- The files on whose text, as the server reads it from disk, `edit` depends, by their normalized
 URIs: those other than the document `doc` on whose existing text `edit` depends (see
-`textDependencies`). The server knows the text of a file other than `doc` only from disk. If the
-file is open in an editor buffer, neither the server nor the widget can see the buffer, but the
-editor applies `edit` to the buffer's text: if that has unsaved changes, `edit`'s positions,
-computed from the text on disk, may point elsewhere than meant, and what it depends on may have
-changed.
+`textDependencies` and `CheckableWorkspaceEdit.extraDependencies`). The server knows the text of a
+file other than `doc` only from disk. If the file is open in an editor buffer, neither the server
+nor the widget can see the buffer, but the editor applies `edit` to the buffer's text: if that has
+unsaved changes, `edit`'s positions, computed from the text on disk, may point elsewhere than meant,
+and what it depends on may have changed.
 
 For a file other than `doc`, by what `edit` does to it, it is in `diskTextDependencies`
 
-* if `edit` edits its text other than by inserting at its start, or `edit.dependsOn` names its text
-  beyond its start;
+* if `edit` edits its text other than by inserting at its start, or `edit.extraDependencies` names
+  its text beyond its start;
 * not if `edit` only inserts at its start: the start of a file is the same, whatever its text;
 * not if `edit` creates it, without `ignoreIfExists` or with `overwrite`, and then edits its text:
   the edits are to its new text;
@@ -393,7 +443,8 @@ document, has no text on disk: the server knows none of its text. The document `
 in `diskTextDependencies`, since the server sees its text. -/
 def diskTextDependencies (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     Array Lsp.DocumentUri :=
-  (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
+  let dependences := addDependences (textDependencies edit.toWorkspaceEdit) edit.extraDependencies
+  dependences.foldl (init := #[]) fun uris uri dependence =>
     if dependence.isMereExistence || uri.normEq doc.uri then uris else uris.push uri
 
 /-- What `precheck` finds which the user may be asked to confirm an edit despite, before it is
@@ -401,8 +452,12 @@ sent. -/
 structure Concerns where
   /-- Whether the edit has already been applied from the same link. -/
   alreadyApplied : Bool := false
-  /-- How what the edit depends on has changed since its link was made (see `Baseline.changes`). -/
-  dependencyChanges : Array DependencyChange := #[]
+  /-- How what the edit depends on for its changes to land where they are meant to has changed since
+  its link was made (see `Baseline.textChanges`). -/
+  textChanges : Array DependencyChange := #[]
+  /-- How what else the edit depends on has changed since its link was made (see
+  `Baseline.otherChanges`). -/
+  otherChanges : Array DependencyChange := #[]
   /-- The files on whose text, as read from disk, the edit depends; an editor buffer, if there is
   one, may differ from it (see `diskTextDependencies`). -/
   diskTextDependencies : Array Lsp.DocumentUri := #[]
@@ -424,22 +479,45 @@ namespace Concerns
 
 /-- Whether there are no concerns. -/
 def isEmpty (c : Concerns) : Bool :=
-  !c.alreadyApplied && c.dependencyChanges.isEmpty && c.diskTextDependencies.isEmpty
+  !c.alreadyApplied && c.textChanges.isEmpty && c.otherChanges.isEmpty &&
+    c.diskTextDependencies.isEmpty
 
 /-- The concerns of `c` which `cfg` says to confirm the edit despite. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
   alreadyApplied := cfg.ifAlreadyApplied && c.alreadyApplied
-  dependencyChanges := if cfg.ifDependenciesChanged then c.dependencyChanges else #[]
+  textChanges := if cfg.ifDependenciesChanged then c.textChanges else #[]
+  otherChanges := if cfg.ifDependenciesChanged then c.otherChanges else #[]
   diskTextDependencies :=
     if cfg.ifDependsOnDiskText then c.diskTextDependencies else #[]
 
-/-- The concerns of `c` which the editor's preview of the edit does not show: that it has already
-been applied. When the editor asks the user to confirm an edit (see
-`Lsp.WorkspaceEdit.requireConfirmation`), it shows the edit against its own copies of the files,
-including unsaved changes, so that the user sees where the edit lands, whatever has changed in what
-it depends on and whatever text it was computed from. -/
-def beyondPreview (c : Concerns) : Concerns :=
-  { c with dependencyChanges := #[], diskTextDependencies := #[] }
+/-- The concerns of `c` which the editor's preview of the edit does not show. When the editor asks
+the user to confirm an edit (see `Lsp.WorkspaceEdit.requireConfirmation`), it shows the edit against
+its own copies of the files, unsaved changes included, so that the user sees where its changes land.
+So it shows the changes in `textChanges` to text, and the text read from disk which
+`diskTextDependencies` warns about. It does not show
+
+* that the edit has already been applied,
+* changes to what else the edit depends on (`otherChanges`), e.g. the declaration below an
+  insertion, which the edit may no longer suit, or
+* that a file whose text the edit changes has been created or deleted since its link was made. -/
+def notShownInPreview (c : Concerns) : Concerns :=
+  let isCreationOrDeletion (change : DependencyChange) : Bool :=
+    match change.kind with
+    | .changed _ => false
+    | .created | .deleted => true
+  { c with textChanges := c.textChanges.filter isCreationOrDeletion, diskTextDependencies := #[] }
+
+/-- The changes of `c`, with one for each file: a file which has changed both in what the edit
+depends on for its changes to land (`textChanges`) and in what else it depends on
+(`otherChanges`) has the change to the larger part of it. -/
+def dependencyChanges (c : Concerns) : Array DependencyChange :=
+  c.otherChanges.foldl (init := c.textChanges) fun changes change =>
+    match changes.findIdx? (·.uri == change.uri) with
+    | none => changes.push change
+    | some i => changes.modify i fun earlier =>
+      match earlier.kind, change.kind with
+      | .changed d₁, .changed d₂ => { earlier with kind := .changed (max d₁ d₂) }
+      | _, _ => earlier
 
 /-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
 def message (c : Concerns) : String := Id.run do
@@ -469,7 +547,7 @@ overwriting it which already exists. Otherwise, its concerns are
 
 * whether it has already been applied, as `alreadyApplied` says,
 * how what it depends on has changed since `baseline?` was taken, if it is given (see
-  `Baseline.changes`), and
+  `Baseline.textChanges` and `Baseline.otherChanges`), and
 * the files other than `doc` on whose existing text it depends (see `diskTextDependencies`).
 
 Which of them the user is asked to confirm the edit despite, and whether the user has already
@@ -478,9 +556,10 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
     (baseline? : Option Baseline) (alreadyApplied : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .refuse reason
   if let some reason ← existingCreatesReason? edit.toWorkspaceEdit then return .refuse reason
-  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc edit)
-  return .concerns
-    { alreadyApplied, dependencyChanges, diskTextDependencies := diskTextDependencies doc edit }
+  let textChanges ← baseline?.elim (pure #[]) (·.textChanges doc edit)
+  let otherChanges ← baseline?.elim (pure #[]) (·.otherChanges doc edit)
+  let diskTextDependencies := diskTextDependencies doc edit
+  return .concerns { alreadyApplied, textChanges, otherChanges, diskTextDependencies }
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
 does not say (VS Code never does), and `edit` creates no file which now exists (see
