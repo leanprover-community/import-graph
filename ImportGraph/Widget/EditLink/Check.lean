@@ -78,6 +78,16 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 
 end FileRegion
 
+end Widget
+
+def Lean.Lsp.TextEdit.toFileRegion? (textEdit : Lsp.TextEdit) : Option Widget.FileRegion :=
+  let { start, «end» } := textEdit.range
+  if start != «end» then some textEdit.range else
+  if start == ⟨0, 0⟩ then none else
+  some ⟨⟨start.line, 0⟩, some ⟨start.line + 1, 0⟩⟩
+
+namespace Widget
+
 /-- The hashed state of a file. This is either `.absent` or `.present hashes`, where `hashes` holds
 the saved hashes of the `regions : Array FileRegion`. -/
 inductive FileStateOf (regions : Array FileRegion) where
@@ -257,12 +267,6 @@ private def addDependences (dependences : NormalizedUriMap (Array FileRegion))
   extra.foldl (init := dependences) fun dependences (uri, region) =>
     addDependence dependences uri #[region]
 
-def landing (range : Lsp.Range) : Option FileRegion :=
-  let { start, «end» } := range
-  if start == ⟨0, 0⟩ && «end» == ⟨0, 0⟩ then none else
-  let stop := if «end».character == 0 && start.line < «end».line then «end» else ⟨«end».line + 1, 0⟩
-  some ⟨⟨start.line, 0⟩, some stop⟩
-
 def textDependencies (edit : Lsp.WorkspaceEdit) : NormalizedUriMap (Array FileRegion) :=
   let (dependences, _) := edit.allDocumentChanges.foldl
     (init := ((∅ : NormalizedUriMap (Array FileRegion)), (∅ : Std.TreeSet Lsp.DocumentUri)))
@@ -272,7 +276,7 @@ def textDependencies (edit : Lsp.WorkspaceEdit) : NormalizedUriMap (Array FileRe
         if created.contains e.textDocument.uri.normalize then (dependences, created) else
         let dependences := e.edits.foldl (init := dependences) fun dependences textEdit =>
           if textEdit.isTrivial then dependences else
-          addDependence dependences e.textDocument.uri (landing textEdit.range).toArray
+          addDependence dependences e.textDocument.uri textEdit.toFileRegion?.toArray
         (dependences, created)
       | .create c =>
         if c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) then (dependences, created)
