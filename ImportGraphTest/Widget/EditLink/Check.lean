@@ -343,7 +343,7 @@ info: #[{ uri := "untitled:Untitled-1",
               #[{ start := { line := 0, character := 0 }, stop? := some { line := 1, character := 0 } }] }]
 -/
 #guard_msgs in run_cmd do
-  let changes ← ({ document := FileMap.ofString "a\n" } : Baseline).changes
+  let changes ← ({ currentFileMap := FileMap.ofString "a\n" } : Baseline).changes
     (docAt "untitled:Untitled-1" "b\n") (replaceFirstLineAt "untitled:Untitled-1")
   logInfo (repr changes)
 
