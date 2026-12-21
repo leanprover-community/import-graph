@@ -148,65 +148,33 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
-/-- The text of each of `regions` in `text`, in order (see `FileRegion.slice`). -/
-def slices (regions : Array FileRegion) (text : FileMap) : Array String.Slice :=
-  regions.map (·.slice text)
-
-/-- A string that can follow e.g. `"has changed"` in messages, saying which lines of a file
-`regions` touch, counted from `1`, with lines which overlap or follow each other merged: `""` for
-the whole file, and otherwise e.g. `" in lines 3–5"` or `" in line 2, lines 7–9 or line 12
-onwards"`. -/
-def changeLocationSuffix (regions : Array FileRegion) : String := Id.run do
-  if regions.contains whole then return ""
-  -- The first and last line each region touches, if any; `none` for a last line at the end.
-  let spans : Array (Nat × Option Nat) := regions.filterMap fun r =>
-    if r.isEmpty then none else
-    some (r.start.line + 1, r.stop?.map fun stop =>
-      if stop.character == 0 then stop.line else stop.line + 1)
-  let mut merged : Array (Nat × Option Nat) := #[]
-  for (first, last?) in spans.qsort (·.1 < ·.1) do
-    match merged.back? with
-    | some (f, none) => merged := merged.pop.push (f, none)
-    | some (f, some l) =>
-      if first ≤ l + 1 then
-        merged := merged.pop.push (f, last?.map (max l ·))
-      else merged := merged.push (first, last?)
-    | none => merged := merged.push (first, last?)
-  let parts := merged.map fun
-    | (first, none) => s!"line {first} onwards"
-    | (first, some last) => if last ≤ first then s!"line {first}" else s!"lines {first}–{last}"
-  match parts.back? with
-  | none => return ""
-  | some last =>
-    if parts.size == 1 then return s!" in {last}"
-    return s!" in {", ".intercalate parts.pop.toList} or {last}"
-
 end FileRegion
 
 /-- The state of a file on disk. -/
 inductive FileState where
   /-- There is no file. -/
   | absent
-  /-- There is a file, and `hash` is the hash of the part of its contents in question. -/
-  | present (hash : UInt64)
+  /-- There is a file, and `hashes` are the hashes of the regions of its contents in question, in
+  order. -/
+  | present (hashes : Array UInt64)
 deriving Inhabited, BEq, Repr
 
 namespace FileState
 
 /-- The state of what `dependence` is on in a file whose text is `text`. -/
 def ofText (text : FileMap) (dependence : Array FileRegion := #[.whole]) : FileState :=
-  .present (hash (FileRegion.slices dependence text))
+  .present (dependence.map fun region => hash (region.slice text))
 
 /-- The current state of what `dependence` is on in the file at `path` on disk.
 
 Contents which are valid UTF-8 are read with `\r\n` line endings as `\n`, as the Lean server reads a
 document (see `Lean.Server.DocumentMeta.text`): line endings do not change where an edit's
-positions point. Other contents are hashed whole, as bytes. -/
+positions point. Other contents are hashed whole, as bytes, for each region. -/
 def readDisk (path : System.FilePath) (dependence : Array FileRegion := #[.whole]) :
     IO FileState := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
-  let some text := String.fromUTF8? bytes | return .present bytes.hash
+  let some text := String.fromUTF8? bytes | return .present (dependence.map fun _ => bytes.hash)
   return ofText (FileMap.ofString text.crlfToLf) dependence
 
 /-- Whether a file in state `after` has the same contents as one in state `before`, or is empty
@@ -235,9 +203,9 @@ inductive DependencyChangeKind where
   | created
   /-- The file existed, and now does not. -/
   | deleted
-  /-- The file exists, as it did, but the part of its text which the edit depends on, `dependence`,
-  is different. -/
-  | changed (dependence : Array FileRegion)
+  /-- The file exists, as it did, but the text of `regions`, which the edit depends on, is
+  different. -/
+  | changed (regions : Array FileRegion)
 deriving Inhabited, BEq, Repr
 
 /-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
@@ -255,12 +223,40 @@ structure DependencyChange where
   kind : DependencyChangeKind
 deriving Inhabited, BEq, Repr
 
+/-- The lines which `regions` touch, counted from `1`, with lines which overlap or follow each other
+merged, for messages: e.g. `"lines 3–5 and 9"`, or `none` if they include the whole file or no
+text. -/
+private def linesDescription (regions : Array FileRegion) : Option String := Id.run do
+  if regions.contains .whole then return none
+  -- The first and last line of each region with text; `none` for a last line at the end.
+  let spans : Array (Nat × Option Nat) := regions.filterMap fun r =>
+    if r.isEmpty then none else
+    some (r.start.line + 1, r.stop?.map fun stop =>
+      if stop.character == 0 then stop.line else stop.line + 1)
+  let mut merged : Array (Nat × Option Nat) := #[]
+  for (first, last?) in spans.qsort (·.1 < ·.1) do
+    match merged.back? with
+    | some (f, some l) =>
+      if first ≤ l + 1 then merged := merged.pop.push (f, last?.map (max l ·))
+      else merged := merged.push (first, last?)
+    | some (_, none) => pure ()
+    | none => merged := merged.push (first, last?)
+  let parts := merged.map fun
+    | (first, none) => s!"{first} onwards"
+    | (first, some last) => if last ≤ first then s!"{first}" else s!"{first}–{last}"
+  let some last := parts.back? | return none
+  let several := parts.size > 1 || merged.any fun (first, last?) => last?.all (first < ·)
+  let lines := if parts.size == 1 then last else s!"{", ".intercalate parts.pop.toList} and {last}"
+  return s!"line{if several then "s" else ""} {lines}"
+
 /-- A sentence saying what `change` is, for messages. -/
 def DependencyChange.message (change : DependencyChange) : String :=
   let what := match change.kind with
     | .created => "has been created"
     | .deleted => "has been deleted"
-    | .changed dependence => s!"has changed{FileRegion.changeLocationSuffix dependence}"
+    | .changed regions => match linesDescription regions with
+      | some lines => s!"has changed in {lines}"
+      | none => "has changed"
   s!"{change.uri.toDisplayString} {what} since this link was made."
 
 /-- The states on disk of what dependences are on in some files, at some moment. -/
@@ -287,7 +283,9 @@ def changes (s : FileSnapshot) : IO (Array DependencyChange) :=
     let kind := match r.state, now with
       | .absent, _ => .created
       | _, .absent => .deleted
-      | _, _ => .changed r.dependence
+      | .present before, .present after =>
+        .changed <| r.dependence.zipIdx.filterMap fun (region, i) =>
+          if before[i]? == after[i]? then none else some region
     return some { uri := r.uri.normalize, kind }
 
 /-- The files of `s` which have not changed on disk since `s` was taken, counting a file which was
@@ -425,8 +423,10 @@ private def changesIn (b : Baseline) (disk : FileSnapshot)
     IO (Array DependencyChange) := do
   let uri := doc.uri.normalize
   let documentChange? : Option DependencyChange := dependences[uri]? |>.bind fun dependence => do
-    guard (FileRegion.slices dependence b.document != FileRegion.slices dependence doc.text)
-    return { uri, kind := .changed dependence }
+    let changed := dependence.filter fun region =>
+      region.slice b.document != region.slice doc.text
+    guard !changed.isEmpty
+    return { uri, kind := .changed changed }
   let others : FileSnapshot := { records := disk.records.filter (!·.uri.normEq doc.uri) }
   return documentChange?.toArray ++ (← others.changes)
 
