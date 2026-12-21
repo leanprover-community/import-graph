@@ -271,11 +271,14 @@ private def textEditRegions (edit : Lsp.WorkspaceEdit) :
   for change in edit.allDocumentChanges do
     match change with
     | .edit e =>
+      -- We can rely on creations coming before edits (if well-formed)
       if created.contains e.textDocument.uri.normalize then continue
       for textEdit in show Array Lsp.TextEdit from e.edits do
         unless textEdit.isTrivial do
+          -- Note: still add `#[]` if `textEdit.toFileRegion? = none`, since we care if it exists
           regions := addDependence regions e.textDocument.uri textEdit.toFileRegion?.toArray
     | .create c =>
+      -- With `ignoreIfExists`, the file may already exist, so later text edits may be to its text.
       unless c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) do
         created := created.insert c.uri.normalize
     | _ => pure ()
