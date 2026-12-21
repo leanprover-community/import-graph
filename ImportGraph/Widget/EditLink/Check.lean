@@ -165,6 +165,9 @@ structure DependencyChange where
   kind : DependencyChangeKind
 deriving Inhabited, BEq, Repr
 
+/-- Note that we do not provide a more granular report since we do not want to impose the necessary
+dependence on a `FileMap` that would be necessary to convert `FileRegion`'s `Lsp.Position` data to
+diagnostic-style `Lean.Position`s. -/
 private def linesDescription (regions : Array FileRegion) : Option String := Id.run do
   if regions.contains .whole then return none
   -- The first and last line of each region with text; `none` for a last line at the end.
