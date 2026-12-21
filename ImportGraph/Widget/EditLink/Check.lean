@@ -111,8 +111,9 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
-to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
+/-- What part of a file an edit depends on. We use this to perform up-to-date checking for
+potentially stale edits. For now, each `EditDependence` is either a prefix of the file or the whole
+file. -/
 inductive EditDependence where
   /-- All of the file, e.g. because the edit renames or deletes it. -/
   | whole
@@ -133,8 +134,8 @@ def isMereExistence : EditDependence → Bool
   | .upTo ⟨0, 0⟩ => true
   | _ => false
 
-/-- `.whole` comparisons are greater than `.upTo` comparisons, and `upTo` comparisons inherit their
-order from their position. -/
+/-- We use the inclusion ordering on `EditDependence`. `.whole` comparisons are greater than
+`.upTo` comparisons, and `upTo` comparisons inherit their order from their position. -/
 def cmp : EditDependence → EditDependence → Ordering
   | .upTo pos₁, .upTo pos₂ => compare pos₁ pos₂
   | .whole, .upTo _ => .gt
