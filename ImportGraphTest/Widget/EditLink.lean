@@ -46,7 +46,7 @@ info: [{"content": {"text": "a", "hasIcon": true}},
 meta def doc : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
 
 /-- An edit inserting at the start of line 2 of `a.txt`. -/
-meta def insertA : WorkspaceEdit := .insertText "file:///d/a.txt" ⟨2, 0⟩ "x"
+meta def insertA : WorkspaceEdit := .insertTextAt "file:///d/a.txt" ⟨2, 0⟩ "x"
 
 -- The unsaved files, then the start of the first change.
 /--
@@ -147,10 +147,11 @@ elab "#edit_link_demo" : command => liftCoreM do
   let newTxt := System.Uri.pathToUri (dir / "new.txt")
   let existingTxt := System.Uri.pathToUri (dir / "existing.txt")
   let revealedTxt := System.Uri.pathToUri (dir / "revealed.txt")
-  let insert uri := WorkspaceEdit.insertText uri ⟨0, 0⟩ "inserted at the top\n"
+  let insert uri := WorkspaceEdit.insertTextAt uri ⟨0, 0⟩ "inserted at the top\n"
   let replaceFirstLine (uri : DocumentUri) : WorkspaceEdit := { documentChanges? := some #[.edit {
     textDocument := { uri, version? := none }
-    edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩, newText := "replaced the first line\n" }] }] }
+    edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩
+                 newText := "replaced the first line\n" }] }] }
   let fileMap ← getFileMap
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
@@ -174,12 +175,13 @@ elab "#edit_link_demo" : command => liftCoreM do
       (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
       (.text "Create plain.txt" (hasIcon := false)),
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
+    ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 10\n")
       "Append a comment to this file",
     ← lazyEditLink (display := "Insert the line count of existing.txt (lazy)") do
       let lines := (← IO.FS.lines (dir / "existing.txt")).size
-      return { toWorkspaceEdit := .insertText existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n"
-               extraDependencies := #[(existingTxt, .whole)] },
+      return {
+        toWorkspaceEdit := .insertTextAt existingTxt ⟨0, 0⟩ s!"{lines} lines when clicked\n"
+        extraDependencies := #[(existingTxt, .whole)] },
     ← lazyEditLink (display := "Fail to compute an edit (lazy)") do
       throwError "this edit cannot be computed",
     ← lazyEditLink (display := "Create slow.txt slowly (lazy)") do

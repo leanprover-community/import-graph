@@ -23,7 +23,8 @@ meta def elsewhere : DocumentMeta :=
 /-- info: `Check.lean` already exists. -/
 #guard_msgs in run_cmd do
   let path ← IO.FS.realPath (← getFileName)
-  logInfo (existingFilesMessage (← existingCreates (.createFile (System.Uri.pathToUri path) "")))
+  let existing ← alreadyExistingCreatedFiles (.createFile (System.Uri.pathToUri path) "")
+  logInfo (alreadyExistingFilesMessage existing)
 
 /-- info: some "The edit was not applied." -/
 #guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
@@ -34,13 +35,14 @@ meta def elsewhere : DocumentMeta :=
 -- An edit to the text of the current document which was not applied was out of date.
 /-- info: some "`Elsewhere.lean` changed in the editor while the edit was being applied." -/
 #guard_msgs in #eval
-  guessNotAppliedReason? elsewhere (.insertText "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
+  guessNotAppliedReason? elsewhere
+    (.insertTextAt "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
 
 -- A document without a `file://` URI is recognized by its URI.
 /-- info: some "`untitled:Untitled-1` changed in the editor while the edit was being applied." -/
 #guard_msgs in #eval
   guessNotAppliedReason? (docAt "untitled:Untitled-1")
-    (.insertText "untitled:Untitled-1" ⟨0, 0⟩ "x")
+    (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x")
 
 /-! ## Files whose unsaved changes cannot be seen
 
@@ -48,7 +50,7 @@ One case for each case of `diskTextDependencies`'s documentation, in order. -/
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
-  .insertText uri ⟨line, 0⟩ "inserted\n"
+  .insertTextAt uri ⟨line, 0⟩ "inserted\n"
 
 /-- An edit creating the file at `uri` with options `options`. -/
 meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : WorkspaceEdit :=
@@ -159,7 +161,7 @@ meta def replaceFirstLine (file : String) (dir : System.FilePath) : WorkspaceEdi
 
 /-- An edit inserting a line at the start of `file` in `dir`. -/
 meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
-  .insertText (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
+  .insertTextAt (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
 
 /-- info: #[] -/
 #guard_msgs in run_cmd changeReasons (replaceFirstLine "old.txt")
@@ -233,14 +235,14 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨0, 2⟩)])
     fun dir => IO.FS.writeFile (dir / "old.txt") "olX\n"
 
-/-- info: #["`old.txt` has changed at or above line 1 since this link was made."] -/
+/-- info: #["`old.txt` has changed on or above line 1 since this link was made."] -/
 #guard_msgs in run_cmd
   changeReasons (insertInto "old.txt")
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨0, 2⟩)])
     fun dir => IO.FS.writeFile (dir / "old.txt") "Xld\n"
 
 -- A position past the end of the file depends on all of it.
-/-- info: #["`old.txt` has changed at or above line 6 since this link was made."] -/
+/-- info: #["`old.txt` has changed on or above line 6 since this link was made."] -/
 #guard_msgs in run_cmd
   changeReasons (insertInto "old.txt")
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨5, 7⟩)])
@@ -276,7 +278,7 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 -- Files without `file://` URIs are not in the snapshot.
 /-- info: #[] -/
 #guard_msgs in
-run_cmd changeReasons (fun _ => .insertText "untitled:Untitled-1" ⟨0, 0⟩ "")
+run_cmd changeReasons (fun _ => .insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "")
 
 -- The current document is checked by its text: here, it has no file.
 /-- info: #[] -/
@@ -407,7 +409,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline alreadyApplied with
     | .unsupported reason => s!"unsupported: {reason}"
-    | .filesAlreadyExist files => s!"files already exist: {existingFilesMessage files}"
+    | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
       let toConfirm := found.filter confirmCfg
       let toConfirm := if editorConfirms then toConfirm.notShownInPreview else toConfirm
@@ -492,7 +494,7 @@ meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before aft
     (some { document := FileMap.ofString before }) (alreadyApplied := false)
   logInfo <| match found with
     | .unsupported reason => s!"unsupported: {reason}"
-    | .filesAlreadyExist files => s!"files already exist: {existingFilesMessage files}"
+    | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found => if found.isEmpty then "nothing to ask" else s!"asks: {found.message}"
 
 -- An edit which does not touch the current document does not depend on it.
