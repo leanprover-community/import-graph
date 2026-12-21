@@ -158,9 +158,9 @@ document `doc` when the user chooses it, or why it gives none.
 It gives none while something is under way with the edit from the link (see
 `EditLinkData.progress`). Otherwise, the edit is checked with `precheck`, as when the link is
 clicked. If it needs confirmation, it is marked with `Lsp.WorkspaceEdit.requireConfirmation`, so
-that the editor asks the user to confirm it, with the reason as its description. It is refused if
-the editor cannot ask, or if it changes the text of files other than `doc` (see
-`Lsp.WorkspaceEdit.hasUnversionedTextEdits`).
+that the editor asks the user to confirm it, with the reason as its description; an editor which
+cannot ask applies it without asking. It is refused if it changes the text of files other than `doc`
+(see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`).
 -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
@@ -176,10 +176,8 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     let toConfirm := found.filter link.confirmCfg
     if toConfirm.isEmpty then return .ok (versioned link.edit)
     let reason := toConfirm.message
-    let edit := link.edit.requireConfirmation title reason
-    if let some unsupported := edit.unsupportedReason? caps then
-      return .error s!"{reason} {unsupported}"
-    return .ok (versioned edit)
+    -- If the editor cannot ask the user to confirm the edit, it applies it without asking.
+    return .ok (versioned (link.edit.requireConfirmation title reason))
 
 /-- Offers the code actions of the edit links whose syntax (see `EditCodeAction.ref`) is on the
 lines of `params.range`.
