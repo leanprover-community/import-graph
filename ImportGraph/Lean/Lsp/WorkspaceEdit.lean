@@ -104,8 +104,8 @@ def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
-/-- Annotates every change in `edit` with the change annotation `id`. Overwrites any existing
-annotations of the changes.
+/-- Annotates every change in `edit` with the change annotation `id`. (Overwrites any existing
+annotations of the changes and drops all previous `changeAnnotations?`.)
 
 Moves `changes?` into `documentChanges?` if necessary first (see
 `migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
@@ -114,7 +114,13 @@ def annotateWith (id : String) (annotation : ChangeAnnotation) (edit : Workspace
   let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
-    changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id annotation }
+    changeAnnotations? := Id.run do
+      -- Check that there is a change.
+      if let some arr := edit.documentChanges? then
+        if arr.any (!· matches .edit { edits := #[], .. }) then
+          return some {(id, annotation)}
+      return none
+    }
 
 /-- The annotation ID used by `requireConfirmation`. -/
 def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
