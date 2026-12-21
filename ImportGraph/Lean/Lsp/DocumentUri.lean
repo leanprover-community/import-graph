@@ -7,10 +7,6 @@ module
 
 public import Lean.Data.Lsp.BasicAux
 
-/-!
-# Additional utilities for Document URIs
--/
-
 public section
 
 namespace ImportGraph
