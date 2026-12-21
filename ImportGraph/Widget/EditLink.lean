@@ -102,7 +102,8 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     unless force do
       let toConfirm := found.filter link.confirmCfg
       -- The editor's own confirmation, if it asks for one, shows the rest.
-      let toConfirm := if edit.needsConfirmation then toConfirm.notShownInPreview else toConfirm
+      let toConfirm :=
+        if edit.needsConfirmation then toConfirm.notShownInPreview edit else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     unlessCancelled cancelTk do
@@ -111,7 +112,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
-    let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · #[.whole])
+    let before ← DiskRecord.take <| others.foldl (init := ∅) (·.insert · #[.whole])
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
     if let some reason ← link.claimFor edit then
