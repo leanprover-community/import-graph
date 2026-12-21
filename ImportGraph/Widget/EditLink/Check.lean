@@ -264,22 +264,22 @@ private def addDependence (dependences : NormalizedUriMap (Array FileRegion))
 /-- The regions of the existing text of each file which the text edits of `edit` replace, or the
 lines they insert into (see `Lean.Lsp.TextEdit.toFileRegion?`). Text edits to a file which `edit`
 has created by then, without `ignoreIfExists` (or with `overwrite`), are left out. -/
-private def textEditRegions (edit : Lsp.WorkspaceEdit) : NormalizedUriMap (Array FileRegion) :=
-  let (regions, _) := edit.allDocumentChanges.foldl
-    (init := ((∅ : NormalizedUriMap (Array FileRegion)), (∅ : Std.TreeSet Lsp.DocumentUri)))
-    fun (regions, created) change =>
-      match change with
-      | .edit e =>
-        if created.contains e.textDocument.uri.normalize then (regions, created) else
-        let regions := e.edits.foldl (init := regions) fun regions textEdit =>
-          if textEdit.isTrivial then regions else
-          addDependence regions e.textDocument.uri textEdit.toFileRegion?.toArray
-        (regions, created)
-      | .create c =>
-        if c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) then (regions, created)
-        else (regions, created.insert c.uri.normalize)
-      | _ => (regions, created)
-  regions
+private def textEditRegions (edit : Lsp.WorkspaceEdit) :
+    NormalizedUriMap (Array FileRegion) := Id.run do
+  let mut regions : NormalizedUriMap (Array FileRegion) := ∅
+  let mut created : Std.TreeSet Lsp.DocumentUri := ∅
+  for change in edit.allDocumentChanges do
+    match change with
+    | .edit e =>
+      if created.contains e.textDocument.uri.normalize then continue
+      for textEdit in show Array Lsp.TextEdit from e.edits do
+        unless textEdit.isTrivial do
+          regions := addDependence regions e.textDocument.uri textEdit.toFileRegion?.toArray
+    | .create c =>
+      unless c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) do
+        created := created.insert c.uri.normalize
+    | _ => pure ()
+  return regions
 
 /-- `textEditRegions edit` together with what `edit.extraDependencies` names. -/
 private def textDependencies (edit : CheckableWorkspaceEdit) :
