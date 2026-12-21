@@ -45,7 +45,7 @@ info: [{"content": {"text": "a", "hasIcon": true}},
 meta def doc : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
 
 /-- An edit inserting at the start of line 2 of `a.txt`. -/
-meta def insertA : WorkspaceEdit := .insertText "file:///d/a.txt" ⟨2, 0⟩ "x"
+meta def insertA : WorkspaceEdit := .insertTextAt "file:///d/a.txt" ⟨2, 0⟩ "x"
 
 -- The unsaved files, then the start of the first change.
 /--
@@ -93,7 +93,7 @@ meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
   match ← codeActionEdit vscodeCaps doc link "Title" with
-  | .ok edit => logInfo (toString edit.toJsonWithNullVersions)
+  | .ok edit => logInfo (toString edit._toJsonWithNullVersions)
   | .error reason => logInfo reason
 
 -- An edit to the current document is given its version.
@@ -105,7 +105,7 @@ info: {"documentChanges":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
      "newText": "x"}]}]}
 -/
-#guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x"))
+#guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x"))
 
 -- An edit which needs confirmation asks for it in the editor, with the reason.
 /--
@@ -123,23 +123,24 @@ info: {"documentChanges":
    "description": "This edit has already been applied."}}}
 -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (status := .applied))
+  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (status := .applied))
 
 -- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .applying))
+  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (progress := .applying))
 
 /-- info: This edit is already being handled in the editor preview. -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertText doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
+  logCodeActionEdit
+    (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
 
 -- An edit to the text of another file cannot be a code action yet.
 /--
 info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
 -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertText "file:///d/a.txt" ⟨0, 0⟩ "x"))
+  logCodeActionEdit (← linkTo (.insertTextAt "file:///d/a.txt" ⟨0, 0⟩ "x"))
 
 /-! ## Manual checks
 
@@ -207,10 +208,11 @@ elab "#edit_link_demo" : command => liftCoreM do
   let newTxt := System.Uri.pathToUri (dir / "new.txt")
   let existingTxt := System.Uri.pathToUri (dir / "existing.txt")
   let revealedTxt := System.Uri.pathToUri (dir / "revealed.txt")
-  let insert uri := WorkspaceEdit.insertText uri ⟨0, 0⟩ "inserted at the top\n"
+  let insert uri := WorkspaceEdit.insertTextAt uri ⟨0, 0⟩ "inserted at the top\n"
   let replaceFirstLine (uri : DocumentUri) : WorkspaceEdit := { documentChanges? := some #[.edit {
     textDocument := { uri, version? := none }
-    edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩, newText := "replaced the first line\n" }] }] }
+    edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩
+                 newText := "replaced the first line\n" }] }] }
   let fileMap ← getFileMap
   let thisFile := System.Uri.pathToUri (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
@@ -234,14 +236,14 @@ elab "#edit_link_demo" : command => liftCoreM do
       (hoverText := "Create icon.txt"),
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
       (.text "Create plain.txt" (hasIcon := false)),
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 10\n")
+    ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 10\n")
       "Append a comment to this file",
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "Insert into existing.txt and other.txt, staying here" (reveal := .none),
     m!"{← link12.widget { content := "Insert into new.txt"
                           confirmInEditorIcon? := some { side := .before } }} \
       {← link12.widget (.text "(the same link)" (hasIcon := false))}",
-    ← editLink (.insertText thisFile endOfThisFile "\n-- appended by link 13\n")
+    ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 13\n")
       "Append a comment to this file (also a quick fix here)"
       (codeAction? := some { ref := ← getRef, title := "Append a comment (link 13)" }),
     ← editLink (insert existingTxt) "Insert into existing.txt (its quick fix refuses)"
