@@ -6,6 +6,8 @@ import ImportGraphTest.FromSource
 import ImportGraphTest.Html
 import ImportGraphTest.ImportDiff.Test
 import ImportGraphTest.Imports
+import ImportGraphTest.Lean.Lsp.DocumentUri
+import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 import ImportGraphTest.ImportPretty
 import ImportGraphTest.MinImports.Basic
 import ImportGraphTest.MinImports.Indirect.Attr
