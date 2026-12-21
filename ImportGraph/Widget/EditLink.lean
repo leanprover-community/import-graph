@@ -104,9 +104,12 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
     RequestM (RequestTask ApplyEditOutcome) := do
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let edit : CheckableWorkspaceEdit := if confirmInEditor then
-      let label := link.editorLabel?.getD "Apply edit"
-      { edit with toWorkspaceEdit := edit.requireConfirmation label }
+  let marked := edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
+  -- If the editor cannot ask the user to confirm the edit, it is applied without asking: applying
+  -- it is more useful than holding to the wish to confirm it.
+  let edit : CheckableWorkspaceEdit :=
+    if confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
+      { edit with toWorkspaceEdit := marked }
     else edit
   match ← precheck caps doc edit baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
