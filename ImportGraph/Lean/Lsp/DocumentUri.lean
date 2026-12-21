@@ -8,27 +8,25 @@ module
 public import Lean.Data.Lsp.BasicAux
 
 /-!
-# Additional utilities for URIs
+# Additional utilities for Document URIs
 -/
 
 public section
 
 namespace ImportGraph
 
-/-- `uri` in one spelling for each file it names: a `file://` URI is decoded into its path (see
-`System.Uri.fileUriToPath?`) and encoded again (see `System.Uri.pathToUri`), and any other URI is
-left as it is. So `file://` URIs which escape the same path differently normalize to the same URI,
-and normalizing a second time changes nothing.
+/-- Normalizes the filepath underlying a URI (in the sense of `System.Filepath.normalize`) if there
+is one. Otherwise, returns the URI unchanged.
 
-Only the spelling is normalized. `.` and `..` segments and symbolic links are not resolved, so the
-URIs of two different paths to the same file normalize differently. The host of a `file://` URI is
-dropped, as `System.Uri.fileUriToPath?` drops it. On Windows, the drive letter and the separators
-are made uniform (see `System.FilePath.normalize`). -/
+This is generally only needed when comparing possibly non-normalized URIs from the editor with URIs
+constructed by a metaprogram, which can differ in e.g. path separators. -/
 def Lean.Lsp.DocumentUri.normalize (uri : Lean.Lsp.DocumentUri) :
     Lean.Lsp.DocumentUri :=
   (System.Uri.fileUriToPath? uri).elim uri System.Uri.pathToUri
 
-/-- Whether `uri` and `uri'` normalize to the same URI (see `normalize`): whether they name the same
-file, up to what normalizing does not resolve. -/
+/-- Compares two URIs after normalizing. See `DocumentUri.normalize`.
+
+This is generally only needed when comparing possibly non-normalized URIs from the editor with URIs
+constructed by a metaprogram, which can differ in e.g. path separators. -/
 def Lean.Lsp.DocumentUri.normEq (uri uri' : Lean.Lsp.DocumentUri) : Bool :=
   normalize uri == normalize uri'

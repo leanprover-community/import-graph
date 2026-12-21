@@ -3,7 +3,7 @@ module
 public meta import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Elab.Command
 
-open Lean Lsp
+open Lean Lsp ImportGraph ImportGraph.Lean.Lsp
 
 /-! ## Serialization -/
 
@@ -17,7 +17,7 @@ info: {"documentChanges":
      "newText": "hello\n"}]}]}
 -/
 #guard_msgs in
-#eval (WorkspaceEdit.createFile "file:///a.txt" "hello\n").toJsonWithNullVersions
+#eval (WorkspaceEdit.createFile "file:///a.txt" "hello\n")._toJsonWithNullVersions
 
 -- Existing versions are kept.
 /--
@@ -29,7 +29,7 @@ info: {"documentChanges":
      "newText": "x"}]}]}
 -/
 #guard_msgs in
-#eval WorkspaceEdit.toJsonWithNullVersions <| .ofTextDocumentEdit
+#eval WorkspaceEdit._toJsonWithNullVersions <| .ofTextDocumentEdit
   { textDocument := { uri := "file:///a.txt", version? := some 3 },
     edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] }
 
@@ -50,7 +50,7 @@ info: {"documentChanges":
 -/
 #guard_msgs in
 #eval ((WorkspaceEdit.createFile "file:///a.txt" "hello\n").requireConfirmation
-  "Create a.txt").toJsonWithNullVersions
+  "Create a.txt")._toJsonWithNullVersions
 
 /-! ## `changes?` -/
 
@@ -73,7 +73,7 @@ info: {"documentChanges":
   {"needsConfirmation": true, "label": "Insert y"}}}
 -/
 #guard_msgs in
-#eval (changesOnly.requireConfirmation "Insert y").toJsonWithNullVersions
+#eval (changesOnly.requireConfirmation "Insert y")._toJsonWithNullVersions
 
 -- `changes?` is moved after existing `documentChanges?` when both are present.
 /--
@@ -91,8 +91,9 @@ info: {"documentChanges":
      "newText": "y"}]}]}
 -/
 #guard_msgs in
-#eval ({ changesOnly with documentChanges? := (WorkspaceEdit.createFile "file:///a.txt" "x").documentChanges? }
-  : WorkspaceEdit).toDocumentChanges.toJsonWithNullVersions
+#eval ({ changesOnly with
+    documentChanges? := (WorkspaceEdit.createFile "file:///a.txt" "x").documentChanges? }
+  : WorkspaceEdit).migrateChangesToDocumentChanges._toJsonWithNullVersions
 
 /-! ## Client capabilities -/
 
@@ -148,7 +149,7 @@ public meta def mixedEdit : WorkspaceEdit :=
 /--
 info: (Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt"], Std.TreeSet.ofList ["file:///a.txt", "file:///c.txt"])
 -/
-#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.modifiedFiles)
+#guard_msgs in #eval (mixedEdit.createdFiles, mixedEdit.textEditedFiles)
 
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
@@ -203,7 +204,8 @@ info: {"uri": "file:///a.txt",
  {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}
 -/
 #guard_msgs in #eval
-  let insertAt (line : Nat) : TextEdit := { range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := "x" }
+  let insertAt (line : Nat) : TextEdit :=
+    { range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := "x" }
   let edit : WorkspaceEdit := { documentChanges? := some #[
     .edit { textDocument := { uri := "file:///a.txt" }, edits := #[insertAt 4] },
     .edit { textDocument := { uri := "file:///b.txt" }, edits := #[insertAt 0] },
@@ -227,8 +229,10 @@ info: {"documentChanges":
 #guard_msgs in #eval
   ({ changesOnly with
       documentChanges? :=
-        (WorkspaceEdit.insertText "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
-    : WorkspaceEdit).withVersion (· == "file:///a.txt") 7 |>.toJsonWithNullVersions
+        (WorkspaceEdit.insertTextAt "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
+    : WorkspaceEdit).fillMissingVersions
+      (fun uri => if uri == "file:///a.txt" then some 7 else none)
+    |>._toJsonWithNullVersions
 
 /-! ## Codicons -/
 
@@ -245,13 +249,13 @@ info: [some "new-file", some "trash", some "diff-renamed", some "diff-single", s
   .createFile "file:///a.txt" "hello\n",
   { documentChanges? := some #[.delete { uri := "file:///a.txt" }] },
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] },
-  .insertText "file:///a.txt" ⟨0, 0⟩ "x",
-  .insertText "file:///a.txt" ⟨0, 0⟩ "x" ++ .insertText "file:///b.txt" ⟨0, 0⟩ "y",
+  .insertTextAt "file:///a.txt" ⟨0, 0⟩ "x",
+  .insertTextAt "file:///a.txt" ⟨0, 0⟩ "x" ++ .insertTextAt "file:///b.txt" ⟨0, 0⟩ "y",
   -- Creating one file and editing another.
-  .createFile "file:///a.txt" "hello\n" ++ .insertText "file:///b.txt" ⟨0, 0⟩ "y",
+  .createFile "file:///a.txt" "hello\n" ++ .insertTextAt "file:///b.txt" ⟨0, 0⟩ "y",
   -- Nothing, and a trivial text edit.
   ∅,
-  .insertText "file:///a.txt" ⟨0, 0⟩ ""]
+  .insertTextAt "file:///a.txt" ⟨0, 0⟩ ""]
 
 -- Renaming a file and editing its text under its new name changes one file.
 /-- info: some "diff-single" -/

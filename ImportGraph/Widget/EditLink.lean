@@ -99,7 +99,7 @@ inductive RevealLocation where
   | firstEdit
   /-- The location `loc`, in the files as they are after the edit. -/
   | location (loc : Lsp.Location)
-  deriving Inhabited, BEq
+deriving Inhabited, BEq
 
 /-- The documents to show, in order, once `edit` has been applied from the document `doc`, leaving
 its changes to the files `unsaved` unsaved: first those files, so that the user sees that they need
@@ -126,7 +126,7 @@ inductive EditProgress where
   confirms or discards it. The editor may leave it there for as long as the user does neither, e.g.
   if the user closes the preview. -/
   | inEditorPreview
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- Why the edit cannot be applied again while `progress` is under way, unless it is idle. -/
 def EditProgress.busyReason? : EditProgress → Option String
@@ -161,7 +161,7 @@ structure EditLinkData where
   /-- What is under way with the edit from this link, by any widget showing it. While anything is,
   `applyEditViaServer` does not send it again (see `EditLinkData.claimFor`). -/
   progress : IO.Ref EditProgress
-  deriving TypeName
+deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
 inductive ApplyEditOutcome where
@@ -185,7 +185,7 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
   /-- The edit was not sent to the editor, since the user cancelled it first. -/
   | cancelled
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- What the edit link says if the editor did not apply its edit, and neither the editor nor
 `guessNotAppliedReason?` nor the caller of `editLink` can say why. -/
@@ -220,9 +220,10 @@ the editor has not yet replied to a request to apply the edit from the link, e.g
 widget showing it, the edit is not sent again (see `EditLinkData.claimFor`).
 
 Edits to the text of the current document are given its current version (see
-`Lsp.WorkspaceEdit.withVersion`), so that they are not applied if it has changed since. If the
-editor applies the edit, the outcome lists the documents to show (see `documentsToShow`). If it does
-not, the edit was refused if it would create a file which now exists (see `existingCreates`).
+`Lsp.WorkspaceEdit.fillMissingVersion`), so that they are not applied if it has
+changed since. If the editor applies the edit, the outcome lists the documents to show (see
+`documentsToShow`). If it does not, the edit was refused if it would create a file which now exists
+(see `alreadyExistingCreatedFiles`).
 Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
 gives the link's `notAppliedHint`. -/
 def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
@@ -237,7 +238,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
   match ← precheck caps doc edit link.baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
-    return ServerTask.pure <| .ok (.filesAlreadyExist (existingFilesMessage files))
+    return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
     unless force do
       let toConfirm := found.filter link.confirmCfg
@@ -246,11 +247,11 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     unlessCancelled cancelTk do
-    -- Update the version of the current document just in case there's a race and the version
-    -- changes between clicking and applying.
-    let edit := edit.withVersion (·.normEq doc.uri) doc.version
+    -- Attach the version of the document we just checked, so that the editor
+    -- refuses the edits to it if the document changes before the edits are applied.
+    let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
-    let others := edit.modifiedFiles.filter (!·.normEq doc.uri)
+    let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
     let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · .whole)
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
@@ -259,7 +260,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
     let release : BaseIO Unit := link.progress.set .idle
     let response ← try
         RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
-          "workspace/applyEdit" params.toJsonWithNullVersions
+          "workspace/applyEdit" params._toJsonWithNullVersions
       catch e => release; throw e
     RequestM.mapTaskCheap response fun response => do
       release
@@ -268,8 +269,8 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
         if result.applied then
           link.applied.set .applied
           return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-        let existing ← existingCreates edit
-        unless existing.isEmpty do return .filesAlreadyExist (existingFilesMessage existing)
+        let existing ← alreadyExistingCreatedFiles edit
+        unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
         let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
         return .notApplied (reason?.getD link.notAppliedHint)
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
@@ -287,7 +288,7 @@ structure ApplyEditParams where
   confirmInEditor : Bool := false
   /-- The ID the widget gave this call, for cancelling it (see `CallCancellation`). -/
   call : String
-  deriving RpcEncodable
+deriving RpcEncodable
 
 /-- Applies the edit of an edit link, computing it first if it is lazy, with `applyChecked`.
 
@@ -321,7 +322,7 @@ structure CancelEditParams where
   link : WithRpcRef EditLinkData
   /-- The ID of the call to `applyEditViaServer` to cancel. -/
   call : String
-  deriving RpcEncodable
+deriving RpcEncodable
 
 /-- Cancels the call `p.call` to `applyEditViaServer` of an edit link, whether or not that call
 has started. Returns at once; the call itself returns `.cancelled` if it had not yet sent the
@@ -360,7 +361,7 @@ structure EditCodeActionInfo where
   link : EditLinkData
   /-- The title of the code action. -/
   title : String
-  deriving TypeName
+deriving TypeName
 
 /-- The edit which the code action of `link`, titled `title`, gives the editor to apply from the
 document `doc` when the user chooses it, or why it gives none.
@@ -383,13 +384,13 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
 where
   /-- Checks the edit `edit` of `link`, as above. -/
   check (edit : CheckableWorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
-    let versioned (edit : Lsp.WorkspaceEdit) := edit.withVersion (·.normEq doc.uri) doc.version
+    let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
     if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
     match ← precheck caps doc edit link.baseline? (← link.applied.get) with
     | .unsupported reason => return .error reason
-    | .filesAlreadyExist files => return .error (existingFilesMessage files)
+    | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
     | .concerns found =>
       let toConfirm := found.filter link.confirmCfg
       if toConfirm.isEmpty then return .ok (versioned edit.toWorkspaceEdit)
@@ -441,7 +442,7 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
 inductive EditLinkDisplay.Side where
   | before
   | after
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- What an edit link shows, which applies its edit when clicked: text, with or without a preceding
 codicon, or a codicon alone. The codicon itself is chosen separately (see `EditLinkData.widget`).
@@ -455,7 +456,7 @@ inductive EditLinkDisplay.Content where
   | text (s : String) (hasIcon := true)
   /-- Displays just a codicon. -/
   | iconOnly
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace EditLinkDisplay.Content
 
@@ -496,7 +497,7 @@ structure EditLinkDisplay.ConfirmInEditorIcon where
   icon : String := "surround-with"
   /-- The text shown on hover. -/
   hoverText : String := "Review and apply in editor preview"
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- How an edit link is displayed: its content, which applies the edit when clicked, and, if
 `confirmInEditorIcon?` is given, a codicon next to it which applies the edit after the editor has
@@ -512,7 +513,7 @@ structure EditLinkDisplay where
   /-- The codicon which applies the edit after the editor has asked the user to confirm it, if
   any. -/
   confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 namespace EditLinkDisplay
 
@@ -555,7 +556,7 @@ structure EditLinkProps where
   hoverText : String
   editAsksEditor : Bool
   lazy : Bool
-  deriving Server.RpcEncodable
+deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
 `applyEditViaServer`, and the codicon `display.confirmInEditorIcon?`, if given, as a link which does
@@ -599,14 +600,14 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
     inEditorPreview: { iconName: spinner, title: 'Edit is being handled in the editor preview...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
     unconfirmed: { iconName: 'question', title: 'Apply this edit anyway?', color: warn },
-    notApplied:  { iconName: 'warning', title: 'Edit not applied; click to try again',
-      color: warn },
+    notApplied:  { iconName: 'warning',
+      title: 'Edit not applied; click to try again', color: warn },
     filesAlreadyExist: { iconName: 'warning',
       title: 'Edit not applied: it would create files which already exist', color: warn },
-    failed:      { iconName: 'error', title: 'Edit not applied: the editor reported an error',
-      color: err },
-    unsupported: { iconName: 'error', title: 'Edit not applied: the editor does not support it',
-      color: err },
+    failed:      { iconName: 'error',
+      title: 'Edit not applied: the editor reported an error', color: err },
+    unsupported: { iconName: 'error',
+      title: 'Edit not applied: the editor does not support it', color: err },
     error:       { iconName: 'error',
       title: 'Request to the Lean server failed; see the developer console', color: err },
   }
@@ -780,7 +781,7 @@ of them, or handled in the editor preview, none of them can apply it (see `EditL
 * `extraDependencies` is what else the edit depends on, besides what it changes, e.g. the
   declaration below an insertion (see `CheckableWorkspaceEdit.extraDependencies`).
 
-See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertText` and
+See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertTextAt` and
 `Lsp.WorkspaceEdit.requireConfirmation` for constructing edits, and `EditLinkData.newLazy` for
 computing the edit when the link is clicked. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
@@ -848,7 +849,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
+  let link ←
+    EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText
 
