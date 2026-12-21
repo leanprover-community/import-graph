@@ -175,8 +175,9 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
       return "The editor cannot ask for confirmation before applying this edit."
     -- vscode-languageclient drops the annotations of edits in `changes?` (see
     -- `migrateChangesToDocumentChanges`).
-    let annotated (edits : Array TextEdit) := edits.any (·.annotationId?.isSome)
-    if edit.changes?.any (·.any fun _ edits => annotated edits) then
+    let needsConfirmation (textEdit : TextEdit) := textEdit.annotationId?.any fun id =>
+      edit.changeAnnotations?.any (·[id]?.any (·.needsConfirmation))
+    if edit.changes?.any (·.any fun _ edits => edits.any needsConfirmation) then
       return "The editor may not ask for confirmation of the edits in `changes`."
   none
 
