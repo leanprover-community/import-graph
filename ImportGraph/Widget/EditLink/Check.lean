@@ -240,7 +240,7 @@ def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileCha
 
 /-- A change, since an edit link was made, to what its edit depends on in the file at `uri`. -/
 structure DependencyChange where
-  /-- The file, by its normalized URI. -/
+  /-- The URI of the file. -/
   uri : Lsp.DocumentUri
   /-- How it changed. -/
   kind : DependencyChangeKind
@@ -313,7 +313,7 @@ def changes (s : FileSnapshot) : IO (Array DependencyChange) :=
       | .present before, .present after =>
         .changed <| (r.regions.toVector.zip (before.zip after)).toArray.filterMap
           fun (region, before, after) => if before == after then none else some region
-    return some { uri := r.uri.normalize, kind }
+    return some { uri := r.uri, kind }
 
 /-- The files of `s` which exist on disk, but have not received text since the snapshot `s` was
 taken (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
@@ -450,12 +450,12 @@ copy of its text, and in other files, on disk. -/
 private def changesIn (b : Baseline) (disk : FileSnapshot)
     (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) (doc : DocumentMeta) :
     IO (Array DependencyChange) := do
-  let uri := doc.uri.normalize
-  let documentChange? : Option DependencyChange := dependences[uri]? |>.bind fun dependence => do
+  let documentChange? : Option DependencyChange := do
+    let dependence ← dependences[doc.uri.normalize]?
     let changed := dependence.filter fun region =>
       region.slice b.document != region.slice doc.text
     guard !changed.isEmpty
-    return { uri, kind := .changed changed }
+    return { uri := doc.uri, kind := .changed changed }
   let others : FileSnapshot := { records := disk.records.filter (!·.uri.normEq doc.uri) }
   return documentChange?.toArray ++ (← others.changes)
 
@@ -581,7 +581,7 @@ depends on for its changes to land (`textChanges`) and in what else it depends o
 (`otherChanges`) has the change to the larger part of it. -/
 def dependencyChanges (c : Concerns) : Array DependencyChange :=
   c.otherChanges.foldl (init := c.textChanges) fun changes change =>
-    match changes.findIdx? (·.uri == change.uri) with
+    match changes.findIdx? (·.uri.normEq change.uri) with
     | none => changes.push change
     | some i => changes.modify i fun earlier =>
       match earlier.kind, change.kind with
