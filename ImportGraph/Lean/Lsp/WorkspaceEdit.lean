@@ -238,7 +238,10 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
 /-- The files modified by `edit` via an actual (nontrivial) `TextEdit`. File creations, deletions,
 and renames per se are not counted. -/
 def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
-  edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
+  edit.allDocumentChanges.foldl (init := ∅) fun
+    | acc, .edit e => e.edits.foldl (init := acc) fun acc te =>
+      if te.isTrivial then acc else acc.insert e.textDocument.uri
+    | acc, _ => acc
 
 /-- The start of the topmost change made by `edit` to the first file it changes. (File deletions
 are ignored.)
