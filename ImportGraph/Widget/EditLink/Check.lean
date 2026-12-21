@@ -189,28 +189,34 @@ def receivedTextAfter {regions : Array FileRegion} (after before : FileStateOf r
   | _, _ => after != before
 
 /-- The hashes of `s`, if the file exists, without the regions they are of. -/
-def hashes? {regions : Array FileRegion} : FileStateOf regions → Option (Array UInt64)
+def hashes? : FileStateOf regions → Option (Array UInt64)
   | .absent => none
   | .present hashes => some hashes.toArray
 
 end FileStateOf
 
-/-- The state on disk of what a dependence is on in a file, at some moment. -/
+/-- A file location visible to the language server together with certain regions of interest, as
+well as the hashed state of those regions at some given moment (if present). -/
 structure FileRecord where
-  /-- The URI of the file. -/
+  /-- The URI of the file. Note: if using a path, prefer `FileRecord.path` rather than parsing. -/
   uri : Lsp.DocumentUri
-  /-- The path of the file, which `uri` is a `file://` URI of. -/
+  /-- The path of the file.
+
+  This is to some extent redundant with `FileRecord.uri`, but (1) URIs
+  may not be normalized, so there might be some discrepancy (2) it lets us avoid handling the failure branch that comes with re-parsing URIs into paths when extracting a path. -/
   path : System.FilePath
-  /-- What is recorded of the file. -/
-  dependence : Array FileRegion
-  /-- Its state. -/
-  state : FileStateOf dependence
+  /-- The regions of interest in the given file. -/
+  regions : Array FileRegion
+  /-- The hashed state of the regions of interest, or `.absent` if the file is absent. -/
+  state : FileStateOf regions
 deriving Inhabited, Repr
 
-/-- Records are equal if they are of the same regions of the same file, in the same state. -/
+-- Note: `deriving BEq` needs `LawfulBeq Lsp.Position` but that can't be derived down here, since
+-- the `.beq` helper is not exposed.
 instance : BEq FileRecord where
-  beq a b := a.uri == b.uri && a.path == b.path && a.dependence == b.dependence &&
-    a.state.hashes? == b.state.hashes?
+  beq a b :=
+    a.uri == b.uri && a.path == b.path && a.dependence == b.dependence
+      && a.state.hashes? == b.state.hashes?
 
 /-- How what an edit depends on in a file has changed since its link was made (see
 `DependencyChange`). -/
