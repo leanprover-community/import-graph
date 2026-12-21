@@ -447,32 +447,34 @@ info: (Std.TreeMap.ofList [("file:///a.txt",
 /-! ## Unsaved changes -/
 
 /-- Logs the files among `old.txt` and `new.txt` in a scratch directory (see `withScratchDir`) which
-exist on disk with the same text after `change`, counting `new.txt`, which does not exist before,
-if it is empty. -/
-meta def sameTextAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
+exist on disk and have not received text after `change`, counting `new.txt`, which does not exist
+before, if it is empty. -/
+meta def notReceivingTextAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
     withScratchDir fun dir => do
   let snapshot ← FileSnapshot.take <| Std.TreeMap.ofList <|
     ["old.txt", "new.txt"].map fun (file : String) =>
       (System.Uri.pathToUri (dir / file), #[FileRegion.whole])
   change dir
-  let same := (← snapshot.filesWithSameText).filterMap fun uri =>
+  let files := (← snapshot.filesNotReceivingText).filterMap fun uri =>
     (System.Uri.fileUriToPath? uri).bind (·.fileName)
-  logInfo (repr same)
+  logInfo (repr files)
 
 /-- info: #["old.txt"] -/
-#guard_msgs in run_cmd sameTextAfter fun _ => pure ()
+#guard_msgs in run_cmd notReceivingTextAfter fun _ => pure ()
 
 /-- info: #[] -/
-#guard_msgs in run_cmd sameTextAfter fun dir => IO.FS.writeFile (dir / "old.txt") "changed\n"
+#guard_msgs in
+run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "old.txt") "changed\n"
 
 /-- info: #[] -/
-#guard_msgs in run_cmd sameTextAfter fun dir => IO.FS.removeFile (dir / "old.txt")
+#guard_msgs in run_cmd notReceivingTextAfter fun dir => IO.FS.removeFile (dir / "old.txt")
 
 /-- info: #["new.txt", "old.txt"] -/
-#guard_msgs in run_cmd sameTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") ""
+#guard_msgs in run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") ""
 
 /-- info: #["old.txt"] -/
-#guard_msgs in run_cmd sameTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") "created\n"
+#guard_msgs in
+run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") "created\n"
 
 /-! ## Deciding whether to send an edit -/
 

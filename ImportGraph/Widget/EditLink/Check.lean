@@ -34,8 +34,8 @@ them.) So the current document and the other files an edit touches are checked d
   (vscode-languageclient applies the edit with `workspace.applyEdit`, without marking it as a
   refactoring, and VS Code saves only the files of refactorings.) Comparing snapshots of the other
   files on disk from before and after the edit shows which (see
-  `FileSnapshot.filesWithSameText`). The current document is open in the editor, so its changes are
-  where the user sees them.
+  `FileSnapshot.filesNotReceivingText`). The current document is open in the editor, so its changes
+  are where the user sees them.
 
 Which of the files an edit touches is the current document is decided when the link is clicked,
 by comparing their URIs with the document's (see `Lsp.DocumentUri.normEq`).
@@ -185,14 +185,14 @@ def readDisk (path : System.FilePath) (dependence : Array FileRegion := #[.whole
   let some text := String.fromUTF8? bytes | return .present (dependence.map fun _ => bytes.hash)
   return ofText (FileMap.ofString text.crlfToLf) dependence
 
-/-- Whether `after` is a file whose text is that of `before`, where the text of a file absent in
-`before` is empty, as a file created by a `CreateFile` is. In other words, whether the file exists
-in state `after`, and a text edit to it in state `before` has not reached it. -/
-def hasTextOf (after before : FileState) : Bool :=
+/-- Whether a file in state `after` has received text since it was in state `before`: whether it
+exists, and its text differs from that in `before`, where a file absent in `before` has empty text,
+as a file created by a `CreateFile` does. A file which no longer exists has received no text. -/
+def receivedTextAfter (after before : FileState) : Bool :=
   match after, before with
   | .absent, _ => false
-  | _, .absent => after == ofText (FileMap.ofString "")
-  | _, _ => after == before
+  | _, .absent => after != ofText (FileMap.ofString "")
+  | _, _ => after != before
 
 end FileState
 
@@ -304,14 +304,14 @@ def changes (s : FileSnapshot) : IO (Array DependencyChange) :=
           if before[i]? == after[i]? then none else some region
     return some { uri := r.uri.normalize, kind }
 
-/-- The files of `s` which exist on disk with the text they had when `s` was taken, counting a file
-which was absent and is now empty (see `FileState.hasTextOf`). If `s` was taken of whole files
-just before an edit which changes their text was applied, these are the files whose changes are in
-the editor, but not yet saved. -/
-def filesWithSameText (s : FileSnapshot) : IO (Array Lsp.DocumentUri) :=
+/-- The files of `s` which exist on disk, and have not received text since `s` was taken (see
+`FileState.receivedTextAfter`), e.g. a file which was absent and is now empty. If `s` was taken of
+whole files just before an edit which changes their text was applied, these are the files whose
+changes are in the editor, but not yet saved. -/
+def filesNotReceivingText (s : FileSnapshot) : IO (Array Lsp.DocumentUri) :=
   s.records.filterMapM fun r => do
     let now ← FileState.readDisk r.path r.dependence
-    return if now.hasTextOf r.state then some r.uri else none
+    return if now == .absent || now.receivedTextAfter r.state then none else some r.uri
 
 end FileSnapshot
 
