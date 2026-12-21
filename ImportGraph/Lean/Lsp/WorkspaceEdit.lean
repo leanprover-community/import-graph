@@ -5,7 +5,7 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import Lean.Data.Lsp
+public import Lean.Data.Lsp.Capabilities
 
 /-!
 # Additional Utilities for `WorkspaceEdit`s
