@@ -261,24 +261,40 @@ after the edit has been applied despite being computed from pre-edit locations, 
 expected to have changed before the first edit (barring unsaved changes in the editor). -/
 def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
   let changes := edit.allDocumentChanges
-  let uri ← changes.findSome? fun
-    | .edit e => if e.edits.any (!·.isTrivial) then some e.textDocument.uri else none
-    | .create c => some c.uri
-    | .rename r => some r.newUri
-    | .delete _ => none
-  let replaced := changes.any fun
-    | .create c => c.uri == uri
-    | .rename r => r.newUri == uri
-    | _ => false
-  let start ← if replaced then some ⟨0, 0⟩ else
-    edit.textEdits.foldl (init := none) fun start? (uri', e) => Id.run do
-      unless uri' == uri do
-        return start?
-      if let some start := start? then
-        unless compare e.range.start start |>.isLT do
-          return start
-      return e.range.start
-  return { uri, range := ⟨start, start⟩ }
+  -- The first document changed so far, under its current name, and the start of the topmost change
+  -- to its text. Both are reset when that document is deleted.
+  let mut uri? : Option DocumentUri := none
+  let mut start? : Option Lsp.Position := none
+  -- The index of the change which first changed `uri?`. If `uri?` is deleted, the changes after it
+  -- are looked at again, since they might change another document.
+  let mut first := 0
+  let mut i := 0
+  while h : i < changes.size do
+    if uri?.isNone then first := i
+    match changes[i] with
+    | .edit e =>
+      for te in show Array TextEdit from e.edits do
+        if !te.isTrivial && uri?.all (· == e.textDocument.uri) then
+          uri? := e.textDocument.uri
+          if start?.all (te.range.start < ·) then start? := te.range.start
+    | .create c =>
+      if uri?.all (· == c.uri) then
+        uri? := c.uri
+        start? := some ⟨0, 0⟩
+    | .rename r =>
+      if uri? == r.oldUri then
+        uri? := r.newUri
+      else if uri?.all (· == r.newUri) then
+        uri? := r.newUri
+        start? := none
+    | .delete d =>
+      if uri? == d.uri then
+        uri? := none
+        start? := none
+        i := first
+    i := i + 1
+  let start := start?.getD ⟨0, 0⟩
+  return { uri := ← uri?, range := ⟨start, start⟩ }
 
 /-- The files which `edit` creates, renames (including both old and new names), or deletes. Does
 not include files which are only edited. -/
