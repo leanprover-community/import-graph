@@ -212,6 +212,19 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
     (setup := fun dir => IO.FS.writeFile (dir / "old.txt") "first\nsecond\n")
     fun dir => IO.FS.writeFile (dir / "old.txt") "added\nfirst\nsecond\n"
 
+-- Only the regions which changed are named.
+/-- info: #["`old.txt` has changed in line 3 since this link was made."] -/
+#guard_msgs in run_cmd
+  changeReasons (replaceFirstLine "old.txt")
+    (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), ⟨⟨2, 0⟩, some ⟨3, 0⟩⟩)])
+    (setup := fun dir => IO.FS.writeFile (dir / "old.txt") "a\nb\nc\n")
+    fun dir => IO.FS.writeFile (dir / "old.txt") "a\nb\nC\n"
+
+/-- info: #["`Doc.lean` has changed in line 3 since this link was made."] -/
+#guard_msgs in run_cmd
+  changeReasons (replaceFirstLine "Doc.lean") (before := "a\nb\nc\n") (after := "a\nb\nC\n")
+    (extra := fun dir => #[(System.Uri.pathToUri (dir / "Doc.lean"), ⟨⟨2, 0⟩, some ⟨3, 0⟩⟩)])
+
 -- An insertion at the start of a file depends only on whether the file exists.
 /-- info: #[] -/
 #guard_msgs in run_cmd
@@ -341,8 +354,9 @@ info: #[{ uri := "untitled:Untitled-1",
 -- A region is read at the same positions in any text, past the end of which is the end.
 /-- info: #["b\n", "d\ne\n", "a\nb\nc\nd\ne\n", "", "c\nd\ne\n"] -/
 #guard_msgs in #eval
-  FileRegion.slices #[⟨⟨1, 0⟩, some ⟨2, 0⟩⟩, ⟨⟨3, 0⟩, none⟩, .upTo ⟨9, 0⟩, ⟨⟨3, 4⟩, some ⟨3, 4⟩⟩,
-    ⟨⟨2, 0⟩, some ⟨7, 0⟩⟩] (FileMap.ofString "a\nb\nc\nd\ne\n") |>.map (·.copy)
+  let text := FileMap.ofString "a\nb\nc\nd\ne\n"
+  #[⟨⟨1, 0⟩, some ⟨2, 0⟩⟩, ⟨⟨3, 0⟩, none⟩, .upTo ⟨9, 0⟩, ⟨⟨3, 4⟩, some ⟨3, 4⟩⟩,
+    (⟨⟨2, 0⟩, some ⟨7, 0⟩⟩ : FileRegion)].map (·.slice text |>.copy)
 
 -- A range is the region between its positions.
 /--
@@ -350,14 +364,21 @@ info: { start := { line := 1, character := 0 }, stop? := some { line := 2, chara
 -/
 #guard_msgs in #eval ((⟨⟨1, 0⟩, ⟨2, 3⟩⟩ : Lsp.Range) : FileRegion)
 
--- Messages name the lines the regions touch, merged where they overlap or follow each other.
-/-- info: #["", " in lines 3–5", " in line 3, lines 7–9 or line 11 onwards", " in lines 2–6"] -/
+-- Messages name the lines of the regions which changed, merged where they overlap or follow each
+-- other.
+/--
+info: #["`a.txt` has changed since this link was made.", "`a.txt` has changed in lines 3–5 since this link was made.",
+  "`a.txt` has changed in line 3 since this link was made.",
+  "`a.txt` has changed in lines 3, 7–9 and 11 onwards since this link was made.",
+  "`a.txt` has changed in lines 2–6 since this link was made."]
+-/
 #guard_msgs in #eval #[
     #[.whole, ⟨⟨1, 0⟩, some ⟨2, 0⟩⟩],
     #[⟨⟨2, 0⟩, some ⟨5, 0⟩⟩],
+    #[⟨⟨2, 1⟩, some ⟨2, 4⟩⟩],
     #[⟨⟨10, 3⟩, none⟩, ⟨⟨6, 0⟩, some ⟨9, 0⟩⟩, ⟨⟨2, 1⟩, some ⟨2, 4⟩⟩, ⟨⟨7, 0⟩, some ⟨8, 0⟩⟩],
-    #[⟨⟨1, 0⟩, some ⟨3, 0⟩⟩, ⟨⟨3, 0⟩, some ⟨5, 2⟩⟩, ⟨⟨9, 0⟩, some ⟨9, 0⟩⟩]].map
-  FileRegion.changeLocationSuffix
+    #[⟨⟨1, 0⟩, some ⟨3, 0⟩⟩, ⟨⟨3, 0⟩, some ⟨5, 2⟩⟩, ⟨⟨9, 0⟩, some ⟨9, 0⟩⟩]].map fun regions =>
+  DependencyChange.message { uri := "file:///a.txt", kind := .changed regions }
 
 /-! ## What an edit depends on -/
 
