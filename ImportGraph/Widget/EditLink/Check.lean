@@ -112,12 +112,16 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- A region of the text of a file: the text from `start` to `stop?`, or to the end of the file if
-`stop? = none`, and none if `stop? ≤ start`. Positions are LSP positions, so a region is read at the
-same lines and characters in any text of the file (see `FileRegion.slice`).
+/-- A part of a file an edit depends on. We use this to perform up-to-date checking for potentially
+stale edits.
+
+It is the text from `start` to `stop?`, or to the end of the file if `stop? = none`, and none if
+`stop? ≤ start`. Positions are LSP positions, so a region is read at the same lines and characters
+in any text of the file (see `FileRegion.slice`).
 
 What something depends on in a file is an array of regions, together with whether the file exists:
-an empty array is only that. -/
+an empty array expresses a dependence only on the mere existence of the file. This is different than
+no dependence at all, since it is sensitive to creations/deletions. -/
 structure FileRegion where
   /-- Where the region starts. -/
   start : Lsp.Position
@@ -136,11 +140,14 @@ def whole : FileRegion := ⟨⟨0, 0⟩, none⟩
 /-- The text before `stop`. -/
 def upTo (stop : Lsp.Position) : FileRegion := ⟨⟨0, 0⟩, some stop⟩
 
-/-- Whether `r` has no text. -/
+/-- Whether `r` is sensitive only to whether the file exists or not, ignoring its content: it has no
+text. -/
 def isEmpty (r : FileRegion) : Bool := r.stop?.any (· ≤ r.start)
 
-/-- The text of `r` in `text`. A position past the end of a line or of `text` is read as the end of
-it. -/
+/-- The text in `text` which `r` depends on.
+
+If `r` accidentally expresses a dependence longer than the text itself, the text is read up to its
+end; likewise, a position past the end of a line is read as the end of the line. -/
 def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   let pos (p : Lsp.Position) : text.source.Pos :=
     (text.source.pos? (text.lspPosToUtf8Pos p)).getD text.source.endPos
@@ -225,7 +232,11 @@ deriving Inhabited, BEq, Repr
 
 /-- The lines which `regions` touch, counted from `1`, with lines which overlap or follow each other
 merged, for messages: e.g. `"lines 3–5 and 9"`, or `none` if they include the whole file or no
-text. -/
+text.
+
+Note that we do not provide a more granular report since we do not want to impose the necessary
+dependence on a `FileMap` that would be necessary to convert `FileRegion`'s `Lsp.Position` data to
+diagnostic-style `Lean.Position`s. -/
 private def linesDescription (regions : Array FileRegion) : Option String := Id.run do
   if regions.contains .whole then return none
   -- The first and last line of each region with text; `none` for a last line at the end.
