@@ -249,7 +249,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       | .success result =>
         if result.applied then
           link.applied.set true
-          return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
+          return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
         let existing ← alreadyExistingCreatedFiles edit
         unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
         let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
