@@ -153,13 +153,14 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 
 end FileRegion
 
-/-- The state of a file on disk, including hashes of the regions `regions` we want to record the
-state of. -/
+/-- The hashed state of a file. This is either `.absent` or `.present hashes`, where `hashes` holds
+the saved hashes of the `regions : Array FileRegion`. -/
 inductive FileStateOf (regions : Array FileRegion) where
   /-- Records that there is no file. -/
   | absent
-  /-- Records that there is a file, and `hashes` are the hashes of the regions `regions` of its
-  contents, in order. Empty `regions` means that we only care whether the file exists or not. -/
+  /-- Records that there is a file, and `hashes` are the hashes of the `regions` of its contents,
+  in corresponding order. An empty `regions` means that we only care whether the file exists or
+  not. -/
   | present (hashes : Vector UInt64 regions.size)
 deriving Inhabited, BEq, Repr
 
@@ -188,7 +189,7 @@ def receivedTextAfter {regions : Array FileRegion} (after before : FileStateOf r
   | _, .absent => after != ofText (FileMap.ofString "") regions
   | _, _ => after != before
 
-/-- The hashes of `s`, if the file exists, without the regions they are of. -/
+/-- The array of hashes if `.present` (`none` if `.absent`). -/
 def hashes? : FileStateOf regions → Option (Array UInt64)
   | .absent => none
   | .present hashes => some hashes.toArray
@@ -219,26 +220,23 @@ instance : BEq FileRecord where
     a.uri == b.uri && a.path == b.path && a.regions == b.regions
       && a.state.hashes? == b.state.hashes?
 
-/-- How what an edit depends on in a file has changed since its link was made (see
-`DependencyChange`). -/
+/-- How the dependencies of an edit have changed (see `DependencyChange`). -/
 inductive DependencyChangeKind where
   /-- The file did not exist, and now does. -/
   | created
   /-- The file existed, and now does not. -/
   | deleted
-  /-- The file exists, as it did, but the text of `regions`, which the edit depends on, is
-  different. -/
+  /-- The file already existed and still does, but the text of `regions`, which the edit depends
+  on, is different. -/
   | changed (regions : Array FileRegion)
 deriving Inhabited, BEq, Repr
 
-/-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
-where a change is. -/
 def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileChangeType
   | .created => .Created
   | .deleted => .Deleted
   | .changed _ => .Changed
 
-/-- A change, since an edit link was made, to what its edit depends on in the file at `uri`. -/
+/-- A file an edit depends on together with how it changed. -/
 structure DependencyChange where
   /-- The URI of the file. -/
   uri : Lsp.DocumentUri
