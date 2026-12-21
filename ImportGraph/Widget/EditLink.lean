@@ -94,7 +94,8 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
       -- The editor's own confirmation, if it asks for one, shows the rest.
-      let toConfirm := if edit.needsConfirmation then toConfirm.notShownInPreview else toConfirm
+      let toConfirm :=
+        if edit.needsConfirmation then toConfirm.notShownInPreview edit else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Attach the version of the document we just checked, so that the editor
@@ -102,7 +103,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
-    let before ← FileSnapshot.take <| others.foldl (init := ∅) (·.insert · #[.whole])
+    let before ← DiskRecord.take <| others.foldl (init := ∅) (·.insert · #[.whole])
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
     if let some reason ← link.claimFor edit then
