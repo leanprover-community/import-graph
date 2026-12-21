@@ -6,8 +6,6 @@ Authors: Thomas R. Murrills
 module
 
 public import Lean.Data.Lsp
-public import Std.Data.TreeMap
-public import Std.Data.TreeSet
 
 /-!
 # Additional Utilities for `WorkspaceEdit`s
