@@ -120,18 +120,31 @@ public meta def confirmedCreate : WorkspaceEdit :=
   workspace? := vscodeCaps.workspace?.map fun w => { w with
     workspaceEdit? := w.workspaceEdit?.map ({ · with resourceOperations? := #["rename"] }) } }
 
-/-- info: some "The editor cannot ask for confirmation before applying this edit." -/
-#guard_msgs in #eval confirmedCreate.unsupportedReason? { vscodeCaps with
+/-- The capabilities of `vscodeCaps`, without support for change annotations. -/
+public meta def noAnnotationCaps : ClientCapabilities := { vscodeCaps with
   workspace? := vscodeCaps.workspace?.map fun w => { w with
     workspaceEdit? := w.workspaceEdit?.map ({ · with changeAnnotationSupport? := none }) } }
+
+-- Without support for change annotations, the editor can still apply the edit, but not ask first.
+/-- info: none -/
+#guard_msgs in #eval confirmedCreate.unsupportedReason? noAnnotationCaps
+
+/-- info: some "The editor cannot ask for confirmation before applying this edit." -/
+#guard_msgs in #eval confirmedCreate.confirmationUnsupportedReason? noAnnotationCaps
+
+/-- info: none -/
+#guard_msgs in #eval confirmedCreate.confirmationUnsupportedReason? vscodeCaps
+
+-- An edit which needs no confirmation needs no support for it.
+/-- info: none -/
+#guard_msgs in #eval
+  (WorkspaceEdit.createFile "file:///a.txt" "").confirmationUnsupportedReason? noAnnotationCaps
 
 -- An edit only in `changes?` is still checked for confirmation.
 /-- info: some "The editor cannot ask for confirmation before applying this edit." -/
 #guard_msgs in #eval
   ({ changesOnly with changeAnnotations? := confirmedCreate.changeAnnotations? } : WorkspaceEdit)
-    |>.unsupportedReason? { vscodeCaps with
-      workspace? := vscodeCaps.workspace?.map fun w => { w with
-        workspaceEdit? := w.workspaceEdit?.map ({ · with changeAnnotationSupport? := none }) } }
+    |>.confirmationUnsupportedReason? noAnnotationCaps
 
 /-- An edit in `changes?` which needs confirmation, as `requireConfirmation` would mark it in
 `documentChanges?`. -/
@@ -143,7 +156,7 @@ public meta def confirmedChange : WorkspaceEdit where
 
 -- Its annotation may be dropped.
 /-- info: some "The editor may not ask for confirmation of the edits in `changes`." -/
-#guard_msgs in #eval confirmedChange.unsupportedReason? vscodeCaps
+#guard_msgs in #eval confirmedChange.confirmationUnsupportedReason? vscodeCaps
 
 -- An annotation which does not ask for confirmation does not matter.
 /-- info: none -/
@@ -152,11 +165,12 @@ public meta def confirmedChange : WorkspaceEdit where
     |>.insert WorkspaceEdit.confirmationAnnotationId { label := "Insert y" }
     |>.insert "other" { label := "Other", needsConfirmation := true }
   let edit : WorkspaceEdit := { confirmedChange with changeAnnotations? := annotations }
-  edit.unsupportedReason? vscodeCaps
+  edit.confirmationUnsupportedReason? vscodeCaps
 
 -- Moved into `documentChanges?`, it is kept.
 /-- info: none -/
-#guard_msgs in #eval confirmedChange.migrateChangesToDocumentChanges.unsupportedReason? vscodeCaps
+#guard_msgs in #eval
+  confirmedChange.migrateChangesToDocumentChanges.confirmationUnsupportedReason? vscodeCaps
 
 /-! ## Which files an edit touches -/
 
