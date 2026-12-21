@@ -87,8 +87,8 @@ def insertTextAt (uri : DocumentUri) (pos : Lsp.Position) (text : String) : Work
       textDocument := { uri }
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
-/-- Moves the text edits in `edit.changes?` into `edit.documentChanges?`, as unversioned
-`TextDocumentEdit`s after the existing document changes.
+/-- Moves the text edits in `edit.changes?` into `edit.documentChanges?` as unversioned
+`TextDocumentEdit`s following the existing `DocumentChanges`.
 
 Clients which support `documentChanges` may ignore `changes` when both are present
 (vscode-languageclient does), and vscode-languageclient drops the annotations of edits in
@@ -147,7 +147,7 @@ def _toJsonWithNullVersions (edit : WorkspaceEdit) : Json := Id.run do
     | .error _ => change
   return json.setObjVal! "documentChanges" (toJson changes)
 
-/-- Whether some change in `edit` needs confirmation by the user. -/
+/-- Whether some change in `edit` needs confirmation in the editor preview by the user. -/
 def needsConfirmation (edit : WorkspaceEdit) : Bool :=
   edit.changeAnnotations?.any (·.any fun _ a => a.needsConfirmation)
 
@@ -173,9 +173,9 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
     return "The editor cannot ask for confirmation before applying this edit."
   none
 
-/-- The files which `edit` creates without overwriting them, i.e. which the editor refuses to create
-if they already exist. -/
-def nonOverwritingCreates (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
+/-- The files which `edit` would create only if they do not already exist (i.e. whose associated
+`.create` edits lack the `overwrite` or `ignoreIfExists` options). -/
+def exclusivelyCreatedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .create c => if c.options?.any (fun o => o.overwrite || o.ignoreIfExists) then files else
         files.insert c.uri
@@ -250,7 +250,8 @@ def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
         if compare e.range.start start == .lt then e.range.start else start
   return { uri, range := ⟨start, start⟩ }
 
-/-- The files which `edit` creates, renames (by either name) or deletes. -/
+/-- The files which `edit` creates, renames (including both old and new names), or deletes. Does
+not include files which are only edited. -/
 def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
   edit.allDocumentChanges.foldl (init := ∅) fun files change => match change with
     | .create c => files.insert c.uri
@@ -258,28 +259,27 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .delete d => files.insert d.uri
     | .edit _ => files
 
-/-- The codicon (see https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
-does to files, if it does anything:
+/-- The [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
+does to files, if applicable:
 
-* `new-file` if it only creates files: it may modify them, but no other files;
-* `trash` if it only deletes files;
-* `diff-renamed` if it only renames files;
-* otherwise, `diff-single` if it changes one file, and `diff-multiple` if it changes several.
+* `new-file` if `edit` only creates files. (It is allowed to modify the files it creates.)
+* `trash` if `edit` only deletes files.
+* `diff-renamed` if `edit` only renames files.
+* Otherwise, `diff-single` if it changes one file, and `diff-multiple` if it changes multiple.
 
-A file which `edit` renames counts once, under its new name (see `renameTargets`); trivial text
-edits do not count (see `textEditedFiles`). -/
+Note: trivial text edits (empty range and empty `newText`) do not count. -/
 def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
   let created := edit.createdFiles
   let deleted := edit.deletedFiles
   let renamed := edit.renameTargets
   let modified := edit.textEditedFiles
-  let files := modified.insertMany created |>.insertMany deleted |>.insertMany renamed
+  let files := modified ∪ created ∪ deleted ∪ renamed
   if files.isEmpty then return none
   if !created.isEmpty && deleted.isEmpty && renamed.isEmpty && modified.all created.contains then
     return "new-file"
-  if created.isEmpty && renamed.isEmpty && modified.isEmpty then
+  if !deleted.isEmpty && created.isEmpty && renamed.isEmpty && modified.isEmpty then
     return "trash"
-  if created.isEmpty && deleted.isEmpty && modified.isEmpty then
+  if !renamed.isEmpty && created.isEmpty && deleted.isEmpty && modified.isEmpty then
     return "diff-renamed"
   return if files.size == 1 then "diff-single" else "diff-multiple"
 

@@ -67,7 +67,7 @@ inductive RevealLocation where
   | firstEdit
   /-- The location `loc`, in the files as they are after the edit. -/
   | location (loc : Lsp.Location)
-  deriving Inhabited, BEq
+deriving Inhabited, BEq
 
 /-- The documents to show, in order, once `edit` has been applied from the document `doc`, leaving
 its changes to the files `unsaved` unsaved: first those files, so that the user sees that they need
@@ -94,7 +94,7 @@ inductive EditProgress where
   confirms or discards it. The editor may leave it there for as long as the user does neither, e.g.
   if the user closes the preview. -/
   | inEditorPreview
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- Why the edit cannot be applied again while `progress` is under way, unless it is idle. -/
 def EditProgress.busyReason? : EditProgress → Option String
@@ -126,7 +126,7 @@ structure EditLinkData where
   /-- What is under way with the edit from this link, by any widget showing it. While anything is,
   `applyEditViaServer` does not send it again (see `EditLinkData.claimFor`). -/
   progress : IO.Ref EditProgress
-  deriving TypeName
+deriving TypeName
 
 /-- What became of an edit which the user asked to apply. -/
 inductive ApplyEditOutcome where
@@ -148,7 +148,7 @@ inductive ApplyEditOutcome where
   /-- The edit was not sent to the editor, since it needs confirmation by the user, because of
   `reason`. -/
   | unconfirmed (reason : String)
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- What the edit link says if the editor did not apply its edit, and neither the editor nor
 `guessNotAppliedReason?` nor the caller of `editLink` can say why. -/
@@ -165,7 +165,7 @@ structure ApplyEditParams where
   /-- Whether the editor should ask the user to confirm the edit before applying it (see
   `EditLinkDisplay.confirmInEditorIcon?`). -/
   confirmInEditor : Bool := false
-  deriving RpcEncodable
+deriving RpcEncodable
 
 /-- Claims `link` for sending `edit` to the editor, which handles it as `edit` says: in its preview
 if it needs confirmation, and otherwise by applying it (see `EditLinkData.progress`). Returns why
@@ -191,7 +191,7 @@ Edits to the text of the current document are given its current version (see
 `Lsp.WorkspaceEdit.fillMissingVersion`), so that they are not applied if it has
 changed since. If the editor applies the edit, the outcome lists the documents to show (see
 `documentsToShow`). If it does not, the edit was refused if it would create a file which now exists
-(see `existingCreates`).
+(see `alreadyExistingCreatedFiles`).
 Otherwise, if the editor gives no reason, guesses the reason with `guessNotAppliedReason?`, or else
 gives the link's `notAppliedHint`. -/
 @[server_rpc_method]
@@ -206,7 +206,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   match ← precheck caps doc edit link.baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
-    return ServerTask.pure <| .ok (.filesAlreadyExist (existingFilesMessage files))
+    return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
@@ -236,8 +236,8 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
         if result.applied then
           link.applied.set true
           return .applied <| documentsToShow doc edit (← before.unchangedFiles) link.reveal
-        let existing ← existingCreates edit
-        unless existing.isEmpty do return .filesAlreadyExist (existingFilesMessage existing)
+        let existing ← alreadyExistingCreatedFiles edit
+        unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
         let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
         return .notApplied (reason?.getD link.notAppliedHint)
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
@@ -256,7 +256,7 @@ public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
 inductive EditLinkDisplay.Side where
   | before
   | after
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- What an edit link shows, which applies its edit when clicked: text, with or without a preceding
 codicon, or a codicon alone. The codicon itself is chosen separately (see `EditLinkData.widget`).
@@ -270,7 +270,7 @@ inductive EditLinkDisplay.Content where
   | text (s : String) (hasIcon := true)
   /-- Displays just a codicon. -/
   | iconOnly
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace EditLinkDisplay.Content
 
@@ -311,7 +311,7 @@ structure EditLinkDisplay.ConfirmInEditorIcon where
   icon : String := "surround-with"
   /-- The text shown on hover. -/
   hoverText : String := "Review and apply in editor preview"
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- How an edit link is displayed: its content, which applies the edit when clicked, and, if
 `confirmInEditorIcon?` is given, a codicon next to it which applies the edit after the editor has
@@ -327,7 +327,7 @@ structure EditLinkDisplay where
   /-- The codicon which applies the edit after the editor has asked the user to confirm it, if
   any. -/
   confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
-  deriving Inhabited, BEq, Repr, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 namespace EditLinkDisplay
 
@@ -367,7 +367,7 @@ structure EditLinkProps where
   icon : String
   hoverText : String
   editAsksEditor : Bool
-  deriving Server.RpcEncodable
+deriving Server.RpcEncodable
 
 /-- The edit link widget. Renders `display` as a link which applies an edit via
 `applyEditViaServer`, and the codicon `display.confirmInEditorIcon?`, if given, as a link which does

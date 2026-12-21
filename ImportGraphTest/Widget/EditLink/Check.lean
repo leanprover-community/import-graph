@@ -23,7 +23,8 @@ meta def elsewhere : DocumentMeta :=
 /-- info: `Check.lean` already exists. -/
 #guard_msgs in run_cmd do
   let path ← IO.FS.realPath (← getFileName)
-  logInfo (existingFilesMessage (← existingCreates (.createFile (System.Uri.pathToUri path) "")))
+  let existing ← alreadyExistingCreatedFiles (.createFile (System.Uri.pathToUri path) "")
+  logInfo (alreadyExistingFilesMessage existing)
 
 /-- info: some "The edit was not applied." -/
 #guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
@@ -234,14 +235,14 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨0, 2⟩)])
     fun dir => IO.FS.writeFile (dir / "old.txt") "olX\n"
 
-/-- info: #["`old.txt` has changed at or above line 1 since this link was made."] -/
+/-- info: #["`old.txt` has changed on or above line 1 since this link was made."] -/
 #guard_msgs in run_cmd
   changeReasons (insertInto "old.txt")
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨0, 2⟩)])
     fun dir => IO.FS.writeFile (dir / "old.txt") "Xld\n"
 
 -- A position past the end of the file depends on all of it.
-/-- info: #["`old.txt` has changed at or above line 6 since this link was made."] -/
+/-- info: #["`old.txt` has changed on or above line 6 since this link was made."] -/
 #guard_msgs in run_cmd
   changeReasons (insertInto "old.txt")
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨5, 7⟩)])
@@ -408,7 +409,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline alreadyApplied with
     | .unsupported reason => s!"unsupported: {reason}"
-    | .filesAlreadyExist files => s!"files already exist: {existingFilesMessage files}"
+    | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
       let toConfirm := found.filter confirmCfg
       let toConfirm := if editorConfirms then toConfirm.notShownInPreview else toConfirm

@@ -63,7 +63,7 @@ the user to confirm an edit, the widget does not ask about changes to it (see
 
 A file which the edit creates is not depended on: what creating it needs is that it does not exist
 when the edit is sent, not that it is as it was when the link was made, and `precheck` checks that
-directly (see `existingCreates`).
+directly (see `alreadyExistingCreatedFiles`).
 
 ## URIs
 
@@ -87,27 +87,29 @@ open ImportGraph Lean Server Lean.Internal.ErrorUtils
 
 public section
 
+namespace ImportGraph
+
 /--
 Updates the `TextEdit`s for `doc` in `edit` that don't have a version to the version of `doc`.
 -/
-def ImportGraph.Lean.Lsp.WorkspaceEdit.fillMissingVersion (edit : Lean.Lsp.WorkspaceEdit)
+def Lean.Lsp.WorkspaceEdit.fillMissingVersion (edit : Lean.Lsp.WorkspaceEdit)
     (doc : DocumentMeta) : Lean.Lsp.WorkspaceEdit :=
   edit.fillMissingVersions fun uri => if uri.normEq doc.uri then some doc.version else none
 
-namespace ImportGraph.Widget
-
-/-- The name of the file at `path`, in backticks, for use in messages. -/
-def fileDisplayName (path : System.FilePath) : String :=
+/-- The last component of `path`, if possible, in backticks, for use in messages. -/
+def System.FilePath.toDisplayString (path : System.FilePath) : String :=
   s!"`{path.fileName.getD path.toString}`"
 
-/-- The name of the document `doc`, in backticks, for use in messages: the name of its file, or its
-URI if it is not a `file://` URI. -/
-def uriDisplayName (uri : Lsp.DocumentUri) : String :=
-  (System.Uri.fileUriToPath? uri).elim s!"`{uri}`" fileDisplayName
+/-- The name of the document `doc` as a filename if possible, in backticks, for use in messages. -/
+def Lean.Lsp.DocumentUri.toDisplayString (uri : Lean.Lsp.DocumentUri) : String :=
+  (System.Uri.fileUriToPath? uri).elim s!"`{uri}`" (·.toDisplayString)
 
-/-- The name of the document `doc`, in backticks, for use in messages (see `uriDisplayName`). -/
-def documentDisplayName (doc : DocumentMeta) : String :=
-  uriDisplayName doc.uri
+/-- The name of the document `doc`, in backticks, for use in messages (see
+`ImportGraph.Lsp.DocumentUri.toDisplayString`). -/
+def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
+  doc.uri.toDisplayString
+
+namespace Widget
 
 /-- What an edit depends on in a file: if it changes, the edit may no longer do what it was meant
 to. Ordered by inclusion, so that `max` gives what two edits depend on together. -/
@@ -117,53 +119,61 @@ inductive EditDependence where
   /-- The text before the position `pos`, and whether the file exists. In particular,
   `upTo ⟨0, 0⟩` is only whether the file exists (see `EditDependence.mereExistence`). -/
   | upTo (pos : Lsp.Position)
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace EditDependence
 
-/-- Whether the file exists, and nothing in its text: the text before its start. E.g. an insertion
-at the start of a file depends on nothing else. Unlike depending on nothing at all, this depends on
-the file not having been created or deleted. -/
+/-- Expresses a dependence only on the mere existence of a file. This is different than no
+dependence at all, since it is sensitive to creations/deletions. -/
 def mereExistence : EditDependence := .upTo ⟨0, 0⟩
 
-/-- Whether `dependence` is only on whether the file exists, and on nothing in its text (see
-`EditDependence.mereExistence`). -/
+/-- Whether the given `EditDependenc` is sensitive only to whether the file exists or not, ignoring
+its content (see `EditDependence.mereExistence`). -/
 def isMereExistence : EditDependence → Bool
   | .upTo ⟨0, 0⟩ => true
   | _ => false
 
+/-- `.whole` comparisons are greater than `.upTo` comparisons, and `upTo` comparisons inherit their
+order from their position. -/
 def cmp : EditDependence → EditDependence → Ordering
   | .upTo pos₁, .upTo pos₂ => compare pos₁ pos₂
   | .whole, .upTo _ => .gt
   | .upTo _, .whole => .lt
   | .whole, .whole => .eq
 
-@[inline] def le (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLE
-@[inline] def lt (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLT
+@[inline, inherit_doc cmp] def le (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLE
+@[inline, inherit_doc cmp] def lt (e₁ e₂ : EditDependence) := e₁.cmp e₂ |>.isLT
 
+@[inherit_doc cmp]
 protected def max : EditDependence → EditDependence → EditDependence
   | .upTo pos₁, .upTo pos₂ => .upTo (if pos₁ ≤ pos₂ then pos₂ else pos₁)
   | _, _ => .whole
 
 instance : Max EditDependence := ⟨EditDependence.max⟩
 
-/-- The text in `text` which `dependence` is on.
+/-- The text in `text` which `dependence` depends on.
 
-A position is converted with `FileMap.lspPosToUtf8Pos`, which reads only the text before it, so the
-texts which agree before a position give the same slice. A character past the end of its line runs
-on into the following lines, which only makes the slice longer; past the end of the text, the slice
-is the whole text. -/
-def slice (dependence : EditDependence) (text : FileMap) : String.Slice :=
+If `dependence` accidentally expresses a dependence longer than the text itself, the whole text is
+returned. -/
+def dependency (dependence : EditDependence) (text : FileMap) : String.Slice :=
   match dependence with
   | .whole => text.source.toSlice
   | .upTo pos =>
     text.source.sliceTo ((text.source.pos? (text.lspPosToUtf8Pos pos)).getD text.source.endPos)
 
-/-- Where a change in what `dependence` is on is, to follow "has changed" in messages. -/
-def changeLocation : EditDependence → String
+/--
+A string that can follow e.g. `"has changed"` in messages describing the dependence. This is
+`""` for a `.whole` dependence, and `" (on or) above line {n}"`, with `on or` appearing if not on a
+line boundary.
+
+Note that we do not provide a more granular report since we do not want to impose the necessary
+dependence on a `FileMap` that would be necessary to convert `EditDependence`'s `Lsp.Position` data
+to diagnostic-style `Lean.Position`s.
+-/
+def changeLocationSuffix : EditDependence → String
   | .whole => ""
   | .upTo ⟨line, 0⟩ => s!" above line {line + 1}"
-  | .upTo ⟨line, _⟩ => s!" at or above line {line + 1}"
+  | .upTo ⟨line, _⟩ => s!" on or above line {line + 1}"
 
 end EditDependence
 
@@ -173,13 +183,13 @@ inductive FileState where
   | absent
   /-- There is a file, and `hash` is the hash of the part of its contents in question. -/
   | present (hash : UInt64)
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace FileState
 
 /-- The state of what `dependence` is on in a file whose text is `text`. -/
 def ofText (text : FileMap) (dependence : EditDependence := .whole) : FileState :=
-  .present (hash (dependence.slice text))
+  .present (hash (dependence.dependency text))
 
 /-- The current state of what `dependence` is on in the file at `path` on disk.
 
@@ -209,7 +219,7 @@ structure FileRecord where
   dependence : EditDependence
   /-- Its state. -/
   state : FileState
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- How what an edit depends on in a file has changed since its link was made (see
 `DependencyChange`). -/
@@ -221,7 +231,7 @@ inductive DependencyChangeKind where
   /-- The file exists, as it did, but the part of its text which the edit depends on, `dependence`,
   is different. -/
   | changed (dependence : EditDependence)
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
 where a change is. -/
@@ -236,21 +246,21 @@ structure DependencyChange where
   uri : Lsp.DocumentUri
   /-- How it changed. -/
   kind : DependencyChangeKind
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- A sentence saying what `change` is, for messages. -/
 def DependencyChange.message (change : DependencyChange) : String :=
   let what := match change.kind with
     | .created => "has been created"
     | .deleted => "has been deleted"
-    | .changed dependence => s!"has changed{dependence.changeLocation}"
-  s!"{uriDisplayName change.uri} {what} since this link was made."
+    | .changed dependence => s!"has changed{dependence.changeLocationSuffix}"
+  s!"{change.uri.toDisplayString} {what} since this link was made."
 
 /-- The states on disk of what dependences are on in some files, at some moment. -/
 structure FileSnapshot where
   /-- The parts of the files, with their states. -/
   records : Array FileRecord := #[]
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace FileSnapshot
 
@@ -343,7 +353,7 @@ it was meant to: what `edit.extraDependencies` names, and all of each file which
 either name) or deletes. Files are given by their normalized URIs.
 
 Creating a file depends on nothing: the file must not exist when the edit is sent, whatever it was
-like when the link was made, which `existingCreates` checks. -/
+like when the link was made, which `alreadyExistingCreatedFiles` checks. -/
 def otherDependencies (edit : CheckableWorkspaceEdit) :
     Std.TreeMap Lsp.DocumentUri EditDependence :=
   let dependences := addDependences ∅ edit.extraDependencies
@@ -375,7 +385,7 @@ structure Baseline where
   textDisk : FileSnapshot := {}
   /-- The states on disk of what else the edit depends on (see `otherDependencies`). -/
   otherDisk : FileSnapshot := {}
-  deriving Inhabited
+deriving Inhabited
 
 namespace Baseline
 
@@ -395,7 +405,7 @@ private def changesIn (b : Baseline) (disk : FileSnapshot)
     IO (Array DependencyChange) := do
   let uri := doc.uri.normalize
   let documentChange? : Option DependencyChange := dependences[uri]? |>.bind fun dependence => do
-    guard (dependence.slice b.document != dependence.slice doc.text)
+    guard (dependence.dependency b.document != dependence.dependency doc.text)
     return { uri, kind := .changed dependence }
   let others : FileSnapshot := { records := disk.records.filter (!·.uri.normEq doc.uri) }
   return documentChange?.toArray ++ (← others.changes)
@@ -415,16 +425,16 @@ def otherChanges (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceE
 
 end Baseline
 
-/-- The files which `edit` would create without overwriting them (see
-`Lsp.WorkspaceEdit.nonOverwritingCreates`) which already exist on disk, which the editor would
-therefore refuse to create. Files without `file://` URIs are left out. -/
-def existingCreates (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.DocumentUri) :=
-  edit.nonOverwritingCreates.toArray.filterM fun uri =>
+/-- The files which `edit` would attempt and fail to create due to already existing (and the `edit`
+not declaring that it would overwrite the file). Files without `file://` URIs are
+ignored. -/
+def alreadyExistingCreatedFiles (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.DocumentUri) :=
+  edit.exclusivelyCreatedFiles.toArray.filterM fun uri =>
     (System.Uri.fileUriToPath? uri).elim (pure false) (·.pathExists)
 
 /-- A sentence saying that the files `files` already exist, for messages. -/
-def existingFilesMessage (files : Array Lsp.DocumentUri) : String :=
-  let names := (files.map uriDisplayName).toList.toOxford
+def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
+  let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if files.size == 1 then "s" else ""}."
 
 /-- The files on whose text, as the server reads it from disk, `edit` depends, by their normalized
@@ -471,7 +481,7 @@ structure Concerns where
   /-- The files on whose text, as read from disk, the edit depends; an editor buffer, if there is
   one, may differ from it (see `diskTextDependencies`). -/
   diskTextDependencies : Array Lsp.DocumentUri := #[]
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- When the user is asked to confirm an edit before it is sent, on account of its `Concerns`: one
 field for each kind of concern. -/
@@ -483,7 +493,7 @@ structure ConfirmConfig where
   /-- Whether to ask if the edit depends on text which the server read from disk, which an editor
   buffer, if there is one, may differ from (see `diskTextDependencies`). -/
   ifDependsOnDiskText : Bool := true
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 namespace Concerns
 
@@ -535,7 +545,7 @@ def message (c : Concerns) : String := Id.run do
   sentences := sentences ++ c.dependencyChanges.map (·.message)
   let files := c.diskTextDependencies
   unless files.isEmpty do
-    let names := (files.map uriDisplayName).toList.toOxford
+    let names := (files.map (·.toDisplayString)).toList.toOxford
     sentences := sentences.push s!"This edit ignores any unsaved changes to {names}."
   return " ".intercalate sentences.toList
 
@@ -547,13 +557,13 @@ inductive Precheck where
   (see `Lsp.WorkspaceEdit.unsupportedReason?`). Nothing the user does fixes this. -/
   | unsupported (reason : String)
   /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
-  and they already exist (see `existingCreates`). No confirmation overrides this, but removing the
-  files does. -/
+  and they already exist (see `alreadyExistingCreatedFiles`). No confirmation overrides this, but
+  removing the files does. -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
   /-- The edit can be sent, and `found` is what the user may be asked to confirm it despite first;
   it may be empty. -/
   | concerns (found : Concerns)
-  deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr
 
 /-- Checks `edit`, to be sent to an editor with capabilities `caps` from the document `doc`.
 
@@ -571,7 +581,7 @@ confirmed it, is for the caller to decide. -/
 def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
     (baseline? : Option Baseline) (alreadyApplied : Bool) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
-  let existing ← existingCreates edit.toWorkspaceEdit
+  let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
   let textChanges ← baseline?.elim (pure #[]) (·.textChanges doc edit)
   let otherChanges ← baseline?.elim (pure #[]) (·.otherChanges doc edit)
@@ -580,7 +590,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
 
 /-- Guesses why the editor did not apply `edit`, sent from the document `doc`, for when the editor
 does not say (VS Code never does), and `edit` creates no file which now exists (see
-`existingCreates`). Returns `none` if there is no good guess.
+`alreadyExistingCreatedFiles`). Returns `none` if there is no good guess.
 
 * If `edit` needs confirmation, the editor asked the user to confirm it, e.g. in a preview, and
   did not apply it: whether the user declined it or applied none of its changes, no more can be
@@ -592,7 +602,7 @@ def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
   if edit.needsConfirmation then some "The edit was not applied."
   else if edit.textEditedFiles.any (·.normEq doc.uri) then
-    some s!"{documentDisplayName doc} changed in the editor while the edit was being applied."
+    some s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
   else none
 
 end ImportGraph.Widget
