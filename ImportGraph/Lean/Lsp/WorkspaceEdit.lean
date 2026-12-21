@@ -11,8 +11,6 @@ public import Std.Data.TreeSet
 
 /-!
 # Additional Utilities for `WorkspaceEdit`s
-
-The functionality provided here is suitable for upstreaming to core, if desired.
 -/
 
 open Lean Lsp
@@ -70,12 +68,13 @@ namespace WorkspaceEdit
 Note that if the file already exists, the result depends on the editor (e.g. VS code refuses the
 creation, but neovim overwrites the file.). -/
 def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit where
-  documentChanges? := some #[
-    .create { uri },
-    .edit {
-      textDocument := { uri }
-      edits := if content.isEmpty then #[] else
-        #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }]
+  documentChanges? := Id.run do
+    let mut changes := #[.create { uri }]
+    unless content.isEmpty do
+      changes := changes.push <| .edit {
+        textDocument := { uri }
+        edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }
+    return some changes
 
 /-- A workspace edit which inserts `text` at `pos` in the existing file at `uri`.
 
@@ -261,10 +260,13 @@ def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
     | .rename r => r.newUri == uri
     | _ => false
   let start ← if replaced then some ⟨0, 0⟩ else
-    edit.textEdits.foldl (init := none) fun start? (uri', e) =>
-      if uri' != uri then start? else
-      some <| start?.elim e.range.start fun start =>
-        if compare e.range.start start == .lt then e.range.start else start
+    edit.textEdits.foldl (init := none) fun start? (uri', e) => Id.run do
+      unless uri' == uri do
+        return start?
+      if let some start := start? then
+        unless compare e.range.start start |>.isLT do
+          return start
+      return e.range.start
   return { uri, range := ⟨start, start⟩ }
 
 /-- The files which `edit` creates, renames (including both old and new names), or deletes. Does
@@ -276,7 +278,7 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .delete d => files.insert d.uri
     | .edit _ => files
 
-/-- The [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
+/-- A [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
 does to files, if applicable:
 
 * `new-file` if `edit` only creates files. (It is allowed to modify the files it creates.)
