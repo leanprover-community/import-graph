@@ -81,9 +81,11 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let edit := if p.confirmInEditor then
-      link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
-    else link.edit
+  let marked := link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
+  -- If the editor cannot ask the user to confirm the edit, the widget asks instead.
+  let cannotConfirm? :=
+    (if p.confirmInEditor then marked else link.edit).confirmationUnsupportedReason? caps
+  let edit := if p.confirmInEditor && cannotConfirm?.isNone then marked else link.edit
   match ← precheck caps edit (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
@@ -91,8 +93,10 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   | .concerns found =>
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
-      unless toConfirm.isEmpty do
-        return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
+      let reasons :=
+        (if toConfirm.isEmpty then #[] else #[toConfirm.message]) ++ cannotConfirm?.toArray
+      unless reasons.isEmpty do
+        return ServerTask.pure <| .ok (.unconfirmed (" ".intercalate reasons.toList))
     -- Attach the version of the document we just checked, so that the editor
     -- refuses the edits to it if the document changes before the edits are applied.
     let edit := edit.fillMissingVersion doc
