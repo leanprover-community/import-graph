@@ -125,6 +125,30 @@ public meta def confirmedCreate : WorkspaceEdit :=
   workspace? := vscodeCaps.workspace?.map fun w => { w with
     workspaceEdit? := w.workspaceEdit?.map ({ · with changeAnnotationSupport? := none }) } }
 
+-- An edit only in `changes?` is still checked for confirmation.
+/-- info: some "The editor cannot ask for confirmation before applying this edit." -/
+#guard_msgs in #eval
+  ({ changesOnly with changeAnnotations? := confirmedCreate.changeAnnotations? } : WorkspaceEdit)
+    |>.unsupportedReason? { vscodeCaps with
+      workspace? := vscodeCaps.workspace?.map fun w => { w with
+        workspaceEdit? := w.workspaceEdit?.map ({ · with changeAnnotationSupport? := none }) } }
+
+/-- An edit in `changes?` which needs confirmation, as `requireConfirmation` would mark it in
+`documentChanges?`. -/
+public meta def confirmedChange : WorkspaceEdit where
+  changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///b.txt"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "y"
+         annotationId? := WorkspaceEdit.confirmationAnnotationId }] : Array TextEdit)
+  changeAnnotations? := confirmedCreate.changeAnnotations?
+
+-- Its annotation may be dropped.
+/-- info: some "The editor may not ask for confirmation of the edits in `changes`." -/
+#guard_msgs in #eval confirmedChange.unsupportedReason? vscodeCaps
+
+-- Moved into `documentChanges?`, it is kept.
+/-- info: none -/
+#guard_msgs in #eval confirmedChange.migrateChangesToDocumentChanges.unsupportedReason? vscodeCaps
+
 /-! ## Which files an edit touches -/
 
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
