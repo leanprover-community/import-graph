@@ -554,5 +554,5 @@ meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before aft
 /-- info: nothing to ask -/
 #guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "a\nchanged\n"
 
-/-- info: asks: `Doc.lean` has changed above line 2 since this link was made. -/
+/-- info: asks: `Doc.lean` has changed in line 1 since this link was made. -/
 #guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "changed\nb\n"
