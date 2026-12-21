@@ -387,12 +387,9 @@ meta def deleteAt (line character : Nat) : TextEdit :=
 -- The range which each of the edits of a `TextDocumentEdit` replaces, or the line of an insertion.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ toFileRegion := { start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit },
-    { toFileRegion := { start := { line := 7, character := 2 }, stop? := some { line := 7, character := 3 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit },
-    { toFileRegion := { start := { line := 9, character := 0 }, stop? := some { line := 10, character := 0 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 7, character := 2 }, stop? := some { line := 7, character := 3 } },
+    { start := { line := 9, character := 0 }, stop? := some { line := 10, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit {
@@ -402,10 +399,8 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- The text edits to a file in several `TextDocumentEdit`s are taken together.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ toFileRegion := { start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit },
-    { toFileRegion := { start := { line := 1, character := 0 }, stop? := some { line := 1, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 1, character := 0 }, stop? := some { line := 1, character := 1 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
@@ -414,13 +409,9 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- Together with what the caller says.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ toFileRegion := { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } },
-      reason := ImportGraph.Widget.DependenceReason.extra },
-    { toFileRegion := { start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit }]),
- ("file:///b.txt",
-  #[{ toFileRegion := { start := { line := 0, character := 0 }, stop? := some { line := 0, character := 0 } },
-      reason := ImportGraph.Widget.DependenceReason.extra }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+ ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := some { line := 0, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
@@ -430,26 +421,20 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- A file named by several URIs has one entry, under its normalized URI.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ toFileRegion := { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } },
-      reason := ImportGraph.Widget.DependenceReason.extra },
-    { toFileRegion := { start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
     .edit { textDocument := { uri := "file:///a%2Etxt" }, edits := #[deleteAt 3 0] }]
   extraDependencies := #[("file:///a.txt", .upTo ⟨5, 0⟩)] }
 
--- Each region with why the edit depends on it.
+-- The text edits' regions, the regions the caller names, and all of a deleted file.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ toFileRegion := { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } },
-      reason := ImportGraph.Widget.DependenceReason.extra },
-    { toFileRegion := { start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-      reason := ImportGraph.Widget.DependenceReason.textEdit }]),
- ("file:///b.txt",
-  #[{ toFileRegion := { start := { line := 0, character := 0 }, stop? := none },
-      reason := ImportGraph.Widget.DependenceReason.resourceEdit }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+ ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := none }])]
 -/
 #guard_msgs in #eval
   let edit : CheckableWorkspaceEdit := {
