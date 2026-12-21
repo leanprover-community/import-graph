@@ -328,7 +328,8 @@ run_cmd changeReasons (replaceFirstLine "Doc.lean") (before := "a\n") (after := 
 -- A document without a `file://` URI is checked by its text too.
 /--
 info: #[{ uri := "untitled:Untitled-1",
-    kind := ImportGraph.Widget.DependencyChangeKind.changed #[FileRegion.between ⟨0, 0⟩ ⟨1, 0⟩] }]
+    kind := ImportGraph.Widget.DependencyChangeKind.changed
+              #[{ start := { line := 0, character := 0 }, stop? := some { line := 1, character := 0 } }] }]
 -/
 #guard_msgs in run_cmd do
   let changes ← ({ document := FileMap.ofString "a\n" } : Baseline).textChanges
@@ -340,16 +341,22 @@ info: #[{ uri := "untitled:Untitled-1",
 -- A region is read at the same positions in any text, past the end of which is the end.
 /-- info: #["b\n", "d\ne\n", "a\nb\nc\nd\ne\n", "", "c\nd\ne\n"] -/
 #guard_msgs in #eval
-  FileRegion.slices #[.between ⟨1, 0⟩ ⟨2, 0⟩, .after ⟨3, 0⟩, .upTo ⟨9, 0⟩, .between ⟨3, 4⟩ ⟨3, 4⟩,
-    .between ⟨2, 0⟩ ⟨7, 0⟩] (FileMap.ofString "a\nb\nc\nd\ne\n") |>.map (·.copy)
+  FileRegion.slices #[⟨⟨1, 0⟩, some ⟨2, 0⟩⟩, ⟨⟨3, 0⟩, none⟩, .upTo ⟨9, 0⟩, ⟨⟨3, 4⟩, some ⟨3, 4⟩⟩,
+    ⟨⟨2, 0⟩, some ⟨7, 0⟩⟩] (FileMap.ofString "a\nb\nc\nd\ne\n") |>.map (·.copy)
+
+-- A range is the region between its positions.
+/--
+info: { start := { line := 1, character := 0 }, stop? := some { line := 2, character := 3 } }
+-/
+#guard_msgs in #eval ((⟨⟨1, 0⟩, ⟨2, 3⟩⟩ : Lsp.Range) : FileRegion)
 
 -- Messages name the lines the regions touch, merged where they overlap or follow each other.
 /-- info: #["", " in lines 3–5", " in line 3, lines 7–9 or line 11 onwards", " in lines 2–6"] -/
 #guard_msgs in #eval #[
-    #[.whole, .between ⟨1, 0⟩ ⟨2, 0⟩],
-    #[.between ⟨2, 0⟩ ⟨5, 0⟩],
-    #[.after ⟨10, 3⟩, .between ⟨6, 0⟩ ⟨9, 0⟩, .between ⟨2, 1⟩ ⟨2, 4⟩, .between ⟨7, 0⟩ ⟨8, 0⟩],
-    #[.between ⟨1, 0⟩ ⟨3, 0⟩, .between ⟨3, 0⟩ ⟨5, 2⟩, .between ⟨9, 0⟩ ⟨9, 0⟩]].map
+    #[.whole, ⟨⟨1, 0⟩, some ⟨2, 0⟩⟩],
+    #[⟨⟨2, 0⟩, some ⟨5, 0⟩⟩],
+    #[⟨⟨10, 3⟩, none⟩, ⟨⟨6, 0⟩, some ⟨9, 0⟩⟩, ⟨⟨2, 1⟩, some ⟨2, 4⟩⟩, ⟨⟨7, 0⟩, some ⟨8, 0⟩⟩],
+    #[⟨⟨1, 0⟩, some ⟨3, 0⟩⟩, ⟨⟨3, 0⟩, some ⟨5, 2⟩⟩, ⟨⟨9, 0⟩, some ⟨9, 0⟩⟩]].map
   FileRegion.changeLocationSuffix
 
 /-! ## What an edit depends on -/
@@ -360,14 +367,18 @@ meta def deleteAt (line character : Nat) : TextEdit :=
 
 -- The lines which each of the edits of a `TextDocumentEdit` touches.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨7, 0⟩ ⟨8, 0⟩])]
+info: Std.TreeMap.ofList [("file:///a.txt",
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+    { start := { line := 7, character := 0 }, stop? := some { line := 8, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0, deleteAt 7 2] }] }
 
 -- The text edits to a file in several `TextDocumentEdit`s are taken together.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨1, 0⟩ ⟨2, 0⟩])]
+info: Std.TreeMap.ofList [("file:///a.txt",
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+    { start := { line := 1, character := 0 }, stop? := some { line := 2, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
@@ -375,8 +386,10 @@ info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4
 
 -- Together with what the caller says.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩]),
- ("file:///b.txt", #[FileRegion.between ⟨0, 0⟩ ⟨0, 0⟩])]
+info: Std.TreeMap.ofList [("file:///a.txt",
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+ ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := some { line := 0, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
@@ -385,7 +398,9 @@ info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4
 
 -- A file named by several URIs has one entry, under its normalized URI.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩])]
+info: Std.TreeMap.ofList [("file:///a.txt",
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
@@ -394,9 +409,11 @@ info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4
 
 -- The text the edit's changes land in, and what else it depends on, separately.
 /--
-info: (Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩])],
- Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩]),
-  ("file:///b.txt", #[FileRegion.after ⟨0, 0⟩])])
+info: (Std.TreeMap.ofList [("file:///a.txt",
+   #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } }])],
+ Std.TreeMap.ofList [("file:///a.txt",
+   #[{ start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+  ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := none }])])
 -/
 #guard_msgs in #eval
   let edit : CheckableWorkspaceEdit := {
