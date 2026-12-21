@@ -18,7 +18,10 @@ namespace ImportGraph.Widget
 
 inductive EditSource where
   | eager (edit : CheckableWorkspaceEdit)
-  | lazy (edit : Deferred CheckableWorkspaceEdit)
+  /-- An edit computed when it is needed, by `edit`. If `precomputed?` is given, it is `edit`'s
+  result when the link was made, which is used instead while the files it depends on are as they
+  were. -/
+  | lazy (edit : Deferred CheckableWorkspaceEdit) (precomputed? : Option CheckableWorkspaceEdit)
 
 inductive RevealLocation where
   | none
@@ -79,13 +82,24 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
   if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   k
 
+/-- Whether `p` shows that the files have changed since an edit was computed, so that it should be
+computed again: what it depends on has changed, or files it would create now exist. -/
+def Precheck.stale : Precheck → Bool
+  | .filesAlreadyExist _ => true
+  | .concerns found => !found.dependencyChanges.isEmpty
+  | .unsupported _ => false
+
+/-- The baseline `b` for an edit computed when a link is clicked: only the current document's text
+can have changed since, since the edit is computed from the other files as they are then. -/
+def Baseline.forRecomputed (b : Baseline) : Baseline := { currentFileMap := b.currentFileMap }
+
 def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
     BaseIO (Option String) :=
   link.progress.modifyGet fun
     | .idle => (none, if edit.needsConfirmation then .inEditorPreview else .applying)
     | current => (current.busyReason?, current)
 
-def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
+def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline)
     (force confirmInEditor : Bool) (cancelTk : IO.CancelToken) :
     RequestM (RequestTask ApplyEditOutcome) := do
   let doc := (← RequestM.readDoc).meta
@@ -94,7 +108,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit)
       let label := link.editorLabel?.getD "Apply edit"
       { edit with toWorkspaceEdit := edit.requireConfirmation label }
     else edit
-  match ← precheck caps doc edit link.baseline? (← link.applied.get) with
+  match ← precheck caps doc edit baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
@@ -149,12 +163,19 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let cancelTk ← link.cancellation.token p.call
   let outcome ← unlessCancelled cancelTk do
     match link.source with
-    | .eager edit => applyChecked link edit p.force p.confirmInEditor cancelTk
-    | .lazy lazy =>
+    | .eager edit => applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
+    | .lazy lazy precomputed? =>
+      if let some edit := precomputed? then
+        let doc := (← RequestM.readDoc).meta
+        let caps := (← read).initParams.capabilities
+        unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
+          return ← applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
       let computed ← RequestM.asTask (lazy.run cancelTk : IO _)
       RequestM.bindRequestTaskCheap computed fun result => unlessCancelled cancelTk do
         match result with
-        | .ok edit => applyChecked link edit p.force p.confirmInEditor cancelTk
+        | .ok edit =>
+          let baseline? := link.baseline?.map (·.forRecomputed)
+          applyChecked link edit baseline? p.force p.confirmInEditor cancelTk
         | .error msg =>
           return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
@@ -212,19 +233,23 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   if let some reason := (← link.progress.get).busyReason? then return .error reason
   match link.source with
-  | .eager edit => check edit
-  | .lazy lazy =>
+  | .eager edit => check edit link.baseline?
+  | .lazy lazy precomputed? =>
+    if let some edit := precomputed? then
+      unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
+        return ← check edit link.baseline?
     match ← lazy.run (← IO.CancelToken.new) with
-    | .ok edit => check edit
+    | .ok edit => check edit (link.baseline?.map (·.forRecomputed))
     | .error msg => return .error s!"Could not compute the edit: {msg}"
 where
-  /-- Checks the edit `edit` of `link`, as above. -/
-  check (edit : CheckableWorkspaceEdit) : IO (Except String Lsp.WorkspaceEdit) := do
+  /-- Checks the edit `edit` of `link` against `baseline?`, as above. -/
+  check (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline) :
+      IO (Except String Lsp.WorkspaceEdit) := do
     let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
     if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
-    match ← precheck caps doc edit link.baseline? (← link.applied.get) with
+    match ← precheck caps doc edit baseline? (← link.applied.get) with
     | .unsupported reason => return .error reason
     | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
     | .concerns found =>
@@ -544,16 +569,16 @@ def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
     (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
   let icon := icon.getD <| match link.source with
-    | .eager edit => edit.codicon?.getD "edit-sparkle"
-    | .lazy _ => "edit-sparkle"
+    | .eager edit | .lazy _ (some edit) => edit.codicon?.getD "edit-sparkle"
+    | .lazy _ none => "edit-sparkle"
   let props : EditLinkProps := {
     link := ← WithRpcRef.mk link, display, icon, hoverText
     editAsksEditor := match link.source with
-      | .eager edit => edit.needsConfirmation
-      | .lazy _ => false
+      | .eager edit | .lazy _ (some edit) => edit.needsConfirmation
+      | .lazy _ none => false
     lazy := match link.source with
       | .eager _ => false
-      | .lazy _ => true }
+      | .lazy .. => true }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
@@ -582,21 +607,34 @@ true (the default), the user is asked to confirm an edit to the current document
 depends on in it has changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what
 else it depends on there (see `CheckableWorkspaceEdit.extraDependencies`); a plain
 `Lsp.WorkspaceEdit` it returns is coerced.
+
+If `computeNow`, `mkEdit` is also run at once, and its edit is shown by the link (e.g. its codicon)
+and recorded like an eager edit (see `Baseline`). When the link is clicked, that edit is applied
+unless the files have changed since in a way which `Precheck.stale` notices, in which case `mkEdit`
+is run again. If running it at once fails, the link behaves as without `computeNow`.
 -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
-  let baseline? : Option Baseline ←
-    if confirmCfg.ifDependenciesChanged then pure <| some { currentFileMap := ← getFileMap }
-    else pure none
+    (confirmCfg : ConfirmConfig := {}) (computeNow := false) : CoreM EditLinkData := do
   let lazy ← Deferred.ofCoreM mkEdit
+  let precomputed? ← if computeNow then
+      let cancelTk ← match (← read).cancelTk? with
+        | some cancelTk => pure cancelTk
+        | none => IO.CancelToken.new
+      pure (← lazy.run cancelTk).toOption
+    else pure none
+  let baseline? : Option Baseline ← if confirmCfg.ifDependenciesChanged then
+      match precomputed? with
+      | some edit => some <$> Baseline.take (← getFileMap) edit
+      | none => pure <| some { currentFileMap := ← getFileMap }
+    else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
   let progress ← IO.mkRef .idle
-  return { source := .lazy lazy, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg,
-           cancellation, applied, progress }
+  return { source := .lazy lazy precomputed?, editorLabel?, reveal, baseline?, notAppliedHint,
+           confirmCfg, cancellation, applied, progress }
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
@@ -606,8 +644,8 @@ def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisp
     (icon : Option String := none) (hoverText := "Apply edit")
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
     (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {})
-    (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.newLazy mkEdit editorLabel? notAppliedHint? reveal confirmCfg
+    (codeAction? : Option EditCodeAction := none) (computeNow := false) : CoreM MessageData := do
+  let link ← EditLinkData.newLazy mkEdit editorLabel? notAppliedHint? reveal confirmCfg computeNow
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText
 

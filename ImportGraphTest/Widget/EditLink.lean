@@ -88,7 +88,8 @@ meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline : Baseline ← match source with
     | .eager edit => Baseline.take doc.text edit
-    | .lazy _ => pure { currentFileMap := doc.text }
+    | .lazy _ (some edit) => Baseline.take doc.text edit
+    | .lazy _ none => pure { currentFileMap := doc.text }
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
@@ -164,11 +165,34 @@ info: {"documentChanges":
 -/
 #guard_msgs in run_cmd do
   let edit : WorkspaceEdit := .insertTextAt doc.uri ⟨0, 0⟩ "x"
-  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) }))
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) } none))
 
 /-- info: Could not compute the edit: boom -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") }))
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") } none))
+
+/-- A lazy link from `doc` whose edit, computed when the link was made, inserts `made` within its
+first line, and which, computed again, inserts `again` there. -/
+meta def precomputedLink : IO EditLinkData :=
+  let insert (text : String) : CheckableWorkspaceEdit :=
+    WorkspaceEdit.insertTextAt doc.uri ⟨0, 1⟩ text
+  linkFrom (.lazy { run := fun _ => pure (.ok (insert "again")) } (some (insert "made")))
+
+/-- Logs the text which the code action edit of `link`, chosen from `fromDoc`, inserts. -/
+meta def logInserted (link : EditLinkData) (fromDoc : DocumentMeta := doc) :
+    CommandElabM Unit := do
+  match ← codeActionEdit vscodeCaps fromDoc link "Title" with
+  | .ok edit => logInfo m!"{edit.textEdits.map (·.2.newText)}"
+  | .error reason => logInfo reason
+
+-- An edit computed when the link was made is used while what it depends on is as it was.
+/-- info: [made] -/
+#guard_msgs in run_cmd do logInserted (← precomputedLink)
+
+-- Otherwise it is computed again: here, the first line of the current document has changed.
+/-- info: [again] -/
+#guard_msgs in run_cmd do
+  logInserted (← precomputedLink) { doc with text := .ofString "changed\n" }
 
 /-! ## Manual checks
 
@@ -237,6 +261,10 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     shows a warning that it cannot be applied as a code action, and changes nothing.
 19. Lazy: the link, and the quick fix "Append the time (link 19)" on `#edit_link_demo`, each append
     a comment to the end of this file, saying when the edit was computed.
+20. Lazy, computed when the link is made (`computeNow := true`): shows the codicon of the edit it
+    computed (a single-file edit) at once. Clicked while `existing.txt` is as it was, it inserts the
+    line count computed then; after `existing.txt` changes on disk (e.g. by link 11), it counts
+    again when clicked. (It depends on all of `existing.txt` through `extraDependencies`.)
 -/
 
 elab "#edit_link_demo" : command => liftCoreM do
@@ -307,6 +335,12 @@ elab "#edit_link_demo" : command => liftCoreM do
       (codeAction? := some { ref := ← getRef, title := "Append the time (link 19)" }) do
       let comment := s!"\n-- appended by link 19, {← IO.monoMsNow} ms after an arbitrary moment\n"
       return WorkspaceEdit.insertTextAt thisFile endOfThisFile comment,
+    ← lazyEditLink (display := "Insert the line count of existing.txt (computed now)")
+      (computeNow := true) do
+      let lines := (← IO.FS.lines (dir / "existing.txt")).size
+      return {
+        toWorkspaceEdit := .insertTextAt existingTxt ⟨0, 0⟩ s!"{lines} lines\n"
+        extraDependencies := #[(existingTxt, .whole)] },
   ]
   logInfo m!"{m!"\n".joinSep msgs}"
 
