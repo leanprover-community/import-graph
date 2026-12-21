@@ -108,14 +108,14 @@ def readDisk (path : System.FilePath) (regions : Array FileRegion) : IO (FileSta
 /-- Whether a file in state `after` has received text since it was in state `before`. If it was
 created but is still empty, it is not considered to have received text. A file which was deleted
 has not received text. -/
-def receivedTextAfter {regions : Array FileRegion} (after before : FileStateOf regions) : Bool :=
+def receivedTextAfter {regions} (after before : FileStateOf regions) : Bool :=
   match after, before with
   | .absent, _ => false
   | _, .absent => after != ofText (FileMap.ofString "") regions
   | _, _ => after != before
 
 /-- The array of hashes if `.present` (`none` if `.absent`). -/
-def hashes? : FileStateOf regions → Option (Array UInt64)
+def hashes? {regions} : FileStateOf regions → Option (Array UInt64)
   | .absent => none
   | .present hashes => some hashes.toArray
 
@@ -242,14 +242,18 @@ structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
-private def addDependence (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion))
+/-- A `Std.TreeMap Lsp.DocumentUri α` where the keys are assumed to be `normalize`d (this is not
+enforced). Note that this means accessors should use e.g. `map[uri.normalize]?`. -/
+abbrev NormalizedUriMap (α) := Std.TreeMap Lsp.DocumentUri α
+
+private def addDependence (dependences : NormalizedUriMap (Array FileRegion))
     (uri : Lsp.DocumentUri) (dependence : Array FileRegion) :
-    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+    NormalizedUriMap (Array FileRegion) :=
   dependences.alter uri.normalize fun d? => some (d?.getD #[] ++ dependence)
 
-private def addDependences (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion))
+private def addDependences (dependences : NormalizedUriMap (Array FileRegion))
     (extra : Array (Lsp.DocumentUri × FileRegion)) :
-    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+    NormalizedUriMap (Array FileRegion) :=
   extra.foldl (init := dependences) fun dependences (uri, region) =>
     addDependence dependences uri #[region]
 
@@ -259,10 +263,9 @@ def landing (range : Lsp.Range) : Option FileRegion :=
   let stop := if «end».character == 0 && start.line < «end».line then «end» else ⟨«end».line + 1, 0⟩
   some ⟨⟨start.line, 0⟩, some stop⟩
 
-def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+def textDependencies (edit : Lsp.WorkspaceEdit) : NormalizedUriMap (Array FileRegion) :=
   let (dependences, _) := edit.allDocumentChanges.foldl
-    (init :=
-      ((∅ : Std.TreeMap Lsp.DocumentUri (Array FileRegion)), (∅ : Std.TreeSet Lsp.DocumentUri)))
+    (init := ((∅ : NormalizedUriMap (Array FileRegion)), (∅ : Std.TreeSet Lsp.DocumentUri)))
     fun (dependences, created) change =>
       match change with
       | .edit e =>
@@ -278,7 +281,7 @@ def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri (A
   dependences
 
 def otherDependencies (edit : CheckableWorkspaceEdit) :
-    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+    NormalizedUriMap (Array FileRegion) :=
   let dependences := addDependences ∅ edit.extraDependencies
   edit.allDocumentChanges.foldl (init := dependences) fun dependences change =>
     match change with
@@ -287,7 +290,7 @@ def otherDependencies (edit : CheckableWorkspaceEdit) :
     | .delete d => addDependence dependences d.uri #[.whole]
 
 def editDependencies (edit : CheckableWorkspaceEdit) :
-    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+    NormalizedUriMap (Array FileRegion) :=
   (otherDependencies edit).foldl (init := textDependencies edit.toWorkspaceEdit) addDependence
 
 structure Baseline where
@@ -305,7 +308,7 @@ def take (document : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
     otherDisk := ← FileSnapshot.take (otherDependencies edit) }
 
 private def changesIn (b : Baseline) (disk : FileSnapshot)
-    (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) (doc : DocumentMeta) :
+    (dependences : NormalizedUriMap (Array FileRegion)) (doc : DocumentMeta) :
     IO (Array DependencyChange) := do
   let documentChange? : Option DependencyChange := do
     let dependence ← dependences[doc.uri.normalize]?
