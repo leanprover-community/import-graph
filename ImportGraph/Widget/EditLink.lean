@@ -551,7 +551,7 @@ See `Lsp.WorkspaceEdit.createFile`, `Lsp.WorkspaceEdit.insertTextAt` and
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) :
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
     CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
@@ -595,7 +595,7 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × EditDependence) := #[]) : CoreM MessageData := do
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : CoreM MessageData := do
   let link ←
     EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
   link.widget display icon hoverText
