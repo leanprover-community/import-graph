@@ -9,12 +9,6 @@ public import Lean.Data.Lsp
 public import Std.Data.TreeMap
 public import Std.Data.TreeSet
 
-/-!
-# Additional Utilities for `WorkspaceEdit`s
-
-The functionality provided here is suitable for upstreaming to core, if desired.
--/
-
 open Lean Lsp
 
 public section
