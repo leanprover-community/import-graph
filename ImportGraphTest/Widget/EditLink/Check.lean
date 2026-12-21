@@ -588,7 +588,7 @@ the link is clicked against the current document as it was with text `before`, w
 meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
     CommandElabM Unit := withScratchDir fun dir => do
   let found ← precheck vscodeCaps (docWith after dir) (edit dir)
-    (some { document := FileMap.ofString before }) (alreadyApplied := false)
+    (some { currentFileMap := FileMap.ofString before }) (alreadyApplied := false)
   logInfo <| match found with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
