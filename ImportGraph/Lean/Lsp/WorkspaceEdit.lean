@@ -158,19 +158,26 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
   let editCaps := workspace.workspaceEdit?.getD {}
   unless workspace.applyEdit?.getD false do
     return "The editor does not support edits requested by the Lean server."
-  let some changes := edit.documentChanges? | none
-  unless editCaps.documentChanges?.getD false do
-    return "The editor does not support this kind of edit (`documentChanges`)."
-  let resourceOps := editCaps.resourceOperations?.getD #[]
-  for change in changes do
-    let kind? := match change with
-      | .create _ => some "create" | .rename _ => some "rename" | .delete _ => some "delete"
-      | .edit _ => none
-    if let some kind := kind? then
-      unless resourceOps.contains kind do
-        return s!"The editor does not support file operations of kind `{kind}`."
-  if edit.needsConfirmation && editCaps.changeAnnotationSupport?.isNone then
-    return "The editor cannot ask for confirmation before applying this edit."
+  -- Every editor which applies edits supports `changes?`.
+  if let some changes := edit.documentChanges? then
+    unless editCaps.documentChanges?.getD false do
+      return "The editor does not support this kind of edit (`documentChanges`)."
+    let resourceOps := editCaps.resourceOperations?.getD #[]
+    for change in changes do
+      let kind? := match change with
+        | .create _ => some "create" | .rename _ => some "rename" | .delete _ => some "delete"
+        | .edit _ => none
+      if let some kind := kind? then
+        unless resourceOps.contains kind do
+          return s!"The editor does not support file operations of kind `{kind}`."
+  if edit.needsConfirmation then
+    if editCaps.changeAnnotationSupport?.isNone then
+      return "The editor cannot ask for confirmation before applying this edit."
+    -- vscode-languageclient drops the annotations of edits in `changes?` (see
+    -- `migrateChangesToDocumentChanges`).
+    let annotated (edits : Array TextEdit) := edits.any (·.annotationId?.isSome)
+    if edit.changes?.any (·.any fun _ edits => annotated edits) then
+      return "The editor may not ask for confirmation of the edits in `changes`."
   none
 
 /-- The files which `edit` would create only if they do not already exist (i.e. whose associated
