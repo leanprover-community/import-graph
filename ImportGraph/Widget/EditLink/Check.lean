@@ -8,6 +8,7 @@ module
 public import ImportGraph.Lean.Lsp.DocumentUri
 public import ImportGraph.Lean.Lsp.WorkspaceEdit
 public import Lean.Server.Utils
+
 import Lean.Elab.ErrorUtils
 
 open ImportGraph Lean Server Lean.Internal.ErrorUtils
@@ -175,7 +176,7 @@ structure DependencyChange where
   kind : DependencyChangeKind
 deriving Inhabited, BEq, Repr
 
-/-- Note that we do not provide a more granular report since we do not want to impose the necessary
+/-- Note that we do not provide a more granular report since we do not want to impose a
 dependence on a `FileMap` that would be necessary to convert `FileRegion`'s `Lsp.Position` data to
 diagnostic-style `Lean.Position`s. -/
 private def linesDescription (regions : Array FileRegion) : Option String := Id.run do
@@ -279,12 +280,12 @@ private def textEditRegions (edit : Lsp.WorkspaceEdit) :
           regions := addDependence regions e.textDocument.uri textEdit.toFileRegion?.toArray
     | .create c =>
       -- With `ignoreIfExists`, the file may already exist, so later text edits may be to its text.
+      -- This is ignored in the end if it is unnecessary, so it is safe to include it.
       unless c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) do
         created := created.insert c.uri.normalize
     | _ => pure ()
   return regions
 
-/-- `textEditRegions edit` together with what `edit.extraDependencies` names. -/
 private def textDependencies (edit : CheckableWorkspaceEdit) :
     NormalizedUriMap (Array FileRegion) :=
   edit.extraDependencies.foldl (init := textEditRegions edit.toWorkspaceEdit)
