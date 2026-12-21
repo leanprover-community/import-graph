@@ -295,15 +295,15 @@ def editDependencies (edit : CheckableWorkspaceEdit) : NormalizedUriMap (Array D
   dependences
 
 structure Baseline where
-  document : FileMap
+  currentFileMap : FileMap
   disk : DiskRecord := {}
 deriving Inhabited
 
 namespace Baseline
 
-def take (document : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
+def take (currentFileMap : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
   return {
-    document
+    currentFileMap
     disk := ← DiskRecord.take <| (editDependencies edit).map fun _ => (·.map (·.toFileRegion)) }
 
 def changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
@@ -311,7 +311,7 @@ def changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) 
   let documentChange? : Option DependencyChange := do
     let dependence ← (editDependencies edit)[doc.uri.normalize]?
     let changed := (dependence.map (·.toFileRegion)).filter fun region =>
-      region.slice b.document != region.slice doc.text
+      region.slice b.currentFileMap != region.slice doc.text
     guard !changed.isEmpty
     return { uri := doc.uri, kind := .changed changed }
   let others : DiskRecord := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
