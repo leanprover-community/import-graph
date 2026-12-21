@@ -386,20 +386,23 @@ info: #["`a.txt` has changed since this link was made.", "`a.txt` has changed in
 meta def deleteAt (line character : Nat) : TextEdit :=
   { range := ⟨⟨line, character⟩, ⟨line, character + 1⟩⟩, newText := "" }
 
--- The lines which each of the edits of a `TextDocumentEdit` touches.
+-- The range which each of the edits of a `TextDocumentEdit` replaces, or the line of an insertion.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
-    { start := { line := 7, character := 0 }, stop? := some { line := 8, character := 0 } }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 7, character := 2 }, stop? := some { line := 7, character := 3 } },
+    { start := { line := 9, character := 0 }, stop? := some { line := 10, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
-  .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0, deleteAt 7 2] }] }
+  .edit {
+    textDocument := { uri := "file:///a.txt" }
+    edits := #[deleteAt 3 0, deleteAt 7 2, { range := ⟨⟨9, 4⟩, ⟨9, 4⟩⟩, newText := "x" }] }] }
 
 -- The text edits to a file in several `TextDocumentEdit`s are taken together.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
-    { start := { line := 1, character := 0 }, stop? := some { line := 2, character := 0 } }])]
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
+    { start := { line := 1, character := 0 }, stop? := some { line := 1, character := 1 } }])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
@@ -408,7 +411,7 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- Together with what the caller says.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
     { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
  ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := some { line := 0, character := 0 } }])]
 -/
@@ -420,7 +423,7 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- A file named by several URIs has one entry, under its normalized URI.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
-  #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } },
+  #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
     { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }])]
 -/
 #guard_msgs in #eval editDependencies {
@@ -431,7 +434,7 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 -- The text the edit's changes land in, and what else it depends on, separately.
 /--
 info: (Std.TreeMap.ofList [("file:///a.txt",
-   #[{ start := { line := 3, character := 0 }, stop? := some { line := 4, character := 0 } }])],
+   #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } }])],
  Std.TreeMap.ofList [("file:///a.txt",
    #[{ start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
   ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := none }])])
