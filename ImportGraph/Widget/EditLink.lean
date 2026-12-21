@@ -588,7 +588,7 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
   let baseline? : Option Baseline ←
-    if confirmCfg.ifDependenciesChanged then pure <| some { document := ← getFileMap }
+    if confirmCfg.ifDependenciesChanged then pure <| some { currentFileMap := ← getFileMap }
     else pure none
   let lazy ← Deferred.ofCoreM mkEdit
   let cancellation ← CallCancellation.new

@@ -88,7 +88,7 @@ meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline : Baseline ← match source with
     | .eager edit => Baseline.take doc.text edit
-    | .lazy _ => pure { document := doc.text }
+    | .lazy _ => pure { currentFileMap := doc.text }
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
