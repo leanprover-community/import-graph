@@ -82,8 +82,11 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let edit := if p.confirmInEditor then
-      link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
+  let marked := link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
+  -- If the editor cannot ask the user to confirm the edit, it is applied without asking: applying
+  -- it is more useful than holding to the wish to confirm it.
+  let edit := if p.confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
+      marked
     else link.edit
   match ← precheck caps edit (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
