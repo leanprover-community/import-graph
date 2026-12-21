@@ -447,29 +447,34 @@ info: (Std.TreeMap.ofList [("file:///a.txt",
 /-! ## Unsaved changes -/
 
 /-- Logs the files among `old.txt` and `new.txt` in a scratch directory (see `withScratchDir`) which
-have not changed on disk after `change`, counting `new.txt`, which does not exist before, as
-unchanged if it is empty. -/
-meta def unchangedAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
+exist on disk and have not received text after `change`, counting `new.txt`, which does not exist
+before, if it is empty. -/
+meta def notReceivingTextAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
     withScratchDir fun dir => do
   let snapshot ← FileSnapshot.take <| Std.TreeMap.ofList <|
     ["old.txt", "new.txt"].map fun (file : String) =>
       (System.Uri.pathToUri (dir / file), #[FileRegion.whole])
   change dir
-  let unchanged := (← snapshot.unchangedFiles).filterMap fun uri =>
+  let files := (← snapshot.filesNotReceivingText).filterMap fun uri =>
     (System.Uri.fileUriToPath? uri).bind (·.fileName)
-  logInfo (repr unchanged)
-
-/-- info: #["new.txt", "old.txt"] -/
-#guard_msgs in run_cmd unchangedAfter fun _ => pure ()
-
-/-- info: #["new.txt"] -/
-#guard_msgs in run_cmd unchangedAfter fun dir => IO.FS.writeFile (dir / "old.txt") "changed\n"
-
-/-- info: #["new.txt", "old.txt"] -/
-#guard_msgs in run_cmd unchangedAfter fun dir => IO.FS.writeFile (dir / "new.txt") ""
+  logInfo (repr files)
 
 /-- info: #["old.txt"] -/
-#guard_msgs in run_cmd unchangedAfter fun dir => IO.FS.writeFile (dir / "new.txt") "created\n"
+#guard_msgs in run_cmd notReceivingTextAfter fun _ => pure ()
+
+/-- info: #[] -/
+#guard_msgs in
+run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "old.txt") "changed\n"
+
+/-- info: #[] -/
+#guard_msgs in run_cmd notReceivingTextAfter fun dir => IO.FS.removeFile (dir / "old.txt")
+
+/-- info: #["new.txt", "old.txt"] -/
+#guard_msgs in run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") ""
+
+/-- info: #["old.txt"] -/
+#guard_msgs in
+run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") "created\n"
 
 /-! ## Deciding whether to send an edit -/
 
