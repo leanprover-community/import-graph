@@ -112,46 +112,41 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- A region of the text of a file, between positions in it. Positions are LSP positions, so a
-region is read at the same lines and characters in any text of the file (see `FileRegion.slice`).
+/-- A region of the text of a file: the text from `start` to `stop?`, or to the end of the file if
+`stop? = none`, and none if `stop? ≤ start`. Positions are LSP positions, so a region is read at the
+same lines and characters in any text of the file (see `FileRegion.slice`).
 
 What something depends on in a file is an array of regions, together with whether the file exists:
 an empty array is only that. -/
-inductive FileRegion where
-  /-- The text from `start` to `stop` (none if `stop ≤ start`). -/
-  | between (start stop : Lsp.Position)
-  /-- The text from `start` to the end of the file. -/
-  | after (start : Lsp.Position)
-deriving Inhabited, BEq
+structure FileRegion where
+  /-- Where the region starts. -/
+  start : Lsp.Position
+  /-- Where the region stops, if before the end of the file. -/
+  stop? : Option Lsp.Position
+deriving Inhabited, BEq, Repr
 
 namespace FileRegion
 
-/-- Shows `r` as its constructor applied to positions written `⟨line, character⟩`. -/
-instance : Repr FileRegion where
-  reprPrec r := Repr.addAppParen <| match r with
-    | .between start stop =>
-      s!"FileRegion.between ⟨{start.line}, {start.character}⟩ ⟨{stop.line}, {stop.character}⟩"
-    | .after start => s!"FileRegion.after ⟨{start.line}, {start.character}⟩"
+/-- The text of the range `range`. -/
+instance : Coe Lsp.Range FileRegion := ⟨fun range => ⟨range.start, some range.end⟩⟩
 
 /-- All of the file. -/
-def whole : FileRegion := .after ⟨0, 0⟩
+def whole : FileRegion := ⟨⟨0, 0⟩, none⟩
 
 /-- The text before `stop`. -/
-def upTo (stop : Lsp.Position) : FileRegion := .between ⟨0, 0⟩ stop
+def upTo (stop : Lsp.Position) : FileRegion := ⟨⟨0, 0⟩, some stop⟩
 
 /-- Whether `r` has no text. -/
-def isEmpty : FileRegion → Bool
-  | .between start stop => stop ≤ start
-  | .after _ => false
+def isEmpty (r : FileRegion) : Bool := r.stop?.any (· ≤ r.start)
 
 /-- The text of `r` in `text`. A position past the end of a line or of `text` is read as the end of
 it. -/
 def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   let pos (p : Lsp.Position) : text.source.Pos :=
     (text.source.pos? (text.lspPosToUtf8Pos p)).getD text.source.endPos
-  match r with
-  | .between start stop => (text.source.slice? (pos start) (pos stop)).getD "".toSlice
-  | .after start => text.source.sliceFrom (pos start)
+  match r.stop? with
+  | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
+  | none => text.source.sliceFrom (pos r.start)
 
 /-- The text of each of `regions` in `text`, in order (see `FileRegion.slice`). -/
 def slices (regions : Array FileRegion) (text : FileMap) : Array String.Slice :=
@@ -164,11 +159,10 @@ onwards"`. -/
 def changeLocationSuffix (regions : Array FileRegion) : String := Id.run do
   if regions.contains whole then return ""
   -- The first and last line each region touches, if any; `none` for a last line at the end.
-  let spans : Array (Nat × Option Nat) := regions.filterMap fun
-    | .between start stop =>
-      if stop ≤ start then none else
-      some (start.line + 1, some (if stop.character == 0 then stop.line else stop.line + 1))
-    | .after start => some (start.line + 1, none)
+  let spans : Array (Nat × Option Nat) := regions.filterMap fun r =>
+    if r.isEmpty then none else
+    some (r.start.line + 1, r.stop?.map fun stop =>
+      if stop.character == 0 then stop.line else stop.line + 1)
   let mut merged : Array (Nat × Option Nat) := #[]
   for (first, last?) in spans.qsort (·.1 < ·.1) do
     match merged.back? with
@@ -341,7 +335,7 @@ def landing (range : Lsp.Range) : Option FileRegion :=
   let { start, «end» } := range
   if start == ⟨0, 0⟩ && «end» == ⟨0, 0⟩ then none else
   let stop := if «end».character == 0 && start.line < «end».line then «end» else ⟨«end».line + 1, 0⟩
-  some (.between ⟨start.line, 0⟩ stop)
+  some ⟨⟨start.line, 0⟩, some stop⟩
 
 /-- What `edit` depends on in the text which each file has before `edit`, for its changes to land
 where they are meant to: what each of its text edits to the file depends on (see `landing`). Files
