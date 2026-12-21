@@ -63,8 +63,8 @@ namespace WorkspaceEdit
 
 /-- A workspace edit which creates the file at `uri` with contents `content`.
 
-Note that if the file already exists, the result depends on the editor (e.g. VS code refuses the
-creation, but neovim overwrites the file.). -/
+Note that if the file already exists, the result depends on the editor (e.g. VS Code refuses the
+creation, but neovim overwrites the file). -/
 def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit where
   documentChanges? := Id.run do
     let mut changes := #[.create { uri }]
@@ -156,11 +156,15 @@ def needsConfirmation (edit : WorkspaceEdit) : Bool :=
 
 /-- Returns a reason why a client with capabilities `caps` cannot apply `edit` as intended, or
 `none` if it can. Whether it can ask for the confirmation `edit` needs is separate (see
-`confirmationUnsupportedReason?`). -/
-def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Option String := do
+`confirmationUnsupportedReason?`).
+
+When `inWidget := true` (the default), also checks `workspace.applyEdit?`.
+-/
+def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (inWidget := true)
+    : Option String := do
   let workspace := caps.workspace?.getD {}
   let editCaps := workspace.workspaceEdit?.getD {}
-  unless workspace.applyEdit?.getD false do
+  unless !inWidget || workspace.applyEdit?.getD false do
     return "The editor does not support edits requested by the Lean server."
   -- Every editor which applies edits supports `changes?`.
   if let some changes := edit.documentChanges? then
