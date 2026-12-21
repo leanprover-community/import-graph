@@ -89,14 +89,10 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
    whether to apply the edit again).
 2. Does not overwrite `new.txt`: shows the warning "`new.txt` already exists.", with no way to
    apply it anyway. (The editor is not asked.)
-3. Asks to confirm replacing the first line of `existing.txt` (which `#edit_link_demo` creates):
-   "This edit ignores any unsaved changes to `existing.txt`." `[apply anyway]` replaces it, and
-   shows it. **Experiment:** record whether VS Code leaves the change unsaved.
-4. Asks to confirm inserting into `new.txt`, which did not exist when the link was made: "`new.txt`
-   has been created since this link was made." (if link 1 was clicked). An insertion at the top of
-   a file lands there, whatever unsaved changes the file has, so it asks nothing else.
-5. Inserts a line at the top of `new.txt` without asking
-   (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }`).
+3. Replaces the first line of `existing.txt` (which `#edit_link_demo` creates), and shows it.
+   **Experiment:** record whether VS Code leaves the change unsaved.
+4. Inserts a line at the top of `new.txt` (once link 1 has created it).
+5. The same, from another link.
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was not applied." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
@@ -108,10 +104,8 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     cursor moves to the comment. Click again: it asks "This edit has already been applied.", with
     `[apply anyway]` and `[cancel]`; `[cancel]` returns to the check mark. Move the cursor away from
     the message and back, or reload the infoview: the link still shows the check mark, and clicking
-    it still asks. Undo the edit, type something below `#edit_link_demo` without saving, and click
-    again: it asks only about having been applied, since the edit depends only on the text before
-    the old end of this file. Typing *above* `#edit_link_demo` re-elaborates the command instead,
-    making a new link.
+    it still asks. Typing *above* `#edit_link_demo` re-elaborates the command instead, making a new
+    link.
 11. Inserts a line at the top of `existing.txt` and `other.txt`, without asking, and, if VS Code
     leaves them unsaved, opens both and then shows this file again (`reveal := .none`).
     **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with
@@ -145,17 +139,14 @@ elab "#edit_link_demo" : command => liftCoreM do
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 12 below).
   let link12 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
-    (confirmCfg := { ifDependsOnDiskText := false })
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "Create new.txt again",
     ← editLink (replaceFirstLine existingTxt) "Replace the first line of existing.txt",
     ← editLink (insert newTxt) "Insert into new.txt",
-    ← editLink (insert newTxt) "Insert into new.txt (unchecked)"
-      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
+    ← editLink (insert newTxt) "Insert into new.txt (another link)",
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
-      "Insert into new.txt (unchecked, VS Code confirms)"
-      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
+      "Insert into new.txt (VS Code confirms)",
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
       "Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),

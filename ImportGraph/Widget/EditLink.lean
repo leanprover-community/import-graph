@@ -43,10 +43,9 @@ def EditProgress.busyReason? : EditProgress → Option String
   | .inEditorPreview => "This edit is already being handled in the editor preview."
 
 structure EditLinkData where
-  edit : CheckableWorkspaceEdit
+  edit : Lsp.WorkspaceEdit
   editorLabel? : Option String
   reveal : RevealLocation
-  baseline? : Option Baseline
   notAppliedHint : String
   confirmCfg : ConfirmConfig
   applied : IO.Ref Bool
@@ -82,20 +81,16 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let edit : CheckableWorkspaceEdit := if p.confirmInEditor then
-      let label := link.editorLabel?.getD "Apply edit"
-      { link.edit with toWorkspaceEdit := link.edit.requireConfirmation label }
+  let edit := if p.confirmInEditor then
+      link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
     else link.edit
-  match ← precheck caps doc edit link.baseline? (← link.applied.get) with
+  match ← precheck caps edit (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
-      -- The editor's own confirmation, if it asks for one, shows the rest.
-      let toConfirm :=
-        if edit.needsConfirmation then toConfirm.notShownInPreview edit else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Attach the version of the document we just checked, so that the editor
@@ -338,17 +333,11 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
-    CoreM EditLinkData := do
-  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
-  let baseline? ← if confirmCfg.ifDependenciesChanged then
-    some <$> Baseline.take (← getFileMap) edit
-  else pure none
+    (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef false
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, applied, progress }
+  return { edit, editorLabel?, reveal, notAppliedHint, confirmCfg, applied, progress }
 
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
     (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
@@ -365,10 +354,8 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (icon : Option String := none) (hoverText := "Apply edit")
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : CoreM MessageData := do
-  let link ←
-    EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
+    (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
+  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg
   link.widget display icon hoverText
 
 end ImportGraph.Widget

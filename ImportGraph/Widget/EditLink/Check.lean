@@ -79,16 +79,6 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 
 end FileRegion
 
-end Widget
-
-def Lean.Lsp.TextEdit.toFileRegion? (textEdit : Lsp.TextEdit) : Option Widget.FileRegion :=
-  let { start, «end» } := textEdit.range
-  if start != «end» then some textEdit.range else
-  if start == ⟨0, 0⟩ then none else
-  some ⟨⟨start.line, 0⟩, some ⟨start.line + 1, 0⟩⟩
-
-namespace Widget
-
 /-- The hashed state of a file. This is either `.absent` or `.present hashes`, where `hashes` holds
 the saved hashes of the `regions : Array FileRegion`. -/
 inductive FileStateOf (regions : Array FileRegion) where
@@ -156,61 +146,6 @@ instance : BEq FileRecord where
     a.uri == b.uri && a.path == b.path && a.regions == b.regions
       && a.state.hashes? == b.state.hashes?
 
-/-- How the dependencies of an edit have changed (see `DependencyChange`). -/
-inductive DependencyChangeKind where
-  | created
-  | deleted
-  /-- The file already existed and still does, but the text of `regions`, which the edit depends
-  on, is different. -/
-  | changed (regions : Array FileRegion)
-deriving Inhabited, BEq, Repr
-
-def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileChangeType
-  | .created => .Created
-  | .deleted => .Deleted
-  | .changed _ => .Changed
-
-/-- A file an edit depends on together with how it changed. -/
-structure DependencyChange where
-  uri : Lsp.DocumentUri
-  kind : DependencyChangeKind
-deriving Inhabited, BEq, Repr
-
-/-- Note that we do not provide a more granular report since we do not want to impose a
-dependence on a `FileMap` that would be necessary to convert `FileRegion`'s `Lsp.Position` data to
-diagnostic-style `Lean.Position`s. -/
-private def linesDescription (regions : Array FileRegion) : Option String := Id.run do
-  if regions.contains .whole then return none
-  -- The first and last line of each region with text; `none` for a last line at the end.
-  let spans : Array (Nat × Option Nat) := regions.filterMap fun r =>
-    if r.isEmpty then none else
-    some (r.start.line + 1, r.stop?.map fun stop =>
-      if stop.character == 0 then stop.line else stop.line + 1)
-  let mut merged : Array (Nat × Option Nat) := #[]
-  for (first, last?) in spans.qsort (·.1 < ·.1) do
-    match merged.back? with
-    | some (f, some l) =>
-      if first ≤ l + 1 then merged := merged.pop.push (f, last?.map (max l ·))
-      else merged := merged.push (first, last?)
-    | some (_, none) => pure ()
-    | none => merged := merged.push (first, last?)
-  let parts := merged.map fun
-    | (first, none) => s!"{first} onwards"
-    | (first, some last) => if last ≤ first then s!"{first}" else s!"{first}–{last}"
-  let some last := parts.back? | return none
-  let several := parts.size > 1 || merged.any fun (first, last?) => last?.all (first < ·)
-  let lines := if parts.size == 1 then last else s!"{", ".intercalate parts.pop.toList} and {last}"
-  return s!"line{if several then "s" else ""} {lines}"
-
-def DependencyChange.message (change : DependencyChange) : String :=
-  let what := match change.kind with
-    | .created => "has been created"
-    | .deleted => "has been deleted"
-    | .changed regions => match linesDescription regions with
-      | some lines => s!"has changed in {lines}"
-      | none => "has changed"
-  s!"{change.uri.toDisplayString} {what} since this link was made."
-
 structure DiskRecord where
   records : Array FileRecord := #[]
 deriving Inhabited, BEq, Repr
@@ -222,18 +157,6 @@ def take (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO Dis
     let some path := System.Uri.fileUriToPath? uri | return records
     return records.push { uri, path, regions, state := ← FileStateOf.readDisk path regions }
   return { records }
-
-def changes (s : DiskRecord) : IO (Array DependencyChange) :=
-  s.records.filterMapM fun r => do
-    let now ← FileStateOf.readDisk r.path r.regions
-    if now == r.state then return none
-    let kind := match r.state, now with
-      | .absent, _ => .created
-      | _, .absent => .deleted
-      | .present before, .present after =>
-        .changed <| (r.regions.toVector.zip (before.zip after)).toArray.filterMap
-          fun (region, before, after) => if before == after then none else some region
-    return some { uri := r.uri, kind }
 
 /-- The files of `s` which exist on disk, but have not received text since the snapshot `s` was
 taken (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
@@ -248,81 +171,6 @@ def filesNotReceivingText (s : DiskRecord) : IO (Array Lsp.DocumentUri) :=
 
 end DiskRecord
 
-structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
-  extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]
-
-instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
-
-/-- A `Std.TreeMap Lsp.DocumentUri α` where the keys are assumed to be `normalize`d (this is not
-enforced). Note that this means accessors should use e.g. `map[uri.normalize]?`. -/
-abbrev NormalizedUriMap (α) := Std.TreeMap Lsp.DocumentUri α
-
-private def addDependence (dependences : NormalizedUriMap (Array FileRegion))
-    (uri : Lsp.DocumentUri) (dependence : Array FileRegion) :
-    NormalizedUriMap (Array FileRegion) :=
-  dependences.alter uri.normalize fun d? => some (d?.getD #[] ++ dependence)
-
-/-- The regions of the existing text of each file which the text edits of `edit` replace, or the
-lines they insert into (see `Lean.Lsp.TextEdit.toFileRegion?`). Text edits to a file which `edit`
-has created by then, without `ignoreIfExists` (or with `overwrite`), are left out. -/
-private def textEditRegions (edit : Lsp.WorkspaceEdit) :
-    NormalizedUriMap (Array FileRegion) := Id.run do
-  let mut regions : NormalizedUriMap (Array FileRegion) := ∅
-  let mut created : Std.TreeSet Lsp.DocumentUri := ∅
-  for change in edit.allDocumentChanges do
-    match change with
-    | .edit e =>
-      -- We can rely on creations coming before edits (if well-formed)
-      if created.contains e.textDocument.uri.normalize then continue
-      for textEdit in show Array Lsp.TextEdit from e.edits do
-        unless textEdit.isTrivial do
-          -- Note: still add `#[]` if `textEdit.toFileRegion? = none`, since we care if it exists
-          regions := addDependence regions e.textDocument.uri textEdit.toFileRegion?.toArray
-    | .create c =>
-      -- With `ignoreIfExists`, the file may already exist, so later text edits may be to its text.
-      -- This is ignored in the end if it is unnecessary, so it is safe to include it.
-      unless c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) do
-        created := created.insert c.uri.normalize
-    | _ => pure ()
-  return regions
-
-private def textDependencies (edit : CheckableWorkspaceEdit) :
-    NormalizedUriMap (Array FileRegion) :=
-  edit.extraDependencies.foldl (init := textEditRegions edit.toWorkspaceEdit)
-    fun dependences (uri, region) => addDependence dependences uri #[region]
-
-def editDependencies (edit : CheckableWorkspaceEdit) : NormalizedUriMap (Array FileRegion) :=
-  edit.allDocumentChanges.foldl (init := textDependencies edit) fun dependences change =>
-    match change with
-    | .rename r => addDependence (addDependence dependences r.oldUri #[.whole]) r.newUri #[.whole]
-    | .delete d => addDependence dependences d.uri #[.whole]
-    | .edit _ | .create _ => dependences
-
-structure Baseline where
-  currentFileMap : FileMap
-  disk : DiskRecord := {}
-deriving Inhabited
-
-namespace Baseline
-
-def take (currentFileMap : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
-  return {
-    currentFileMap
-    disk := ← DiskRecord.take (editDependencies edit) }
-
-def changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    IO (Array DependencyChange) := do
-  let documentChange? : Option DependencyChange := do
-    let dependence ← (editDependencies edit)[doc.uri.normalize]?
-    let changed := dependence.filter fun region =>
-      region.slice b.currentFileMap != region.slice doc.text
-    guard !changed.isEmpty
-    return { uri := doc.uri, kind := .changed changed }
-  let others : DiskRecord := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
-  return documentChange?.toArray ++ (← others.changes)
-
-end Baseline
-
 /-- The files which `edit` would attempt and fail to create due to already existing (and the `edit`
 not declaring that it would overwrite the file). Files without `file://` URIs are
 ignored. -/
@@ -334,56 +182,24 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if files.size == 1 then "s" else ""}."
 
-def diskTextDependencies (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    Array Lsp.DocumentUri :=
-  (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
-    if dependence.all (·.isEmpty) || uri.normEq doc.uri then uris else uris.push uri
-
 structure Concerns where
   alreadyApplied : Bool := false
-  dependencyChanges : Array DependencyChange := #[]
-  diskTextDependencies : Array Lsp.DocumentUri := #[]
 deriving Inhabited, BEq, Repr
 
 structure ConfirmConfig where
   ifAlreadyApplied : Bool := true
-  ifDependenciesChanged : Bool := true
-  ifDependsOnDiskText : Bool := true
 deriving Inhabited, BEq, Repr
 
 namespace Concerns
 
 def isEmpty (c : Concerns) : Bool :=
-  !c.alreadyApplied && c.dependencyChanges.isEmpty && c.diskTextDependencies.isEmpty
+  !c.alreadyApplied
 
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
   alreadyApplied := cfg.ifAlreadyApplied && c.alreadyApplied
-  dependencyChanges := if cfg.ifDependenciesChanged then c.dependencyChanges else #[]
-  diskTextDependencies :=
-    if cfg.ifDependsOnDiskText then c.diskTextDependencies else #[]
 
-def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns :=
-  -- The editor's preview shows the regions which the edit's text edits change.
-  let shown := textEditRegions edit.toWorkspaceEdit
-  let notShown (change : DependencyChange) : Option DependencyChange :=
-    match change.kind with
-    | .created | .deleted => some change
-    | .changed regions =>
-      let shown := shown[change.uri.normalize]?.getD #[]
-      let hidden := regions.filter (!shown.contains ·)
-      if hidden.isEmpty then none else some { change with kind := .changed hidden }
-  { c with
-    dependencyChanges := c.dependencyChanges.filterMap notShown
-    diskTextDependencies := #[] }
-
-def message (c : Concerns) : String := Id.run do
-  let mut sentences := if c.alreadyApplied then #["This edit has already been applied."] else #[]
-  sentences := sentences ++ c.dependencyChanges.map (·.message)
-  let files := c.diskTextDependencies
-  unless files.isEmpty do
-    let names := (files.map (·.toDisplayString)).toList.toOxford
-    sentences := sentences.push s!"This edit ignores any unsaved changes to {names}."
-  return " ".intercalate sentences.toList
+def message (c : Concerns) : String :=
+  if c.alreadyApplied then "This edit has already been applied." else ""
 
 end Concerns
 
@@ -396,14 +212,12 @@ inductive Precheck where
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
-def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
-    (baseline? : Option Baseline) (alreadyApplied : Bool) : IO Precheck := do
+def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit) (alreadyApplied : Bool) :
+    IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
-  let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
+  let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc edit)
-  let diskTextDependencies := diskTextDependencies doc edit
-  return .concerns { alreadyApplied, dependencyChanges, diskTextDependencies }
+  return .concerns { alreadyApplied }
 
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
