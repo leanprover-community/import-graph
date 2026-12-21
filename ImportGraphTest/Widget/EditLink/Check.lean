@@ -70,7 +70,7 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 /-- info: #[] -/
 #guard_msgs in #eval
-  diskTextDependencies elsewhere { extraDependencies := #[("file:///a.txt", .empty)] }
+  diskTextDependencies elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
@@ -328,7 +328,7 @@ run_cmd changeReasons (replaceFirstLine "Doc.lean") (before := "a\n") (after := 
 -- A document without a `file://` URI is checked by its text too.
 /--
 info: #[{ uri := "untitled:Untitled-1",
-    kind := ImportGraph.Widget.DependencyChangeKind.changed (FileRegion.between ⟨0, 0⟩ ⟨1, 0⟩) }]
+    kind := ImportGraph.Widget.DependencyChangeKind.changed #[FileRegion.between ⟨0, 0⟩ ⟨1, 0⟩] }]
 -/
 #guard_msgs in run_cmd do
   let changes ← ({ document := FileMap.ofString "a\n" } : Baseline).textChanges
@@ -337,34 +337,20 @@ info: #[{ uri := "untitled:Untitled-1",
 
 /-! ## File regions -/
 
--- Regions which overlap or touch are merged; separated ones are kept apart, in order.
-/-- info: FileRegion.between ⟨1, 0⟩ ⟨4, 0⟩ ∪ FileRegion.between ⟨6, 0⟩ ⟨7, 0⟩ -/
-#guard_msgs in #eval FileRegion.lines 6 6 ∪ .lines 1 2 ∪ .lines 3 3
-
-/-- info: FileRegion.between ⟨1, 5⟩ ⟨5, 2⟩ -/
-#guard_msgs in #eval FileRegion.between ⟨1, 5⟩ ⟨3, 0⟩ ∪ .between ⟨2, 0⟩ ⟨5, 2⟩
-
--- A region running to the end of the file takes in the regions which reach it.
-/-- info: FileRegion.startingAt ⟨1, 0⟩ -/
-#guard_msgs in #eval FileRegion.lines 1 1 ∪ .startingAt ⟨2, 0⟩ ∪ .lines 5 5
-
-/-- info: FileRegion.whole -/
-#guard_msgs in #eval FileRegion.lines 2 3 ∪ .whole
-
--- A region which ends where it starts is nothing.
-/-- info: (∅, true) -/
-#guard_msgs in #eval (FileRegion.between ⟨3, 4⟩ ⟨3, 4⟩, (FileRegion.between ⟨3, 4⟩ ⟨2, 0⟩).isEmpty)
-
--- One slice of a text per region.
-/-- info: #["b\n", "d\ne\n"] -/
+-- A region is read at the same positions in any text, past the end of which is the end.
+/-- info: #["b\n", "d\ne\n", "a\nb\nc\nd\ne\n", "", "c\nd\ne\n"] -/
 #guard_msgs in #eval
-  (FileRegion.lines 1 1 ∪ .startingAt ⟨3, 0⟩).slices (FileMap.ofString "a\nb\nc\nd\ne\n")
-    |>.map (·.copy)
+  FileRegion.slices #[.between ⟨1, 0⟩ ⟨2, 0⟩, .after ⟨3, 0⟩, .upTo ⟨9, 0⟩, .between ⟨3, 4⟩ ⟨3, 4⟩,
+    .between ⟨2, 0⟩ ⟨7, 0⟩] (FileMap.ofString "a\nb\nc\nd\ne\n") |>.map (·.copy)
 
-/-- info: #["", " in lines 3–5", " in line 3, lines 7–9 or line 11 onwards"] -/
-#guard_msgs in #eval
-  #[FileRegion.whole, .lines 2 4, .lines 2 2 ∪ .lines 6 8 ∪ .startingAt ⟨10, 3⟩].map
-    (·.changeLocationSuffix)
+-- Messages name the lines the regions touch, merged where they overlap or follow each other.
+/-- info: #["", " in lines 3–5", " in line 3, lines 7–9 or line 11 onwards", " in lines 2–6"] -/
+#guard_msgs in #eval #[
+    #[.whole, .between ⟨1, 0⟩ ⟨2, 0⟩],
+    #[.between ⟨2, 0⟩ ⟨5, 0⟩],
+    #[.after ⟨10, 3⟩, .between ⟨6, 0⟩ ⟨9, 0⟩, .between ⟨2, 1⟩ ⟨2, 4⟩, .between ⟨7, 0⟩ ⟨8, 0⟩],
+    #[.between ⟨1, 0⟩ ⟨3, 0⟩, .between ⟨3, 0⟩ ⟨5, 2⟩, .between ⟨9, 0⟩ ⟨9, 0⟩]].map
+  FileRegion.changeLocationSuffix
 
 /-! ## What an edit depends on -/
 
@@ -374,14 +360,14 @@ meta def deleteAt (line character : Nat) : TextEdit :=
 
 -- The lines which each of the edits of a `TextDocumentEdit` touches.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩ ∪ FileRegion.between ⟨7, 0⟩ ⟨8, 0⟩)]
+info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨7, 0⟩ ⟨8, 0⟩])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0, deleteAt 7 2] }] }
 
 -- The text edits to a file in several `TextDocumentEdit`s are taken together.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨1, 0⟩ ⟨2, 0⟩ ∪ FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩)]
+info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨1, 0⟩ ⟨2, 0⟩])]
 -/
 #guard_msgs in #eval editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
@@ -389,7 +375,8 @@ info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨1, 0⟩ ⟨2, 
 
 -- Together with what the caller says.
 /--
-info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩), ("file:///b.txt", ∅)]
+info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩]),
+ ("file:///b.txt", #[FileRegion.between ⟨0, 0⟩ ⟨0, 0⟩])]
 -/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
@@ -397,7 +384,9 @@ info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨0, 0⟩ ⟨5, 
   extraDependencies := #[("file:///a.txt", .upTo ⟨5, 0⟩), ("file:///b.txt", .upTo ⟨0, 0⟩)] }
 
 -- A file named by several URIs has one entry, under its normalized URI.
-/-- info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩)] -/
+/--
+info: Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩, FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩])]
+-/
 #guard_msgs in #eval editDependencies {
   documentChanges? := some #[
     .edit { textDocument := { uri := "file:///a%2Etxt" }, edits := #[deleteAt 3 0] }]
@@ -405,8 +394,9 @@ info: Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨0, 0⟩ ⟨5, 
 
 -- The text the edit's changes land in, and what else it depends on, separately.
 /--
-info: (Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩)],
- Std.TreeMap.ofList [("file:///a.txt", FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩), ("file:///b.txt", FileRegion.whole)])
+info: (Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩])],
+ Std.TreeMap.ofList [("file:///a.txt", #[FileRegion.between ⟨0, 0⟩ ⟨5, 0⟩]),
+  ("file:///b.txt", #[FileRegion.after ⟨0, 0⟩])])
 -/
 #guard_msgs in #eval
   let edit : CheckableWorkspaceEdit := {
@@ -425,7 +415,7 @@ meta def unchangedAfter (change : System.FilePath → IO Unit) : CommandElabM Un
     withScratchDir fun dir => do
   let snapshot ← FileSnapshot.take <| Std.TreeMap.ofList <|
     ["old.txt", "new.txt"].map fun (file : String) =>
-      (System.Uri.pathToUri (dir / file), FileRegion.whole)
+      (System.Uri.pathToUri (dir / file), #[FileRegion.whole])
   change dir
   let unchanged := (← snapshot.unchangedFiles).filterMap fun uri =>
     (System.Uri.fileUriToPath? uri).bind (·.fileName)

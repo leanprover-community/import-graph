@@ -112,129 +112,80 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- A part of the text of a file: a union of regions `[start, stop)` between positions in it, the
-last of which may run to the end of the file. As what something depends on in a file, it also
-includes whether the file exists: the empty union is only that (see `FileRegion.isEmpty`).
+/-- A region of the text of a file, between positions in it. Positions are LSP positions, so a
+region is read at the same lines and characters in any text of the file (see `FileRegion.slice`).
 
-Positions are LSP positions, so a region is read at the same lines and characters in any text of the
-file (see `FileRegion.slices`). -/
-structure FileRegion where private mk ::
-  /-- The bounded regions, `start ↦ stop`: each nonempty, and strictly separated, since regions
-  which touch are merged. -/
-  private regions : Std.TreeMap Lsp.Position Lsp.Position := ∅
-  /-- The start of a last region which runs to the end of the file, after all of `regions`. -/
-  private tail? : Option Lsp.Position := none
+What something depends on in a file is an array of regions, together with whether the file exists:
+an empty array is only that. -/
+inductive FileRegion where
+  /-- The text from `start` to `stop` (none if `stop ≤ start`). -/
+  | between (start stop : Lsp.Position)
+  /-- The text from `start` to the end of the file. -/
+  | after (start : Lsp.Position)
 deriving Inhabited, BEq
 
 namespace FileRegion
 
-/-- Shows `r` as the union which builds it, e.g. `FileRegion.between ⟨3, 0⟩ ⟨4, 0⟩`, or `∅`. -/
-protected def reprPrec (r : FileRegion) (prec : Nat) : Std.Format :=
-  let pos (p : Lsp.Position) := s!"⟨{p.line}, {p.character}⟩"
-  let parts := r.regions.foldl (init := #[]) fun parts start stop =>
-    parts.push s!"FileRegion.between {pos start} {pos stop}"
-  let parts := r.tail?.elim parts fun start =>
-    parts.push <|
-      if start == ⟨0, 0⟩ then "FileRegion.whole" else s!"FileRegion.startingAt {pos start}"
-  match parts.size with
-  | 0 => "∅"
-  | 1 => Repr.addAppParen parts[0]! prec
-  | _ => Repr.addAppParen (" ∪ ".intercalate parts.toList) prec
-
-instance : Repr FileRegion := ⟨FileRegion.reprPrec⟩
-
-/-- Nothing of the text, i.e. only whether the file exists. -/
-def empty : FileRegion := {}
-
-instance : EmptyCollection FileRegion := ⟨empty⟩
-
-/-- The earlier of `p₁` and `p₂`. -/
-private def minPos (p₁ p₂ : Lsp.Position) : Lsp.Position := if p₁ ≤ p₂ then p₁ else p₂
-
-/-- The later of `p₁` and `p₂`. -/
-private def maxPos (p₁ p₂ : Lsp.Position) : Lsp.Position := if p₁ ≤ p₂ then p₂ else p₁
+/-- Shows `r` as its constructor applied to positions written `⟨line, character⟩`. -/
+instance : Repr FileRegion where
+  reprPrec r := Repr.addAppParen <| match r with
+    | .between start stop =>
+      s!"FileRegion.between ⟨{start.line}, {start.character}⟩ ⟨{stop.line}, {stop.character}⟩"
+    | .after start => s!"FileRegion.after ⟨{start.line}, {start.character}⟩"
 
 /-- All of the file. -/
-def whole : FileRegion := { tail? := some ⟨0, 0⟩ }
-
-/-- The text from `start` to the end of the file. -/
-def startingAt (start : Lsp.Position) : FileRegion := { tail? := some start }
-
-/-- Whether `r` has no text, i.e. only whether the file exists. -/
-def isEmpty (r : FileRegion) : Bool := r.regions.isEmpty && r.tail?.isNone
-
-/-- `r` with the text from `start` to the end of the file added. -/
-private def addTail (r : FileRegion) (start : Lsp.Position) : FileRegion := Id.run do
-  let mut start := minPos start (r.tail?.getD start)
-  -- A region which reaches `start` merges into the tail.
-  if let some (s, e) := r.regions.getEntryLE? start then
-    if start ≤ e then start := s
-  return { regions := r.regions.filter fun s _ => s < start, tail? := some start }
-
-/-- `r` with the region `[start, stop)` added (nothing if `stop ≤ start`). -/
-private def addRegion (r : FileRegion) (start stop : Lsp.Position) : FileRegion := Id.run do
-  if stop ≤ start then return r
-  let mut regions := r.regions
-  let mut start := start
-  let mut stop := stop
-  -- A region which starts before `start` and reaches it is merged.
-  if let some (s, e) := regions.getEntryLE? start then
-    if start ≤ e then
-      start := s
-      stop := maxPos stop e
-      regions := regions.erase s
-  -- So is each region which starts within the result, or where it stops.
-  repeat
-    let some (s, e) := regions.getEntryGE? start | break
-    if stop < s then break
-    stop := maxPos stop e
-    regions := regions.erase s
-  if let some t := r.tail? then
-    if t ≤ stop then return { regions, tail? := some (minPos start t) }
-  return { regions := regions.insert start stop, tail? := r.tail? }
-
-/-- The text from `start` to `stop` (nothing if `stop ≤ start`). -/
-def between (start stop : Lsp.Position) : FileRegion := (∅ : FileRegion).addRegion start stop
+def whole : FileRegion := .after ⟨0, 0⟩
 
 /-- The text before `stop`. -/
-def upTo (stop : Lsp.Position) : FileRegion := between ⟨0, 0⟩ stop
+def upTo (stop : Lsp.Position) : FileRegion := .between ⟨0, 0⟩ stop
 
-/-- The lines `first` to `last`, counted from `0`, with their line breaks. -/
-def lines (first last : Nat) : FileRegion := between ⟨first, 0⟩ ⟨last + 1, 0⟩
+/-- Whether `r` has no text. -/
+def isEmpty : FileRegion → Bool
+  | .between start stop => stop ≤ start
+  | .after _ => false
 
-/-- The text in `r₁` or `r₂`. -/
-protected def union (r₁ r₂ : FileRegion) : FileRegion :=
-  let r := r₂.regions.foldl (init := r₁) fun r start stop => r.addRegion start stop
-  r₂.tail?.elim r r.addTail
-
-instance : Union FileRegion := ⟨FileRegion.union⟩
-
-/-- The text of `r` in `text`, one slice per region, in order. A position past the end of a line or
-of `text` is read as the end of it. -/
-def slices (r : FileRegion) (text : FileMap) : Array String.Slice :=
+/-- The text of `r` in `text`. A position past the end of a line or of `text` is read as the end of
+it. -/
+def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   let pos (p : Lsp.Position) : text.source.Pos :=
     (text.source.pos? (text.lspPosToUtf8Pos p)).getD text.source.endPos
-  let bounded := r.regions.foldl (init := #[]) fun slices start stop =>
-    slices.push ((text.source.slice? (pos start) (pos stop)).getD "".toSlice)
-  r.tail?.elim bounded fun start => bounded.push (text.source.sliceFrom (pos start))
+  match r with
+  | .between start stop => (text.source.slice? (pos start) (pos stop)).getD "".toSlice
+  | .after start => text.source.sliceFrom (pos start)
 
-/-- A string that can follow e.g. `"has changed"` in messages, saying where in the file `r` is, by
-the lines its regions touch: `""` for the whole file, and otherwise e.g. `" in lines 3–5"` or
-`" in line 2, lines 7–9 or line 12 onwards"`. -/
-def changeLocationSuffix (r : FileRegion) : String :=
-  if r == whole then "" else
-  -- The lines, counted from `1`, which a bounded region touches.
-  let lines (start stop : Lsp.Position) : String :=
-    let last := if stop.character == 0 then stop.line else stop.line + 1
-    if last ≤ start.line + 1 then s!"line {start.line + 1}"
-    else s!"lines {start.line + 1}–{last}"
-  let parts := r.regions.foldl (init := #[]) fun parts start stop => parts.push (lines start stop)
-  let parts := r.tail?.elim parts fun start => parts.push s!"line {start.line + 1} onwards"
+/-- The text of each of `regions` in `text`, in order (see `FileRegion.slice`). -/
+def slices (regions : Array FileRegion) (text : FileMap) : Array String.Slice :=
+  regions.map (·.slice text)
+
+/-- A string that can follow e.g. `"has changed"` in messages, saying which lines of a file
+`regions` touch, counted from `1`, with lines which overlap or follow each other merged: `""` for
+the whole file, and otherwise e.g. `" in lines 3–5"` or `" in line 2, lines 7–9 or line 12
+onwards"`. -/
+def changeLocationSuffix (regions : Array FileRegion) : String := Id.run do
+  if regions.contains whole then return ""
+  -- The first and last line each region touches, if any; `none` for a last line at the end.
+  let spans : Array (Nat × Option Nat) := regions.filterMap fun
+    | .between start stop =>
+      if stop ≤ start then none else
+      some (start.line + 1, some (if stop.character == 0 then stop.line else stop.line + 1))
+    | .after start => some (start.line + 1, none)
+  let mut merged : Array (Nat × Option Nat) := #[]
+  for (first, last?) in spans.qsort (·.1 < ·.1) do
+    match merged.back? with
+    | some (f, none) => merged := merged.pop.push (f, none)
+    | some (f, some l) =>
+      if first ≤ l + 1 then
+        merged := merged.pop.push (f, last?.map (max l ·))
+      else merged := merged.push (first, last?)
+    | none => merged := merged.push (first, last?)
+  let parts := merged.map fun
+    | (first, none) => s!"line {first} onwards"
+    | (first, some last) => if last ≤ first then s!"line {first}" else s!"lines {first}–{last}"
   match parts.back? with
-  | none => ""
+  | none => return ""
   | some last =>
-    if parts.size == 1 then s!" in {last}"
-    else s!" in {", ".intercalate parts.pop.toList} or {last}"
+    if parts.size == 1 then return s!" in {last}"
+    return s!" in {", ".intercalate parts.pop.toList} or {last}"
 
 end FileRegion
 
@@ -249,15 +200,16 @@ deriving Inhabited, BEq, Repr
 namespace FileState
 
 /-- The state of what `dependence` is on in a file whose text is `text`. -/
-def ofText (text : FileMap) (dependence : FileRegion := .whole) : FileState :=
-  .present (hash (dependence.slices text))
+def ofText (text : FileMap) (dependence : Array FileRegion := #[.whole]) : FileState :=
+  .present (hash (FileRegion.slices dependence text))
 
 /-- The current state of what `dependence` is on in the file at `path` on disk.
 
 Contents which are valid UTF-8 are read with `\r\n` line endings as `\n`, as the Lean server reads a
 document (see `Lean.Server.DocumentMeta.text`): line endings do not change where an edit's
 positions point. Other contents are hashed whole, as bytes. -/
-def readDisk (path : System.FilePath) (dependence : FileRegion := .whole) : IO FileState := do
+def readDisk (path : System.FilePath) (dependence : Array FileRegion := #[.whole]) :
+    IO FileState := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
   let some text := String.fromUTF8? bytes | return .present bytes.hash
@@ -277,7 +229,7 @@ structure FileRecord where
   /-- The path of the file, which `uri` is a `file://` URI of. -/
   path : System.FilePath
   /-- What is recorded of the file. -/
-  dependence : FileRegion
+  dependence : Array FileRegion
   /-- Its state. -/
   state : FileState
 deriving Inhabited, BEq, Repr
@@ -291,7 +243,7 @@ inductive DependencyChangeKind where
   | deleted
   /-- The file exists, as it did, but the part of its text which the edit depends on, `dependence`,
   is different. -/
-  | changed (dependence : FileRegion)
+  | changed (dependence : Array FileRegion)
 deriving Inhabited, BEq, Repr
 
 /-- The kind of file change which `kind` is, as LSP reports a change to a watched file, forgetting
@@ -314,7 +266,7 @@ def DependencyChange.message (change : DependencyChange) : String :=
   let what := match change.kind with
     | .created => "has been created"
     | .deleted => "has been deleted"
-    | .changed dependence => s!"has changed{dependence.changeLocationSuffix}"
+    | .changed dependence => s!"has changed{FileRegion.changeLocationSuffix dependence}"
   s!"{change.uri.toDisplayString} {what} since this link was made."
 
 /-- The states on disk of what dependences are on in some files, at some moment. -/
@@ -327,7 +279,7 @@ namespace FileSnapshot
 
 /-- The states on disk now of what `dependences` are on, in the files given by their URIs. Files
 without `file://` URIs are left out. -/
-def take (dependences : Std.TreeMap Lsp.DocumentUri FileRegion) : IO FileSnapshot := do
+def take (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO FileSnapshot := do
   let records ← dependences.foldlM (init := #[]) fun records uri dependence => do
     let some path := System.Uri.fileUriToPath? uri | return records
     return records.push { uri, path, dependence, state := ← FileState.readDisk path dependence }
@@ -366,17 +318,17 @@ instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit
 
 /-- Adds that something depends on `dependence` in the file at `uri` to `dependences`, under the
 normalized URI of the file (see "URIs" in the module documentation). -/
-private def addDependence (dependences : Std.TreeMap Lsp.DocumentUri FileRegion)
-    (uri : Lsp.DocumentUri) (dependence : FileRegion) :
-    Std.TreeMap Lsp.DocumentUri FileRegion :=
-  dependences.alter uri.normalize fun d? => some (d?.getD ∅ ∪ dependence)
+private def addDependence (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion))
+    (uri : Lsp.DocumentUri) (dependence : Array FileRegion) :
+    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+  dependences.alter uri.normalize fun d? => some (d?.getD #[] ++ dependence)
 
 /-- Adds what `extra` names to `dependences`, as `addDependence` does. -/
-private def addDependences (dependences : Std.TreeMap Lsp.DocumentUri FileRegion)
+private def addDependences (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion))
     (extra : Array (Lsp.DocumentUri × FileRegion)) :
-    Std.TreeMap Lsp.DocumentUri FileRegion :=
-  extra.foldl (init := dependences) fun dependences (uri, dependence) =>
-    addDependence dependences uri dependence
+    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
+  extra.foldl (init := dependences) fun dependences (uri, region) =>
+    addDependence dependences uri #[region]
 
 /-- What a text edit replacing `range` depends on for its change to land where it is meant to: the
 lines `range` touches, read at the same line numbers. Then each position in `range` points at the
@@ -385,11 +337,11 @@ same characters, whatever else in the file has changed, as long as the lines abo
 `range` ends at the start of a line only if it removes the line break before it, so that line itself
 is not touched. An insertion at the start of the file lands there whatever the file's text is, so
 it depends only on whether the file exists. -/
-def landing (range : Lsp.Range) : FileRegion :=
+def landing (range : Lsp.Range) : Option FileRegion :=
   let { start, «end» } := range
-  if start == ⟨0, 0⟩ && «end» == ⟨0, 0⟩ then ∅ else
+  if start == ⟨0, 0⟩ && «end» == ⟨0, 0⟩ then none else
   let stop := if «end».character == 0 && start.line < «end».line then «end» else ⟨«end».line + 1, 0⟩
-  .between ⟨start.line, 0⟩ stop
+  some (.between ⟨start.line, 0⟩ stop)
 
 /-- What `edit` depends on in the text which each file has before `edit`, for its changes to land
 where they are meant to: what each of its text edits to the file depends on (see `landing`). Files
@@ -404,17 +356,17 @@ This assumes that each file's text is changed in at most one `TextDocumentEdit`,
 (`documentChanges` expresses "changes to n different text documents"), or at least that the
 positions of all the text edits to a file refer to its text before `edit`. LSP does not say what
 the positions of a later `TextDocumentEdit` to the same file refer to. -/
-def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri FileRegion :=
+def textDependencies (edit : Lsp.WorkspaceEdit) : Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
   let (dependences, _) := edit.allDocumentChanges.foldl
     (init :=
-      ((∅ : Std.TreeMap Lsp.DocumentUri FileRegion), (∅ : Std.TreeSet Lsp.DocumentUri)))
+      ((∅ : Std.TreeMap Lsp.DocumentUri (Array FileRegion)), (∅ : Std.TreeSet Lsp.DocumentUri)))
     fun (dependences, created) change =>
       match change with
       | .edit e =>
         if created.contains e.textDocument.uri.normalize then (dependences, created) else
         let dependences := e.edits.foldl (init := dependences) fun dependences textEdit =>
           if textEdit.isTrivial then dependences else
-          addDependence dependences e.textDocument.uri (landing textEdit.range)
+          addDependence dependences e.textDocument.uri (landing textEdit.range).toArray
         (dependences, created)
       | .create c =>
         if c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) then (dependences, created)
@@ -429,19 +381,19 @@ either name) or deletes. Files are given by their normalized URIs.
 Creating a file depends on nothing: the file must not exist when the edit is sent, whatever it was
 like when the link was made, which `alreadyExistingCreatedFiles` checks. -/
 def otherDependencies (edit : CheckableWorkspaceEdit) :
-    Std.TreeMap Lsp.DocumentUri FileRegion :=
+    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
   let dependences := addDependences ∅ edit.extraDependencies
   edit.allDocumentChanges.foldl (init := dependences) fun dependences change =>
     match change with
     | .edit _ | .create _ => dependences
-    | .rename r => addDependence (addDependence dependences r.oldUri .whole) r.newUri .whole
-    | .delete d => addDependence dependences d.uri .whole
+    | .rename r => addDependence (addDependence dependences r.oldUri #[.whole]) r.newUri #[.whole]
+    | .delete d => addDependence dependences d.uri #[.whole]
 
 /-- Everything `edit` depends on in each file which it touches or names in
 `edit.extraDependencies`: `textDependencies` and `otherDependencies` together. Files are given by
 their normalized URIs. -/
 def editDependencies (edit : CheckableWorkspaceEdit) :
-    Std.TreeMap Lsp.DocumentUri FileRegion :=
+    Std.TreeMap Lsp.DocumentUri (Array FileRegion) :=
   (otherDependencies edit).foldl (init := textDependencies edit.toWorkspaceEdit) addDependence
 
 /-- What the files an edit link's edit depends on were like when the link was made, for `precheck`
@@ -477,11 +429,11 @@ def take (document : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
 as seen when the link is clicked from the document `doc`: in the current document, in the server's
 copy of its text, and in other files, on disk. -/
 private def changesIn (b : Baseline) (disk : FileSnapshot)
-    (dependences : Std.TreeMap Lsp.DocumentUri FileRegion) (doc : DocumentMeta) :
+    (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) (doc : DocumentMeta) :
     IO (Array DependencyChange) := do
   let uri := doc.uri.normalize
   let documentChange? : Option DependencyChange := dependences[uri]? |>.bind fun dependence => do
-    guard (dependence.slices b.document != dependence.slices doc.text)
+    guard (FileRegion.slices dependence b.document != FileRegion.slices dependence doc.text)
     return { uri, kind := .changed dependence }
   let others : FileSnapshot := { records := disk.records.filter (!·.uri.normEq doc.uri) }
   return documentChange?.toArray ++ (← others.changes)
@@ -541,7 +493,7 @@ def diskTextDependencies (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     Array Lsp.DocumentUri :=
   let dependences := addDependences (textDependencies edit.toWorkspaceEdit) edit.extraDependencies
   dependences.foldl (init := #[]) fun uris uri dependence =>
-    if dependence.isEmpty || uri.normEq doc.uri then uris else uris.push uri
+    if dependence.all (·.isEmpty) || uri.normEq doc.uri then uris else uris.push uri
 
 /-- Whether, and how, an edit link's edit has been applied. -/
 inductive AppliedStatus where
@@ -630,7 +582,7 @@ def dependencyChanges (c : Concerns) : Array DependencyChange :=
     | none => changes.push change
     | some i => changes.modify i fun earlier =>
       match earlier.kind, change.kind with
-      | .changed d₁, .changed d₂ => { earlier with kind := .changed (d₁ ∪ d₂) }
+      | .changed d₁, .changed d₂ => { earlier with kind := .changed (d₁ ++ d₂) }
       | _, _ => earlier
 
 /-- The concerns of `c`, as sentences, for asking the user to confirm an edit. -/
