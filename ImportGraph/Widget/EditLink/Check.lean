@@ -113,44 +113,39 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- A part of a file an edit depends on. We use this to perform up-to-date checking for potentially
-stale edits.
-
-It is the text from `start` to `stop?`, or to the end of the file if `stop? = none`, and none if
-`stop? ≤ start`. Positions are LSP positions, so a region is read at the same lines and characters
-in any text of the file (see `FileRegion.slice`).
-
-What something depends on in a file is an array of regions, together with whether the file exists:
-an empty array expresses a dependence only on the mere existence of the file. This is different than
-no dependence at all, since it is sensitive to creations/deletions. -/
+/-- A range within a file which an edit depends on. We use this to perform up-to-date checking for
+potentially stale edits. -/
 structure FileRegion where
   /-- Where the region starts. -/
   start : Lsp.Position
-  /-- Where the region stops, if before the end of the file. -/
+  /-- Where the region stops. If `none`, the region is interpreted as including the rest of the
+  file.
+
+  Note that recording the last position in the file may not be sufficient to represent "the rest of
+  the file" in the case that the file is appended to, so `none` should be used instead. -/
   stop? : Option Lsp.Position
 deriving Inhabited, BEq, Repr
 
 namespace FileRegion
 
-/-- The text of the range `range`. -/
 instance : Coe Lsp.Range FileRegion := ⟨fun range => ⟨range.start, some range.end⟩⟩
 
-/-- All of the file. -/
+/-- All of the file. (This does not include a `stop?` position, and so is sensitive to appends.) -/
 def whole : FileRegion := ⟨⟨0, 0⟩, none⟩
 
-/-- The text before `stop`. -/
+/-- All text before `stop`. -/
 def upTo (stop : Lsp.Position) : FileRegion := ⟨⟨0, 0⟩, some stop⟩
 
-/-- Whether `r` is sensitive only to whether the file exists or not, ignoring its content: it has no
-text. -/
+/-- Whether `r` is necessarily free of any text. Note that this still expresses a sensitivity to
+whether the file exists or not. -/
 def isEmpty (r : FileRegion) : Bool := r.stop?.any (· ≤ r.start)
 
 /-- The text in `text` which `r` depends on.
 
 If `r` accidentally expresses a dependence longer than the text itself, the text is read up to its
-end; likewise, a position past the end of a line is read as the end of the line. -/
+end. Likewise, a position past the end of a line is read as the end of the line. -/
 def slice (r : FileRegion) (text : FileMap) : String.Slice :=
-  let pos (p : Lsp.Position) : text.source.Pos :=
+  letI pos (p : Lsp.Position) : text.source.Pos :=
     (text.source.pos? (text.lspPosToUtf8Pos p)).getD text.source.endPos
   match r.stop? with
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
@@ -158,43 +153,47 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 
 end FileRegion
 
-/-- The state of a file on disk. -/
-inductive FileState where
-  /-- There is no file. -/
+/-- The state of a file on disk, including hashes of the regions `regions` we want to record the
+state of. -/
+inductive FileStateOf (regions : Array FileRegion) where
+  /-- Records that there is no file. -/
   | absent
-  /-- There is a file, and `hashes` are the hashes of the regions of its contents in question, in
-  order. -/
-  | present (hashes : Array UInt64)
+  /-- Records that there is a file, and `hashes` are the hashes of the regions `regions` of its
+  contents, in order. Empty `regions` means that we only care whether the file exists or not. -/
+  | present (hashes : Vector UInt64 regions.size)
 deriving Inhabited, BEq, Repr
 
-namespace FileState
+namespace FileStateOf
 
-/-- The state of what `dependence` is on in a file whose text is `text`. -/
-def ofText (text : FileMap) (dependence : Array FileRegion := #[.whole]) : FileState :=
-  .present (dependence.map fun region => hash (region.slice text))
+/-- The state of the regions `regions` (given that the file exists). -/
+def ofText (text : FileMap) (regions : Array FileRegion) : FileStateOf regions :=
+  .present (regions.toVector.map fun region => hash (region.slice text))
 
-/-- The current state of what `dependence` is on in the file at `path` on disk.
-
-Contents which are valid UTF-8 are read with `\r\n` line endings as `\n`, as the Lean server reads a
-document (see `Lean.Server.DocumentMeta.text`): line endings do not change where an edit's
-positions point. Other contents are hashed whole, as bytes, for each region. -/
-def readDisk (path : System.FilePath) (dependence : Array FileRegion := #[.whole]) :
-    IO FileState := do
+/-- The current state of the regions `regions` in the file at `path` on disk. If the file is not
+found, the state is `.absent`. -/
+def readDisk (path : System.FilePath) (regions : Array FileRegion) : IO (FileStateOf regions) := do
   unless ← path.pathExists do return .absent
   let bytes ← IO.FS.readBinFile path
-  let some text := String.fromUTF8? bytes | return .present (dependence.map fun _ => bytes.hash)
-  return ofText (FileMap.ofString text.crlfToLf) dependence
+  let some text := String.fromUTF8? bytes
+    | return .present (regions.toVector.map fun _ => bytes.hash)
+  -- Handle line endings the way the server does. Note that this gives us correct Lsp positions.
+  return ofText (.ofString text.crlfToLf) regions
 
-/-- Whether a file in state `after` has received text since it was in state `before`: whether it
-exists, and its text differs from that in `before`, where a file absent in `before` has empty text,
-as a file created by a `CreateFile` does. A file which no longer exists has received no text. -/
-def receivedTextAfter (after before : FileState) : Bool :=
+/-- Whether a file in state `after` has received text since it was in state `before`. If it was
+created but is still empty, it is not considered to have received text. A file which was deleted
+has not received text. -/
+def receivedTextAfter {regions : Array FileRegion} (after before : FileStateOf regions) : Bool :=
   match after, before with
   | .absent, _ => false
-  | _, .absent => after != ofText (FileMap.ofString "")
+  | _, .absent => after != ofText (FileMap.ofString "") regions
   | _, _ => after != before
 
-end FileState
+/-- The hashes of `s`, if the file exists, without the regions they are of. -/
+def hashes? {regions : Array FileRegion} : FileStateOf regions → Option (Array UInt64)
+  | .absent => none
+  | .present hashes => some hashes.toArray
+
+end FileStateOf
 
 /-- The state on disk of what a dependence is on in a file, at some moment. -/
 structure FileRecord where
@@ -205,8 +204,13 @@ structure FileRecord where
   /-- What is recorded of the file. -/
   dependence : Array FileRegion
   /-- Its state. -/
-  state : FileState
-deriving Inhabited, BEq, Repr
+  state : FileStateOf dependence
+deriving Inhabited, Repr
+
+/-- Records are equal if they are of the same regions of the same file, in the same state. -/
+instance : BEq FileRecord where
+  beq a b := a.uri == b.uri && a.path == b.path && a.dependence == b.dependence &&
+    a.state.hashes? == b.state.hashes?
 
 /-- How what an edit depends on in a file has changed since its link was made (see
 `DependencyChange`). -/
@@ -288,29 +292,31 @@ without `file://` URIs are left out. -/
 def take (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO FileSnapshot := do
   let records ← dependences.foldlM (init := #[]) fun records uri dependence => do
     let some path := System.Uri.fileUriToPath? uri | return records
-    return records.push { uri, path, dependence, state := ← FileState.readDisk path dependence }
+    return records.push { uri, path, dependence, state := ← FileStateOf.readDisk path dependence }
   return { records }
 
 /-- How what each record of `s` is on has changed on disk since `s` was taken, if it has. -/
 def changes (s : FileSnapshot) : IO (Array DependencyChange) :=
   s.records.filterMapM fun r => do
-    let now ← FileState.readDisk r.path r.dependence
+    let now ← FileStateOf.readDisk r.path r.dependence
     if now == r.state then return none
     let kind := match r.state, now with
       | .absent, _ => .created
       | _, .absent => .deleted
       | .present before, .present after =>
-        .changed <| r.dependence.zipIdx.filterMap fun (region, i) =>
-          if before[i]? == after[i]? then none else some region
+        .changed <| (r.dependence.toVector.zip (before.zip after)).toArray.filterMap
+          fun (region, before, after) => if before == after then none else some region
     return some { uri := r.uri.normalize, kind }
 
-/-- The files of `s` which exist on disk, and have not received text since `s` was taken (see
-`FileState.receivedTextAfter`), e.g. a file which was absent and is now empty. If `s` was taken of
-whole files just before an edit which changes their text was applied, these are the files whose
-changes are in the editor, but not yet saved. -/
+/-- The files of `s` which exist on disk, but have not received text since the snapshot `s` was
+taken (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
+received text.)
+
+This state of affairs may be of interest when e.g. a `WorkspaceEdit`'s text edit is applied in the
+editor's buffer and is not yet saved to disk. -/
 def filesNotReceivingText (s : FileSnapshot) : IO (Array Lsp.DocumentUri) :=
   s.records.filterMapM fun r => do
-    let now ← FileState.readDisk r.path r.dependence
+    let now ← FileStateOf.readDisk r.path r.dependence
     return if now == .absent || now.receivedTextAfter r.state then none else some r.uri
 
 end FileSnapshot
