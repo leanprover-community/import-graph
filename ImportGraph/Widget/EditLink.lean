@@ -44,9 +44,10 @@ def EditProgress.busyReason? : EditProgress → Option String
   | .inEditorPreview => "This edit is already being handled in the editor preview."
 
 structure EditLinkData where
-  edit : Lsp.WorkspaceEdit
+  edit : CheckableWorkspaceEdit
   editorLabel? : Option String
   reveal : RevealLocation
+  baseline? : Option Baseline
   notAppliedHint : String
   confirmCfg : ConfirmConfig
   applied : IO.Ref AppliedStatus
@@ -82,16 +83,20 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let doc := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let edit := if p.confirmInEditor then
-      link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
+  let edit : CheckableWorkspaceEdit := if p.confirmInEditor then
+      let label := link.editorLabel?.getD "Apply edit"
+      { link.edit with toWorkspaceEdit := link.edit.requireConfirmation label }
     else link.edit
-  match ← precheck caps edit (← link.applied.get) with
+  match ← precheck caps doc edit link.baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
     unless p.force do
       let toConfirm := found.filter link.confirmCfg
+      -- The editor's own confirmation, if it asks for one, shows the rest.
+      let toConfirm :=
+        if edit.needsConfirmation then toConfirm.notShownInPreview edit else toConfirm
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Attach the version of the document we just checked, so that the editor
@@ -162,16 +167,16 @@ the editor cannot ask, or if it changes the text of files other than `doc` (see
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
-  if (versioned link.edit).hasUnversionedTextEdits then
+  if (versioned link.edit.toWorkspaceEdit).hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
-  match ← precheck caps link.edit (← link.applied.get) with
+  match ← precheck caps doc link.edit link.baseline? (← link.applied.get) with
   | .unsupported reason => return .error reason
   | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
   | .concerns found =>
     let toConfirm := found.filter link.confirmCfg
-    if toConfirm.isEmpty then return .ok (versioned link.edit)
+    if toConfirm.isEmpty then return .ok (versioned link.edit.toWorkspaceEdit)
     let reason := toConfirm.message
     let edit := link.edit.requireConfirmation title reason
     if let some unsupported := edit.unsupportedReason? caps then
@@ -422,11 +427,17 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
+    (confirmCfg : ConfirmConfig := {})
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
+    CoreM EditLinkData := do
+  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
+  let baseline? ← if confirmCfg.ifDependenciesChanged then
+    some <$> Baseline.take (← getFileMap) edit
+  else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, notAppliedHint, confirmCfg, applied, progress }
+  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, applied, progress }
 
 def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String) : CoreM Unit := do
   let info : EditCodeActionInfo := { link, title }
@@ -448,8 +459,10 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg
+  let link ←
+    EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
   if let some { ref, title } := codeAction? then link.codeAction ref title
   link.widget display icon hoverText
 
