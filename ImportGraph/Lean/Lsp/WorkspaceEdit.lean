@@ -126,7 +126,7 @@ def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 applied, with the given `label` and `description?`. See `annotateWith`.
 
 An editor which does not support change annotations might still apply the edit without asking. See
-`unsupportedReason?`. -/
+`confirmationUnsupportedReason?`. -/
 @[inline] def requireConfirmation (edit : WorkspaceEdit) (label : String)
     (description? : Option String := none) : WorkspaceEdit :=
   edit.annotateWith confirmationAnnotationId
@@ -152,7 +152,8 @@ def needsConfirmation (edit : WorkspaceEdit) : Bool :=
   edit.changeAnnotations?.any (·.any fun _ a => a.needsConfirmation)
 
 /-- Returns a reason why a client with capabilities `caps` cannot apply `edit` as intended, or
-`none` if it can. -/
+`none` if it can. Whether it can ask for the confirmation `edit` needs is separate (see
+`confirmationUnsupportedReason?`). -/
 def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Option String := do
   let workspace := caps.workspace?.getD {}
   let editCaps := workspace.workspaceEdit?.getD {}
@@ -170,15 +171,23 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Opti
       if let some kind := kind? then
         unless resourceOps.contains kind do
           return s!"The editor does not support file operations of kind `{kind}`."
-  if edit.needsConfirmation then
-    if editCaps.changeAnnotationSupport?.isNone then
-      return "The editor cannot ask for confirmation before applying this edit."
-    -- vscode-languageclient drops the annotations of edits in `changes?` (see
-    -- `migrateChangesToDocumentChanges`).
-    let needsConfirmation (textEdit : TextEdit) := textEdit.annotationId?.any fun id =>
-      edit.changeAnnotations?.any (·[id]?.any (·.needsConfirmation))
-    if edit.changes?.any (·.any fun _ edits => edits.any needsConfirmation) then
-      return "The editor may not ask for confirmation of the edits in `changes`."
+  none
+
+/-- Returns a reason why a client with capabilities `caps` might apply `edit` without asking the
+user to confirm the changes which need confirmation (see `needsConfirmation`), or `none` if it
+asks. -/
+def confirmationUnsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) :
+    Option String := do
+  unless edit.needsConfirmation do none
+  let editCaps := (caps.workspace?.bind (·.workspaceEdit?)).getD {}
+  if editCaps.changeAnnotationSupport?.isNone then
+    return "The editor cannot ask for confirmation before applying this edit."
+  -- vscode-languageclient drops the annotations of edits in `changes?` (see
+  -- `migrateChangesToDocumentChanges`).
+  let needsConfirmation (textEdit : TextEdit) := textEdit.annotationId?.any fun id =>
+    edit.changeAnnotations?.any (·[id]?.any (·.needsConfirmation))
+  if edit.changes?.any (·.any fun _ edits => edits.any needsConfirmation) then
+    return "The editor may not ask for confirmation of the edits in `changes`."
   none
 
 /-- The files which `edit` would create only if they do not already exist (i.e. whose associated
