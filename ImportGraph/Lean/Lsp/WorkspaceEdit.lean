@@ -125,7 +125,7 @@ def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 /-- Marks every change in `edit` as needing editor preview confirmation by the user before it is
 applied, with the given `label` and `description?`. See `annotateWith`.
 
-An editor which does not support change annotations may apply the edit without asking; see
+An editor which does not support change annotations might still apply the edit without asking. See
 `unsupportedReason?`. -/
 @[inline] def requireConfirmation (edit : WorkspaceEdit) (label : String)
     (description? : Option String := none) : WorkspaceEdit :=
