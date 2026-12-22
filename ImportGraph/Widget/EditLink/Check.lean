@@ -313,6 +313,7 @@ end DiskRecord
 
 structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
   extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]
+deriving Inhabited
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
@@ -382,7 +383,7 @@ structure Baseline where
   currentHashes : Vector UInt64 currentRegions.size
   /-- The snapshot of dependencies in other files as judged from disk. -/
   disk : DiskRecord := {}
-deriving Inhabited
+deriving Inhabited, Repr
 
 namespace Baseline
 
@@ -511,24 +512,29 @@ def message (c : Concerns) : String := Id.run do
 
 end Concerns
 
-/-- The result of checking whether an edit's dependencies are up-to-date. -/
+/-- The result of checking whether an edit can be sent and applied. If it can, returns `.concerns`,
+which can be processed according to a separate `ConfirmConfig` to determine whether they should be
+considered blocking or not. -/
 inductive Precheck where
+  /-- The edit cannot be sent because it is not supported by the client. -/
   | unsupported (reason : String)
   /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
   them), but they already exist (see `alreadyExistingCreatedFiles`). -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
-  /-- All potential concerns. Note that this may not be filtered. -/
+  /-- All potential concerns (which may be empty). Whether the edit can still be sent depends on
+  whether the concerns are deemed blocking; this information is given in `ConfirmConfig`.  -/
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
-/-- Check whether an edit is up to date relative to a `Baseline` and application status, if
-provided. -/
+/-- Check whether an edit can be sent. -/
 def CheckableWorkspaceEdit.precheck (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline)
     (priorApplication? : Option PriorApplication) : IO Precheck := do
-  if let some reason := edit.unsupportedReason? caps then return .unsupported reason
+  if let some reason := edit.unsupportedReason? caps then
+    return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
-  unless existing.isEmpty do return .filesAlreadyExist existing
+  unless existing.isEmpty do
+    return .filesAlreadyExist existing
   let dependencyChanges ← baseline?.elim (pure #[]) (·.changes currentFile)
   let possiblyUnsavedFiles := edit.possiblyUnsavedFiles currentFile.uri
   return .concerns { priorApplication?, dependencyChanges, possiblyUnsavedFiles }
