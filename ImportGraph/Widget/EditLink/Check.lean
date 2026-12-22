@@ -207,7 +207,7 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   s!"{names} already exist{if singular then "s" else ""}."
 
 structure Concerns where
-  isAlreadyApplied : Bool := false
+  appliedStatus : Bool := false
 deriving Inhabited, BEq, Repr
 
 /-- When to interactively confirm within a widget by creating messages and buttons `[apply anyway]`
@@ -223,14 +223,14 @@ deriving Inhabited, BEq, Repr
 namespace Concerns
 
 def isEmpty (c : Concerns) : Bool :=
-  !c.isAlreadyApplied
+  !c.appliedStatus
 
 /-- Only retain concerns of interest specified in `ConfirmConfig`, otherwise clearing the field. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
-  isAlreadyApplied := cfg.ifAlreadyApplied && c.isAlreadyApplied
+  appliedStatus := cfg.ifAlreadyApplied && c.appliedStatus
 
 def message (c : Concerns) : String :=
-  if c.isAlreadyApplied then "This edit has already been applied." else ""
+  if c.appliedStatus then "This edit has already been applied." else ""
 
 end Concerns
 
@@ -243,11 +243,11 @@ inductive Precheck where
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
-def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit) (isAlreadyApplied : Bool) :
+def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit) (appliedStatus : Bool) :
     IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  return .concerns { isAlreadyApplied }
+  return .concerns { appliedStatus }
 
 end ImportGraph.Widget
