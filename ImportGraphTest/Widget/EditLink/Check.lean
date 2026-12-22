@@ -23,8 +23,8 @@ The tests which read or write files do so with `run_cmd`, in a temporary directo
 
 One case for each case of `possiblyUnsavedFiles`'s documentation, in order. -/
 
-/-- The URI of a current document which none of the edits below touch. -/
-meta def elsewhere : DocumentUri := "file:///nonexistent/Elsewhere.lean"
+/-- The URI of a current file which none of the edits below touch. -/
+meta def untouchedCurrentFile : DocumentUri := "file:///nonexistent/Current.lean"
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
@@ -36,52 +36,55 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 -- Edits to text, or `extraDependencies` text, beyond the start.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 1)
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile (insertLineAt "file:///a.txt" 1)
 
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+  possiblyUnsavedFiles untouchedCurrentFile
+    { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
 
 -- Insertions at the start, and `extraDependencies` only the start.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 0)
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
+  possiblyUnsavedFiles untouchedCurrentFile
+    { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere
+  possiblyUnsavedFiles untouchedCurrentFile
     (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
 
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile
   (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
     insertLineAt "file:///a.txt" 1)
 
 -- Creating a file unless it exists, then editing it.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile
   (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
 
 -- Renaming a file, then editing it under its new name.
 /-- info: #["file:///b.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile
   (({ documentChanges? := some #[
       .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
     insertLineAt "file:///b.txt" 1)
 
 -- Renaming or deleting a file without editing its text.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles untouchedCurrentFile
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
       .delete { uri := "file:///c.txt" }] }
 
 -- A document without a `file://` URI.
 /-- info: #["untitled:Untitled-2"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
+#guard_msgs in #eval
+  possiblyUnsavedFiles untouchedCurrentFile (insertLineAt "untitled:Untitled-2" 1)
 
 -- Never the current document, whatever URI names it.
 /-- info: #[] -/
@@ -91,7 +94,7 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 -- A file named by several URIs appears once.
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere
+  possiblyUnsavedFiles untouchedCurrentFile
     (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
