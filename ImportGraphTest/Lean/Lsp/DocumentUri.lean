@@ -1,7 +1,8 @@
 module
 
 public meta import ImportGraph.Lean.Lsp.DocumentUri
-public import Lean.Elab.Command
+public meta import Lean.Elab.Command
+public meta import Lean.Server.Utils
 
 open ImportGraph Lean Lsp
 
@@ -52,3 +53,23 @@ meta def normEq (uri uri' : DocumentUri) : Bool := uri.normEq uri'
 
 /-- info: false -/
 #guard_msgs in #eval normEq "file:///d/Doc.lean" "file:///d/../d/Doc.lean"
+
+/-! ## Recovering URIs from file names -/
+
+-- The URI of a document is recovered, up to normalization, from the name the server gives it.
+/-- info: #[] -/
+#guard_msgs in #eval show IO _ from
+  #["file:///d/Doc.lean", "file:///d/Doc%2Elean", "file:///d/a%20b.lean",
+    "file:///d/a%23b%25c.lean", "file:///d/%C3%A9.lean", "file:///d/a:b.lean",
+    "file:///d/a%3Ab.lean", "file:///d/../d/x.lean", "file://host/d/x.lean",
+    "file:///", "file://", "untitled:Untitled-1", "untitled:Untitled%2D1",
+    "untitled:/d/New.lean", "vscode-vfs://github/a/b.lean",
+    "fugitive:///d/.git//0/x.lean"].filterM fun (uri : DocumentUri) => do
+      let doc : Server.DocumentMeta := { (default : Server.DocumentMeta) with uri }
+      return !uri.normEq (← DocumentUri.approxOfFileName doc.mkInputContext.fileName)
+
+-- Outside the server, names may be relative paths.
+/-- info: true -/
+#guard_msgs in #eval show IO _ from do
+  return (← DocumentUri.approxOfFileName "d/Doc.lean") ==
+    System.Uri.pathToUri ((← IO.currentDir) / "d" / "Doc.lean")
