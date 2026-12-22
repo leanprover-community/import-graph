@@ -89,11 +89,11 @@ exist on disk and have not received text after `change`, counting `new.txt`, whi
 before, if it is empty. -/
 meta def notReceivingTextAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
     withScratchDir fun dir => do
-  let snapshot ← DiskRecord.take <| Std.TreeMap.ofList <|
+  let record ← DiskRecord.record <| Std.TreeMap.ofList <|
     ["old.txt", "new.txt"].map fun (file : String) =>
       (System.Uri.pathToUri (dir / file), #[FileRegion.whole])
   change dir
-  let files := (← snapshot.filesNotReceivingText).filterMap fun uri =>
+  let files := (← record.filesNotReceivingText).filterMap fun uri =>
     (System.Uri.fileUriToPath? uri).bind (·.fileName)
   logInfo (repr files)
 

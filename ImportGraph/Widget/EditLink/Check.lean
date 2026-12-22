@@ -11,6 +11,21 @@ public import Lean.Server.Utils
 
 import Lean.Elab.ErrorUtils
 
+/-!
+# Checking edits for up-to-dateness
+
+When proposing an edit in a widget, it may go out of date if the targeted file is edited, either
+manually or by another edit.
+
+We use collections `FileRegion`s, which are open-ended `Lsp.Range`s in order to accurately capture
+"the rest of the file". We also handle resource changes (creation, deletion, renaming).
+
+We then record hashed states of the regions we depend on in
+`FileStateOf (regions : Array FileRegion)`, and store the edit's dependencies and that hashed
+snapshot (and location data) in `FileRecord`. Multiple file records at once are stored in
+`DiskRecord`. Up to date checking compares file states before and after using `DiskRecord`s.
+-/
+
 open ImportGraph Lean Server Lean.Internal.ErrorUtils
 
 public section
@@ -39,8 +54,7 @@ def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
 
 namespace Widget
 
-/-- A range within a file which an edit depends on. We use this to perform up-to-date checking for
-potentially stale edits. -/
+/-- A possibly open-ended range within a file, using `Lsp.Position`s. -/
 structure FileRegion where
   /-- Where the region starts. -/
   start : Lsp.Position
@@ -48,7 +62,8 @@ structure FileRegion where
   file.
 
   Note that recording the last position in the file may not be sufficient to represent "the rest of
-  the file" in the case that the file is appended to, so `none` should be used instead. -/
+  the file" in the case that the file is appended to after recording, so `none` should be used
+  instead. -/
   stop? : Option Lsp.Position
 deriving Inhabited, BEq, Repr
 
@@ -146,26 +161,28 @@ instance : BEq FileRecord where
     a.uri == b.uri && a.path == b.path && a.regions == b.regions
       && a.state.hashes? == b.state.hashes?
 
+/-- An array of `FileRecord`s, possibly from different files. -/
 structure DiskRecord where
   records : Array FileRecord := #[]
 deriving Inhabited, BEq, Repr
 
 namespace DiskRecord
 
-def take (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO DiskRecord := do
+/-- Capture a `DiskRecord` from the files and dependences referred to in `dependences`. -/
+def record (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO DiskRecord := do
   let records ← dependences.foldlM (init := #[]) fun records uri regions => do
     let some path := System.Uri.fileUriToPath? uri | return records
     return records.push { uri, path, regions, state := ← FileStateOf.readDisk path regions }
   return { records }
 
-/-- The files of `s` which exist on disk, but have not received text since the snapshot `s` was
-taken (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
+/-- The files of `record` which exist on disk, but have not received text since `record` was
+recorded (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
 received text.)
 
 This state of affairs may be of interest when e.g. a `WorkspaceEdit`'s text edit is applied in the
 editor's buffer and is not yet saved to disk. -/
-def filesNotReceivingText (s : DiskRecord) : IO (Array Lsp.DocumentUri) :=
-  s.records.filterMapM fun r => do
+def filesNotReceivingText (record : DiskRecord) : IO (Array Lsp.DocumentUri) :=
+  record.records.filterMapM fun r => do
     let now ← FileStateOf.readDisk r.path r.regions
     return if now == .absent || now.receivedTextAfter r.state then none else some r.uri
 
@@ -178,9 +195,12 @@ def alreadyExistingCreatedFiles (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.Docum
   edit.exclusivelyCreatedFiles.toArray.filterM fun uri =>
     (System.Uri.fileUriToPath? uri).elim (pure false) (·.pathExists)
 
+/-- A message of the form
+``"`file₁`, `file₂`, ..., and `fileₙ` already exist(s)"``.-/
 def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
+  let singular := files.size == 1
   let names := (files.map (·.toDisplayString)).toList.toOxford
-  s!"{names} already exist{if files.size == 1 then "s" else ""}."
+  s!"{names} already exist{if singular then "s" else ""}."
 
 inductive AppliedStatus where
   | notApplied
@@ -194,9 +214,15 @@ def AppliedStatus.concern? : AppliedStatus → Option String
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
 structure Concerns where
-  applied : AppliedStatus := .notApplied
+  isAlreadyApplied : AppliedStatus := .notApplied
 deriving Inhabited, BEq, Repr
 
+/-- When to interactively confirm within a widget by creating messages and buttons `[apply anyway]`
+and `[cancel]` after the link text.
+
+Note that this is **unrelated** to confirming in the editor preview, and therefore unrelated to
+certain other notions of "confirmation" at play here, such as whether a workspace edit
+`needsConfirmation`. -/
 structure ConfirmConfig where
   ifAlreadyApplied : Bool := true
 deriving Inhabited, BEq, Repr
@@ -204,13 +230,14 @@ deriving Inhabited, BEq, Repr
 namespace Concerns
 
 def isEmpty (c : Concerns) : Bool :=
-  c.applied == .notApplied
+  c.isAlreadyApplied == .notApplied
 
+/-- Only retain concerns of interest specified in `ConfirmConfig`, otherwise clearing the field. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
-  applied := if cfg.ifAlreadyApplied then c.applied else .notApplied
+  isAlreadyApplied := if cfg.ifAlreadyApplied then c.isAlreadyApplied else .notApplied
 
 def message (c : Concerns) : String :=
-  c.applied.concern?.getD ""
+  c.isAlreadyApplied.concern?.getD ""
 
 end Concerns
 
@@ -223,12 +250,12 @@ inductive Precheck where
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
-def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit) (applied : AppliedStatus) :
-    IO Precheck := do
+def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit)
+    (isAlreadyApplied : AppliedStatus) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  return .concerns { applied }
+  return .concerns { isAlreadyApplied }
 
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
     Option String :=
