@@ -77,6 +77,22 @@ deriving Inhabited, BEq, Repr, ToJson, FromJson
 def defaultNotAppliedHint : String :=
   "The editor did not apply the edit, and did not say why."
 
+-- What to report when the editor replied that it did not apply `edit`, sent from `doc`: the
+-- likeliest reason we can find, or else `hint`. `failureReason?` is the editor's own reason, if
+-- it gave one.
+def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+    (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
+  let existing ← alreadyExistingCreatedFiles edit
+  unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
+  if let some reason := failureReason? then return .notApplied reason
+  -- The user probably declined in the editor's preview, so there is nothing to explain.
+  if edit.needsConfirmation then return .notApplied "The edit was not applied."
+  -- These edits carry the document's version, so the editor refuses them if it has changed.
+  if edit.textEditedFiles.any (·.normEq doc.uri) then
+    return .notApplied
+      s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
+  return .notApplied hint
+
 def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask ApplyEditOutcome)) :
     RequestM (RequestTask ApplyEditOutcome) := do
   if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
@@ -107,7 +123,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
     if confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
       { edit with toWorkspaceEdit := marked }
     else edit
-  match ← precheck caps doc edit baseline? (← link.applied.get) with
+  match ← edit.precheck caps doc baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
@@ -142,10 +158,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
         if result.applied then
           link.applied.set .applied
           return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
-        let existing ← alreadyExistingCreatedFiles edit
-        unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
-        let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
-        return .notApplied (reason?.getD link.notAppliedHint)
+        notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -167,7 +180,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       let doc := (← RequestM.readDoc).meta
       if let some edit := precomputed? then
         let caps := (← read).initParams.capabilities
-        unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
+        unless (← edit.precheck caps doc link.baseline? (← link.applied.get)).stale do
           return ← applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
       -- The edit is computed from the files as they are now, the current document included, and
       -- `applyChecked` attaches the document's version to it, so it needs no baseline.
@@ -237,7 +250,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
   | .eager edit => check edit link.baseline?
   | .lazy lazy precomputed? =>
     if let some edit := precomputed? then
-      unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
+      unless (← edit.precheck caps doc link.baseline? (← link.applied.get)).stale do
         return ← check edit link.baseline?
     match ← lazy.run (← IO.CancelToken.new) (some doc.text) with
     | .ok edit => check edit none
@@ -250,7 +263,7 @@ where
     if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
-    match ← precheck caps doc edit baseline? (← link.applied.get) with
+    match ← edit.precheck caps doc baseline? (← link.applied.get) with
     | .unsupported reason => return .error reason
     | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
     | .concerns found =>

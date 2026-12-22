@@ -93,8 +93,8 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
--- The hash of each region's text in `text`.
-def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
+/-- The hash of each region's text in `text`. -/
+def hashesAt (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
   regions.toVector.map fun region => hash (region.slice text)
 
 /-- The parts of `r` outside `cut`: none, one or two regions, which do not overlap `cut`. -/
@@ -142,7 +142,7 @@ namespace FileStateOf
 
 /-- The state of the regions `regions` (given that the file exists). -/
 def ofText (text : FileMap) (regions : Array FileRegion) : FileStateOf regions :=
-  .present (FileRegion.hashes regions text)
+  .present (FileRegion.hashesAt regions text)
 
 /-- The current state of the regions `regions` in the file at `path` on disk. If the file is not
 found, the state is `.absent`. -/
@@ -210,17 +210,20 @@ inductive DependencyChangeKind where
   | changed (regions : Array FileRegion)
 deriving Inhabited, BEq, Repr
 
--- How a file in state `before` has changed by the time it is in state `now`, if at all.
+/-- How a file in state `before` has changed to `now`. Assumes that the file is still at the same
+location (which is not encoded in `FileStateOf`). If it has not changed, returns `none`. -/
 def FileStateOf.change? {regions} (before now : FileStateOf regions) :
     Option DependencyChangeKind :=
   match before, now with
   | .absent, .absent => none
   | .absent, .present _ => some .created
   | .present _, .absent => some .deleted
-  | .present before, .present now =>
-    let changed := (regions.toVector.zip (before.zip now)).toArray.filterMap
-      fun (region, before, now) => if before == now then none else some region
-    if changed.isEmpty then none else some (.changed changed)
+  | .present before, .present now => Id.run do
+    let mut changes := #[]
+    for region in regions, beforeHash in before, nowHash in now do
+      unless beforeHash == nowHash do
+        changes := changes.push region
+    if changes.isEmpty then none else some (.changed changes)
 
 def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileChangeType
   | .created => .Created
@@ -387,7 +390,7 @@ def record (currentFileUri : Lsp.DocumentUri) (currentText : FileMap)
   let currentRegions := dependencies[currentFileUri.normalize]?.getD #[]
   return {
     currentFileUri, currentRegions
-    currentHashes := FileRegion.hashes currentRegions currentText
+    currentHashes := FileRegion.hashesAt currentRegions currentText
     disk := ← DiskRecord.record (dependencies.erase currentFileUri.normalize) }
 
 -- How what the edit depends on has changed by now, in `doc`, the current file, and on disk.
@@ -506,6 +509,7 @@ def message (c : Concerns) : String := Id.run do
 
 end Concerns
 
+/-- The result of checking whether an edit's dependencies are up-to-date. -/
 inductive Precheck where
   | unsupported (reason : String)
   /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
@@ -515,20 +519,16 @@ inductive Precheck where
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
-def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit)
-    (baseline? : Option Baseline) (isAlreadyApplied : AppliedStatus) : IO Precheck := do
+/-- Check whether an edit is up to date relative to a `Baseline` and application status, if
+provided. -/
+def CheckableWorkspaceEdit.precheck (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
+    (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline)
+    (isAlreadyApplied : AppliedStatus) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc)
-  let possiblyUnsavedFiles := edit.possiblyUnsavedFiles doc.uri
+  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes currentFile)
+  let possiblyUnsavedFiles := edit.possiblyUnsavedFiles currentFile.uri
   return .concerns { isAlreadyApplied, dependencyChanges, possiblyUnsavedFiles }
-
-def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
-    Option String :=
-  if edit.needsConfirmation then some "The edit was not applied."
-  else if edit.textEditedFiles.any (·.normEq doc.uri) then
-    some s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
-  else none
 
 end ImportGraph.Widget

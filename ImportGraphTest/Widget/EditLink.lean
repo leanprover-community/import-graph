@@ -27,6 +27,51 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
     .failed "r", .unsupported "r", .filesAlreadyExist "r", .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
+/-! ## When the editor does not apply an edit -/
+
+-- The outcome when the editor did not apply `edit`, sent from the document at `uri`.
+meta def outcomeOf (edit : WorkspaceEdit) (failureReason? : Option String := none)
+    (uri : DocumentUri := "file:///nonexistent/Doc.lean") : IO ApplyEditOutcome :=
+  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "hint"
+
+-- An edit to the text of the current document was out of date.
+meta def insertInDoc : WorkspaceEdit := .insertTextAt "file:///nonexistent/Doc.lean" ⟨0, 0⟩ "x"
+
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "`Doc.lean` changed in the editor while the edit was being applied."
+-/
+#guard_msgs in #eval outcomeOf insertInDoc
+
+-- The editor's own reason is preferred.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "reason" -/
+#guard_msgs in #eval outcomeOf insertInDoc (failureReason? := "reason")
+
+-- A document without a `file://` URI is recognized by its URI.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied
+  "`untitled:Untitled-1` changed in the editor while the edit was being applied."
+-/
+#guard_msgs in #eval
+  outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
+
+-- With nothing else to go on, the hint.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "hint" -/
+#guard_msgs in #eval outcomeOf (.createFile "file:///nonexistent/a.txt" "")
+
+-- The user probably declined.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The edit was not applied." -/
+#guard_msgs in #eval outcomeOf <|
+  (WorkspaceEdit.createFile "file:///nonexistent/a.txt" "").requireConfirmation "Create a.txt"
+
+-- A file in the way comes before any other reason.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.filesAlreadyExist "`EditLink.lean` already exists."
+-/
+#guard_msgs in run_cmd do
+  let path ← IO.FS.realPath (← getFileName)
+  let edit := .createFile (System.Uri.pathToUri path) ""
+  logInfo (repr (← outcomeOf edit (failureReason? := "reason")))
+
 /-! ## Displays, as the widget reads them -/
 
 /--
