@@ -92,8 +92,8 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
--- The hash of each region's text in `text`.
-def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
+/-- The hash of each region's text in `text`. -/
+def hashesAt (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
   regions.toVector.map fun region => hash (region.slice text)
 
 end FileRegion
@@ -113,7 +113,7 @@ namespace FileStateOf
 
 /-- The state of the regions `regions` (given that the file exists). -/
 def ofText (text : FileMap) (regions : Array FileRegion) : FileStateOf regions :=
-  .present (FileRegion.hashes regions text)
+  .present (FileRegion.hashesAt regions text)
 
 /-- The current state of the regions `regions` in the file at `path` on disk. If the file is not
 found, the state is `.absent`. -/
@@ -267,12 +267,5 @@ def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit)
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist existing
   return .concerns { isAlreadyApplied }
-
-def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
-    Option String :=
-  if edit.needsConfirmation then some "The edit was not applied."
-  else if edit.textEditedFiles.any (·.normEq doc.uri) then
-    some s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
-  else none
 
 end ImportGraph.Widget
