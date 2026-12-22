@@ -118,11 +118,11 @@ meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 
 -- An edit applied before needs confirmation to be applied again.
 /-- info: asks: This edit has already been applied. -/
-#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
+#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
 
 /-- info: nothing to ask -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
     (confirmCfg := { ifAlreadyApplied := false })
 
 -- The server is not told whether the editor applied an edit chosen as a code action.

@@ -206,20 +206,20 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if singular then "s" else ""}."
 
-/-- How an edit was applied before: `.applied` or `.requestedAsCodeAction`. In the latter case, we
-can't tell if it was successfully applied or not.
+/-- How an edit was applied before: `.appliedFromLink` or `.requestedAsCodeAction`. In the latter
+case, we can't tell if it was successfully applied or not.
 
 Note that this may be stored in an rpc ref (as an `Option`, `none` if the edit has not been applied
 yet), so it persists until re-elaborating the command and can inform future states of an edit widget
 after clicking. -/
 inductive PriorApplication where
-  | applied
+  | appliedFromLink
     /-- The edit was requested by the user as a code action (and we don't know if it succeeded). -/
   | requestedAsCodeAction
 deriving Inhabited, BEq, Repr
 
 def PriorApplication.concernMessage : PriorApplication → String
-  | .applied => "This edit has already been applied."
+  | .appliedFromLink => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
 structure Concerns where

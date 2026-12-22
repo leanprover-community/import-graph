@@ -136,14 +136,14 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       match response with
       | .success result =>
         if result.applied then
-          link.priorApplication.set (some .applied)
+          link.priorApplication.set (some .appliedFromLink)
           return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
         notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
 def PriorApplication.hoverText : PriorApplication → String
-  | .applied => "Edit applied"
+  | .appliedFromLink => "Edit applied"
   | .requestedAsCodeAction => "Edit requested as code action"
 
 @[server_rpc_method]
