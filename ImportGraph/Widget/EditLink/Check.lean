@@ -424,29 +424,27 @@ def CheckableWorkspaceEdit.possiblyUnsavedFiles (currentFileUri : Lsp.DocumentUr
   (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
     if dependence.all (·.isEmpty) || uri.normEq currentFileUri then uris else uris.push uri
 
-/-- The persistent status of an edit which records whether/how the edit was applied: `.notApplied`,
-`.applied`, or `.requestedAsCodeAction`. In the last case, we can't tell if it was successfully
-applied or not.
+/-- How an edit was applied before: `.applied` or `.requestedAsCodeAction`. In the latter case, we
+can't tell if it was successfully applied or not.
 
-Note that this status may be stored in an rpc ref, so it persists until re-elaborating the command
-and can inform future states of an edit widget after clicking. -/
-inductive AppliedStatus where
-  | notApplied
+Note that this may be stored in an rpc ref (as an `Option`, `none` if the edit has not been applied
+yet), so it persists until re-elaborating the command and can inform future states of an edit widget
+after clicking. -/
+inductive PriorApplication where
   | applied
     /-- The edit was requested by the user as a code action (and we don't know if it succeeded). -/
   | requestedAsCodeAction
 deriving Inhabited, BEq, Repr
 
-def AppliedStatus.concernMessage? : AppliedStatus → Option String
-  | .notApplied => none
+def PriorApplication.concernMessage : PriorApplication → String
   | .applied => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
 /-- A list of concerns computed when about to apply an edit (e.g. when the user clicks an edit
 link). -/
 structure Concerns where
-  /-- Information on whether the edit has yet been (successfully) applied. -/
-  appliedStatus : AppliedStatus := .notApplied
+  /-- How the edit was applied before, if it was and that is a concern. -/
+  priorApplication? : Option PriorApplication := none
   /-- How dependencies have changed. -/
   dependencyChanges : Array DependencyChange := #[]
   /-- Files we depend on the disk text of which might (also) be open in an editor's buffer and
@@ -471,11 +469,11 @@ deriving Inhabited, BEq, Repr
 namespace Concerns
 
 def isEmpty (c : Concerns) : Bool :=
-  c.appliedStatus == .notApplied && c.dependencyChanges.isEmpty && c.possiblyUnsavedFiles.isEmpty
+  c.priorApplication?.isNone && c.dependencyChanges.isEmpty && c.possiblyUnsavedFiles.isEmpty
 
 /-- Only retain concerns of interest specified in `ConfirmConfig`, otherwise clearing the field. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
-  appliedStatus := if cfg.ifAlreadyApplied then c.appliedStatus else .notApplied
+  priorApplication? := if cfg.ifAlreadyApplied then c.priorApplication? else none
   dependencyChanges := if cfg.ifDependenciesChanged then c.dependencyChanges else #[]
   possiblyUnsavedFiles :=
     if cfg.ifDependsOnPossiblyUnsavedFiles then c.possiblyUnsavedFiles else #[]
@@ -500,7 +498,7 @@ def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns 
     possiblyUnsavedFiles := c.possiblyUnsavedFiles.filter (!shown.contains ·.normalize) }
 
 def message (c : Concerns) : String := Id.run do
-  let mut sentences := c.appliedStatus.concernMessage?.toArray
+  let mut sentences := (c.priorApplication?.map (·.concernMessage)).toArray
   sentences := sentences ++ c.dependencyChanges.map (s!"{·.message} since this link was made.")
   let files := c.possiblyUnsavedFiles
   unless files.isEmpty do
@@ -524,12 +522,12 @@ deriving Inhabited, BEq, Repr
 provided. -/
 def CheckableWorkspaceEdit.precheck (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline)
-    (appliedStatus : AppliedStatus) : IO Precheck := do
+    (priorApplication? : Option PriorApplication) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
   let dependencyChanges ← baseline?.elim (pure #[]) (·.changes currentFile)
   let possiblyUnsavedFiles := edit.possiblyUnsavedFiles currentFile.uri
-  return .concerns { appliedStatus, dependencyChanges, possiblyUnsavedFiles }
+  return .concerns { priorApplication?, dependencyChanges, possiblyUnsavedFiles }
 
 end ImportGraph.Widget

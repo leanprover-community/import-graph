@@ -53,7 +53,7 @@ structure EditLinkData where
   baseline? : Option Baseline
   notAppliedHint : String
   confirmCfg : ConfirmConfig
-  applied : IO.Ref AppliedStatus
+  priorApplication : IO.Ref (Option PriorApplication)
   progress : IO.Ref EditProgress
 deriving TypeName
 
@@ -111,7 +111,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     if p.confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
       { link.edit with toWorkspaceEdit := marked }
     else link.edit
-  match ← edit.precheck caps doc link.baseline? (← link.applied.get) with
+  match ← edit.precheck caps doc link.baseline? (← link.priorApplication.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
@@ -143,21 +143,20 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       match response with
       | .success result =>
         if result.applied then
-          link.applied.set .applied
+          link.priorApplication.set (some .applied)
           return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
         notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
-def AppliedStatus.hoverText? : AppliedStatus → Option String
-  | .notApplied => none
+def PriorApplication.hoverText : PriorApplication → String
   | .applied => "Edit applied"
   | .requestedAsCodeAction => "Edit requested as code action"
 
 @[server_rpc_method]
 public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
     RequestM (RequestTask (Option String)) := do
-  return ServerTask.pure <| .ok (← link.val.applied.get).hoverText?
+  return ServerTask.pure <| .ok ((← link.val.priorApplication.get).map (·.hoverText))
 
 /-- A code action which offers an edit link's edit, besides the link itself (see `editLink`). -/
 structure EditCodeAction where
@@ -192,7 +191,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
-  match ← link.edit.precheck caps doc link.baseline? (← link.applied.get) with
+  match ← link.edit.precheck caps doc link.baseline? (← link.priorApplication.get) with
   | .unsupported reason => return .error reason
   | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
   | .concerns found =>
@@ -206,7 +205,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
 lines of `params.range`.
 
 When one is chosen, `codeActionEdit` gives its edit, and the link records that its code action was
-chosen (see `AppliedStatus.requestedAsCodeAction`). If it gives none, the editor is asked to show
+chosen (see `PriorApplication.requestedAsCodeAction`). If it gives none, the editor is asked to show
 why, with a `window/showMessageRequest` request whose response is not awaited. Lean computes the
 code actions again when one is chosen (see `Lean.Server.handleCodeActionResolve`), so the document
 is then as it is at that moment. -/
@@ -229,7 +228,7 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
     lazy? := some do
       match ← codeActionEdit caps doc link title with
       | .ok edit =>
-        link.applied.set .requestedAsCodeAction
+        link.priorApplication.set (some .requestedAsCodeAction)
         return { title, kind? := "quickfix", edit? := edit }
       | .error reason =>
         let message : Lsp.ShowMessageRequestParams :=
@@ -455,9 +454,10 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
-  let applied ← IO.mkRef .notApplied
+  let priorApplication ← IO.mkRef none
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, applied, progress }
+  return { edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg, priorApplication,
+           progress }
 
 def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String) : CoreM Unit := do
   let info : EditCodeActionInfo := { link, title }
