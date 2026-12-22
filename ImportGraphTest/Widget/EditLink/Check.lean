@@ -356,7 +356,9 @@ info: #[{ uri := "untitled:Untitled-1",
   logInfo (repr changes)
 
 -- A baseline is checked only against the file it was recorded in.
-/-- info: The baseline of an edit was recorded in untitled:Untitled-1, not in untitled:Untitled-2. -/
+/--
+info: Wrong file for computing changes from baseline: this baseline was recorded in untitled:Untitled-1, not in untitled:Untitled-2.
+-/
 #guard_msgs in run_cmd do
   let baseline ← Baseline.record "untitled:Untitled-1" (FileMap.ofString "a\n")
     (replaceFirstLineAt "untitled:Untitled-1")

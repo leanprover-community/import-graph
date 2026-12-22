@@ -97,12 +97,6 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
   regions.toVector.map fun region => hash (region.slice text)
 
--- The regions whose hashes differ between `before` and `after`.
-def changedRegions (regions : Array FileRegion) (before after : Vector UInt64 regions.size) :
-    Array FileRegion :=
-  (regions.toVector.zip (before.zip after)).toArray.filterMap
-    fun (region, before, after) => if before == after then none else some region
-
 /-- The parts of `r` outside `cut`: none, one or two regions, which do not overlap `cut`. -/
 def minus (r cut : FileRegion) : Array FileRegion := Id.run do
   -- Whether `p` comes before the stop `stop?`, which is the end of the file if `none`.
@@ -216,6 +210,18 @@ inductive DependencyChangeKind where
   | changed (regions : Array FileRegion)
 deriving Inhabited, BEq, Repr
 
+-- How a file in state `before` has changed by the time it is in state `now`, if at all.
+def FileStateOf.change? {regions} (before now : FileStateOf regions) :
+    Option DependencyChangeKind :=
+  match before, now with
+  | .absent, .absent => none
+  | .absent, .present _ => some .created
+  | .present _, .absent => some .deleted
+  | .present before, .present now =>
+    let changed := (regions.toVector.zip (before.zip now)).toArray.filterMap
+      fun (region, before, now) => if before == now then none else some region
+    if changed.isEmpty then none else some (.changed changed)
+
 def DependencyChangeKind.toFileChangeType : DependencyChangeKind → Lsp.FileChangeType
   | .created => .Created
   | .deleted => .Deleted
@@ -286,14 +292,8 @@ def record (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO D
 
 def changes (s : DiskRecord) : IO (Array DependencyChange) :=
   s.records.filterMapM fun r => do
-    let now ← FileStateOf.readDisk r.path r.regions
-    if now == r.state then return none
-    let kind := match r.state, now with
-      | .absent, _ => .created
-      | _, .absent => .deleted
-      | .present before, .present after =>
-        .changed <| FileRegion.changedRegions r.regions before after
-    return some { uri := r.uri, kind }
+    let kind? := r.state.change? (← FileStateOf.readDisk r.path r.regions)
+    return kind?.map ({ uri := r.uri, kind := · })
 
 /-- The files of `record` which exist on disk, but have not received text since `record` was
 recorded (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
@@ -369,32 +369,14 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
 def _root_.ImportGraph.Lean.Lsp.DocumentUri.toFileName (uri : Lsp.DocumentUri) : String :=
   (System.Uri.fileUriToPath? uri).getD uri |>.toString
 
--- Like `FileRecord`, but for the current file, which is named by its `fileName` and read from the
--- server's text rather than from disk, and so always exists and need not have a path.
-structure CurrentFileRecord where
-  -- As the server names it (see `Lean.Lsp.DocumentUri.toFileName`).
-  fileName : String
-  regions : Array FileRegion
-  hashes : Vector UInt64 regions.size
-deriving Inhabited, Repr
-
-namespace CurrentFileRecord
-
-def ofText (fileName : String) (regions : Array FileRegion) (text : FileMap) :
-    CurrentFileRecord :=
-  { fileName, regions, hashes := FileRegion.hashes regions text }
-
--- How the regions of `r` have changed in `doc`, which is the current file now, if at all.
-def change? (r : CurrentFileRecord) (doc : DocumentMeta) : Option DependencyChange :=
-  let changed := FileRegion.changedRegions r.regions r.hashes (FileRegion.hashes r.regions doc.text)
-  if changed.isEmpty then none else some { uri := doc.uri, kind := .changed changed }
-
-end CurrentFileRecord
-
 -- What an edit depends on, recorded when its link is made: in the current file, from the server's
 -- text, and in other files, from disk.
 structure Baseline where
-  currentFile : CurrentFileRecord
+  -- As the server names it (see `Lean.Lsp.DocumentUri.toFileName`).
+  currentFileName : String
+  currentRegions : Array FileRegion
+  -- In the server's text. (The current file always exists.)
+  currentHashes : Vector UInt64 currentRegions.size
   disk : DiskRecord := {}
 deriving Inhabited
 
@@ -407,16 +389,19 @@ def record (currentFileName : String) (currentText : FileMap) (edit : CheckableW
     uri.toFileName == currentFileName
   let currentRegions := current.foldl (init := #[]) fun all _ regions => all ++ regions
   return {
-    currentFile := .ofText currentFileName currentRegions currentText
+    currentFileName, currentRegions
+    currentHashes := FileRegion.hashes currentRegions currentText
     disk := ← DiskRecord.record others }
 
 -- How what the edit depends on has changed by now, in `doc`, the current file, and on disk.
 -- Throws unless `doc` is the file which `b` was recorded in.
 def changes (b : Baseline) (doc : DocumentMeta) : IO (Array DependencyChange) := do
-  unless doc.uri.toFileName == b.currentFile.fileName do
-    throw <| .userError s!"The baseline of an edit was recorded in \
-      {b.currentFile.fileName}, not in {doc.uri.toFileName}."
-  return (b.currentFile.change? doc).toArray ++ (← b.disk.changes)
+  unless doc.uri.toFileName == b.currentFileName do
+    throw <| .userError s!"Wrong file for computing changes from baseline: this baseline was \
+      recorded in {b.currentFileName}, not in {doc.uri.toFileName}."
+  let before := FileStateOf.present (regions := b.currentRegions) b.currentHashes
+  let current? := before.change? (.ofText doc.text b.currentRegions)
+  return (current?.map ({ uri := doc.uri, kind := · })).toArray ++ (← b.disk.changes)
 
 end Baseline
 
