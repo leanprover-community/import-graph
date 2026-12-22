@@ -49,7 +49,7 @@ structure EditLinkData where
   edit : CheckableWorkspaceEdit
   editorLabel? : Option String
   reveal : RevealLocation
-  /-- The baseline of -/
+  /-- The baseline state when the edit was computed, which we use for up-to-date checking. -/
   baseline? : Option Baseline
   notAppliedHint : String
   confirmCfg : ConfirmConfig

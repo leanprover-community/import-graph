@@ -442,9 +442,10 @@ def AppliedStatus.concernMessage? : AppliedStatus → Option String
   | .applied => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
-/-- A list of concerns computed when about to apply an edit (e.g. when the user clicks an edit link). Note that the `isApplied` status -/
+/-- A list of concerns computed when about to apply an edit (e.g. when the user clicks an edit
+link). -/
 structure Concerns where
-  /-- Whether we have already applied the edit before in some form ()-/
+  /-- Information on whether the edit has yet been (successfully) applied. -/
   appliedStatus : AppliedStatus := .notApplied
   /-- How dependencies have changed. -/
   dependencyChanges : Array DependencyChange := #[]
