@@ -206,6 +206,8 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if singular then "s" else ""}."
 
+/-- A list of concerns computed when about to apply an edit (e.g. when the user clicks an edit
+link). -/
 structure Concerns where
   isAlreadyApplied : Bool := false
 deriving Inhabited, BEq, Repr
@@ -236,10 +238,10 @@ end Concerns
 
 inductive Precheck where
   | unsupported (reason : String)
-  /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
-  and they already exist (see `alreadyExistingCreatedFiles`). No confirmation overrides this, but
-  removing the files does. -/
+  /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
+  them), but they already exist (see `alreadyExistingCreatedFiles`). -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
+  /-- All potential concerns. Note that this may not be filtered. -/
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
