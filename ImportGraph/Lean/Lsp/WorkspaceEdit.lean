@@ -30,7 +30,7 @@ structure ApplyWorkspaceEditResult where
   failureReason? : Option String := none
   /-- The index of the change in `documentChanges` that failed, if the client reports it. -/
   failedChange? : Option Nat := none
-deriving Inhabited, ToJson, FromJson
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- The parameters of a `window/showDocument` request, which asks the editor to show a document.
 These parameters are also taken by the infoview's `EditorApi.showDocument`.
