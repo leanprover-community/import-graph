@@ -222,7 +222,10 @@ def PriorApplication.concernMessage : PriorApplication → String
   | .appliedFromLink => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
+/-- A list of concerns computed when about to apply an edit (e.g. when the user clicks an edit
+link). -/
 structure Concerns where
+  /-- How the edit was applied before, if it was and that is a concern. -/
   priorApplication? : Option PriorApplication := none
 deriving Inhabited, BEq, Repr
 
@@ -252,10 +255,10 @@ end Concerns
 
 inductive Precheck where
   | unsupported (reason : String)
-  /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
-  and they already exist (see `alreadyExistingCreatedFiles`). No confirmation overrides this, but
-  removing the files does. -/
+  /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
+  them), but they already exist (see `alreadyExistingCreatedFiles`). -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
+  /-- All potential concerns. Note that this may not be filtered. -/
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
