@@ -367,18 +367,20 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     | .delete d => dependences.addDependence d.uri #[.whole]
     | .edit _ | .create _ => dependences
 
--- What an edit depends on, recorded when its link is made: in the current file, from the server's
--- text, and in other files, from disk.
+/-- The baseline snapshot of the current file and the disk versions of the file it depends on.
+(These are asymmetric because we have access to the (possibly unsaved) editor version of the file
+of a widget, but not the editor versions of other files, for which we only have the disk.) -/
 structure Baseline where
   /-- The URI of the current file, recovered from the result of `(← getFileName)` during
   elaboration. This only approximates the current document's URI, so we should compare the two with
-  `normEq`. See `Lean.Lsp.DocumentUri.approxOfFileName`. -/
+  `normEq`. This should be constructed with `Lean.Lsp.DocumentUri.approxOfFileName`. -/
   currentFileUri : Lsp.DocumentUri
   /-- The regions of the current file we depend on. -/
   currentRegions : Array FileRegion
   /-- The hashes of the regions of the current file we depend on. Note that we can check these
   against an up-to-date document in the server even if reusing the widget/elaboration results. -/
   currentHashes : Vector UInt64 currentRegions.size
+  /-- The snapshot of dependencies in other files as judged from disk. -/
   disk : DiskRecord := {}
 deriving Inhabited
 
@@ -393,15 +395,16 @@ def record (currentFileUri : Lsp.DocumentUri) (currentText : FileMap)
     currentHashes := FileRegion.hashesAt currentRegions currentText
     disk := ← DiskRecord.record (dependencies.erase currentFileUri.normalize) }
 
--- How what the edit depends on has changed by now, in `doc`, the current file, and on disk.
--- Throws unless `doc` is the file which `b` was recorded in.
-def changes (b : Baseline) (doc : DocumentMeta) : IO (Array DependencyChange) := do
-  unless doc.uri.normEq b.currentFileUri do
+/-- Given a baseline and the (new version of the) current file, compute any changes to
+dependencies. This involves reading from disk. Throws if `b.currentFileUri` is not the same as
+`currentFile.uri` (up to normalizing escape sequences). -/
+def changes (currentFile : DocumentMeta) (b : Baseline) : IO (Array DependencyChange) := do
+  unless currentFile.uri.normEq b.currentFileUri do
     throw <| .userError s!"Wrong file for computing changes from baseline: this baseline was \
-      recorded in {b.currentFileUri}, not in {doc.uri}."
+      recorded in {b.currentFileUri}, not in {currentFile.uri}."
   let before := FileStateOf.present (regions := b.currentRegions) b.currentHashes
-  let current? := before.change? (.ofText doc.text b.currentRegions)
-  return (current?.map ({ uri := doc.uri, kind := · })).toArray ++ (← b.disk.changes)
+  let current? := before.change? (.ofText currentFile.text b.currentRegions)
+  return (current?.map ({ uri := currentFile.uri, kind := · })).toArray ++ (← b.disk.changes)
 
 end Baseline
 
