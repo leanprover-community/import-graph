@@ -5,14 +5,10 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import Lean.Data.Lsp
-public import Std.Data.TreeMap
-public import Std.Data.TreeSet
+public import Lean.Data.Lsp.Capabilities
 
 /-!
 # Additional Utilities for `WorkspaceEdit`s
-
-The functionality provided here is suitable for upstreaming to core, if desired.
 -/
 
 open Lean Lsp
@@ -67,15 +63,16 @@ namespace WorkspaceEdit
 
 /-- A workspace edit which creates the file at `uri` with contents `content`.
 
-Note that if the file already exists, the result depends on the editor (e.g. VS code refuses the
-creation, but neovim overwrites the file.). -/
+Note that if the file already exists, the result depends on the editor (e.g. VS Code refuses the
+creation, but neovim overwrites the file). -/
 def createFile (uri : DocumentUri) (content : String := "") : WorkspaceEdit where
-  documentChanges? := some #[
-    .create { uri },
-    .edit {
-      textDocument := { uri }
-      edits := if content.isEmpty then #[] else
-        #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }]
+  documentChanges? := Id.run do
+    let mut changes := #[.create { uri }]
+    unless content.isEmpty do
+      changes := changes.push <| .edit {
+        textDocument := { uri }
+        edits := #[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := content }] }
+    return some changes
 
 /-- A workspace edit which inserts `text` at `pos` in the existing file at `uri`.
 
@@ -107,8 +104,8 @@ def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
-/-- Annotates every change in `edit` with the change annotation `id`. Overwrites any existing
-annotations of the changes.
+/-- Annotates every change in `edit` with the change annotation `id`. (Overwrites any existing
+annotations of the changes and drops all previous `changeAnnotations?`.)
 
 Moves `changes?` into `documentChanges?` if necessary first (see
 `migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
@@ -117,7 +114,13 @@ def annotateWith (id : String) (annotation : ChangeAnnotation) (edit : Workspace
   let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
-    changeAnnotations? := some <| (edit.changeAnnotations?.getD ∅).insert id annotation }
+    changeAnnotations? := Id.run do
+      -- Check that there is a change.
+      if let some arr := edit.documentChanges? then
+        if arr.any (!· matches .edit { edits := #[], .. }) then
+          return some {(id, annotation)}
+      return none
+    }
 
 /-- The annotation ID used by `requireConfirmation`. -/
 def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
@@ -153,11 +156,15 @@ def needsConfirmation (edit : WorkspaceEdit) : Bool :=
 
 /-- Returns a reason why a client with capabilities `caps` cannot apply `edit` as intended, or
 `none` if it can. Whether it can ask for the confirmation `edit` needs is separate (see
-`confirmationUnsupportedReason?`). -/
-def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) : Option String := do
+`confirmationUnsupportedReason?`).
+
+When `inWidget := true` (the default), also checks `workspace.applyEdit?`.
+-/
+def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (inWidget := true)
+    : Option String := do
   let workspace := caps.workspace?.getD {}
   let editCaps := workspace.workspaceEdit?.getD {}
-  unless workspace.applyEdit?.getD false do
+  unless !inWidget || workspace.applyEdit?.getD false do
     return "The editor does not support edits requested by the Lean server."
   -- Every editor which applies edits supports `changes?`.
   if let some changes := edit.documentChanges? then
@@ -241,7 +248,10 @@ def textEdits (edit : WorkspaceEdit) : Array (DocumentUri × TextEdit) :=
 /-- The files modified by `edit` via an actual (nontrivial) `TextEdit`. File creations, deletions,
 and renames per se are not counted. -/
 def textEditedFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
-  edit.textEdits.foldl (init := ∅) fun files (uri, _) => files.insert uri
+  edit.allDocumentChanges.foldl (init := ∅) fun
+    | acc, .edit e => e.edits.foldl (init := acc) fun acc te =>
+      if te.isTrivial then acc else acc.insert e.textDocument.uri
+    | acc, _ => acc
 
 /-- The start of the topmost change made by `edit` to the first file it changes. (File deletions
 are ignored.)
@@ -251,21 +261,40 @@ after the edit has been applied despite being computed from pre-edit locations, 
 expected to have changed before the first edit (barring unsaved changes in the editor). -/
 def firstEditLocation? (edit : WorkspaceEdit) : Option Location := do
   let changes := edit.allDocumentChanges
-  let uri ← changes.findSome? fun
-    | .edit e => if e.edits.any (!·.isTrivial) then some e.textDocument.uri else none
-    | .create c => some c.uri
-    | .rename r => some r.newUri
-    | .delete _ => none
-  let replaced := changes.any fun
-    | .create c => c.uri == uri
-    | .rename r => r.newUri == uri
-    | _ => false
-  let start ← if replaced then some ⟨0, 0⟩ else
-    edit.textEdits.foldl (init := none) fun start? (uri', e) =>
-      if uri' != uri then start? else
-      some <| start?.elim e.range.start fun start =>
-        if compare e.range.start start == .lt then e.range.start else start
-  return { uri, range := ⟨start, start⟩ }
+  -- The first document changed so far, under its current name, and the start of the topmost change
+  -- to its text. Both are reset when that document is deleted.
+  let mut uri? : Option DocumentUri := none
+  let mut start? : Option Lsp.Position := none
+  -- The index of the change which first changed `uri?`. If `uri?` is deleted, the changes after it
+  -- are looked at again, since they might change another document.
+  let mut first := 0
+  let mut i := 0
+  while h : i < changes.size do
+    if uri?.isNone then first := i
+    match changes[i] with
+    | .edit e =>
+      for te in show Array TextEdit from e.edits do
+        if !te.isTrivial && uri?.all (· == e.textDocument.uri) then
+          uri? := e.textDocument.uri
+          if start?.all (te.range.start < ·) then start? := te.range.start
+    | .create c =>
+      if uri?.all (· == c.uri) then
+        uri? := c.uri
+        start? := some ⟨0, 0⟩
+    | .rename r =>
+      if uri? == r.oldUri then
+        uri? := r.newUri
+      else if uri?.all (· == r.newUri) then
+        uri? := r.newUri
+        start? := none
+    | .delete d =>
+      if uri? == d.uri then
+        uri? := none
+        start? := none
+        i := first
+    i := i + 1
+  let start := start?.getD ⟨0, 0⟩
+  return { uri := ← uri?, range := ⟨start, start⟩ }
 
 /-- The files which `edit` creates, renames (including both old and new names), or deletes. Does
 not include files which are only edited. -/
@@ -276,7 +305,7 @@ def resourceOperationFiles (edit : WorkspaceEdit) : Std.TreeSet DocumentUri :=
     | .delete d => files.insert d.uri
     | .edit _ => files
 
-/-- The [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
+/-- A [codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) for what `edit`
 does to files, if applicable:
 
 * `new-file` if `edit` only creates files. (It is allowed to modify the files it creates.)
