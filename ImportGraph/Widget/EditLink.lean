@@ -42,6 +42,7 @@ def EditProgress.busyReason? : EditProgress → Option String
   | .applying => "This edit is already being applied."
   | .inEditorPreview => "This edit is already being handled in the editor preview."
 
+/-- The data backing an edit link. -/
 structure EditLinkData where
   edit : Lsp.WorkspaceEdit
   editorLabel? : Option String
@@ -64,9 +65,8 @@ deriving Inhabited, BEq, Repr, ToJson, FromJson
 def defaultNotAppliedHint : String :=
   "The editor did not apply the edit, and did not say why."
 
--- What to report when the editor replied that it did not apply `edit`, sent from `doc`: the
--- likeliest reason we can find, or else `hint`. `failureReason?` is the editor's own reason, if
--- it gave one.
+/-- What to report when the editor replied that it did not apply `edit`. Choose the
+likeliest reason we can find, or else `hint`. `failureReason?` is the editor's reason. -/
 def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
@@ -81,8 +81,11 @@ def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   return .notApplied hint
 
 structure ApplyEditParams where
+  /-- A persistent RPC ref backing the link, which stores the status and up-to-date info. -/
   link : WithRpcRef EditLinkData
+  /-- Whether to ignore up-to-date checks. -/
   force : Bool := false
+  /-- Whether to confirm in the editor preview. -/
   confirmInEditor : Bool := false
 deriving RpcEncodable
 
