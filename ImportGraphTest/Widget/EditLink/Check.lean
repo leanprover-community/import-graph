@@ -10,15 +10,7 @@ open ImportGraph Widget Lean Server Lsp Elab Command
 The tests which read or write files do so with `run_cmd`, in a temporary directory.
 -/
 
-/-! ## Guessing why an edit was not applied -/
-
-/-- The document with URI `uri` and text `text`, as the server sees it. -/
-meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
-  { (default : DocumentMeta) with uri, text := FileMap.ofString text }
-
-/-- A current document which none of the edits below touch, unless they say so. -/
-meta def elsewhere : DocumentMeta :=
-  docAt "file:///nonexistent/Elsewhere.lean"
+/-! ## Files on disk -/
 
 /-- info: `Check.lean` already exists. -/
 #guard_msgs in run_cmd do
@@ -26,25 +18,9 @@ meta def elsewhere : DocumentMeta :=
   let existing ← alreadyExistingCreatedFiles (.createFile (System.Uri.pathToUri path) "")
   logInfo (alreadyExistingFilesMessage existing)
 
-/-- info: some "The edit was not applied." -/
-#guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
-
-/-- info: none -/
-#guard_msgs in #eval guessNotAppliedReason? elsewhere (.createFile "file:///nonexistent/a.txt" "")
-
--- An edit to the text of the current document which was not applied was out of date.
-/-- info: some "`Elsewhere.lean` changed in the editor while the edit was being applied." -/
-#guard_msgs in #eval
-  guessNotAppliedReason? elsewhere
-    (.insertTextAt "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
-
--- A document without a `file://` URI is recognized by its URI.
-/-- info: some "`untitled:Untitled-1` changed in the editor while the edit was being applied." -/
-#guard_msgs in #eval
-  guessNotAppliedReason? (docAt "untitled:Untitled-1")
-    (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x")
-
-/-! ## Files on disk -/
+/-- The document with URI `uri` and text `text`, as the server sees it. -/
+meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
+  { (default : DocumentMeta) with uri, text := FileMap.ofString text }
 
 /-- Runs `k` in a new temporary directory with just a file `old.txt` in it, which is removed
 afterwards. -/

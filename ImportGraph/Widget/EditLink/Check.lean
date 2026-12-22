@@ -250,11 +250,4 @@ def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit) (isAlrea
   unless existing.isEmpty do return .filesAlreadyExist existing
   return .concerns { isAlreadyApplied }
 
-def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
-    Option String :=
-  if edit.needsConfirmation then some "The edit was not applied."
-  else if edit.textEditedFiles.any (·.normEq doc.uri) then
-    some s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
-  else none
-
 end ImportGraph.Widget
