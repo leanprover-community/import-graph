@@ -179,7 +179,7 @@ info: {"documentChanges":
    "description": "This edit has already been applied."}}}
 -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (prior? := some .applied))
+  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (prior? := some .appliedFromLink))
 
 -- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/

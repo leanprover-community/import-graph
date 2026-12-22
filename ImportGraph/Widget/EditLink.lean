@@ -157,7 +157,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
       match response with
       | .success result =>
         if result.applied then
-          link.priorApplication.set (some .applied)
+          link.priorApplication.set (some .appliedFromLink)
           return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
         notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
@@ -212,7 +212,7 @@ public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bo
   return ServerTask.pure <| .ok true
 
 def PriorApplication.hoverText : PriorApplication → String
-  | .applied => "Edit applied"
+  | .appliedFromLink => "Edit applied"
   | .requestedAsCodeAction => "Edit requested as code action"
 
 @[server_rpc_method]
