@@ -84,7 +84,7 @@ info: [{"uri": "file:///d/c.txt",
 `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
-  let baseline ← Baseline.take doc.text edit
+  let baseline ← Baseline.record doc.text edit
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   return { edit, editorLabel? := none, reveal := .none, baseline? := some baseline,
@@ -161,7 +161,7 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
    has been created since this link was made." (if link 1 was clicked). An insertion at the top of
    a file lands there, whatever unsaved changes the file has, so it asks nothing else.
 5. Inserts a line at the top of `new.txt` without asking
-   (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }`).
+   (`confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false }`).
 6. The same, but VS Code asks for confirmation (`requireConfirmation`). Cancel the first time: this
    should show "The edit was not applied." Then click again and accept.
 7. Creates `revealed.txt` and shows its second line (`reveal := .location …`).
@@ -218,17 +218,17 @@ elab "#edit_link_demo" : command => liftCoreM do
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 12 below).
   let link12 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
-    (confirmCfg := { ifDependsOnDiskText := false })
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false })
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "Create new.txt again",
     ← editLink (replaceFirstLine existingTxt) "Replace the first line of existing.txt",
     ← editLink (insert newTxt) "Insert into new.txt",
     ← editLink (insert newTxt) "Insert into new.txt (unchecked)"
-      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
+      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false }),
     ← editLink ((insert newTxt).requireConfirmation "Insert into new.txt")
       "Insert into new.txt (unchecked, VS Code confirms)"
-      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnDiskText := false }),
+      (confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false }),
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
       "Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),

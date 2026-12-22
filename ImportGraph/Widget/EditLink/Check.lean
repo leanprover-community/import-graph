@@ -285,14 +285,14 @@ def changes (s : DiskRecord) : IO (Array DependencyChange) :=
           fun (region, before, after) => if before == after then none else some region
     return some { uri := r.uri, kind }
 
-/-- The files of `s` which exist on disk, but have not received text since the snapshot `s` was
-taken (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
+/-- The files of `record` which exist on disk, but have not received text since `record` was
+recorded (see `FileStateOf.receivedTextAfter`). (A file that has been created but is empty has not
 received text.)
 
 This state of affairs may be of interest when e.g. a `WorkspaceEdit`'s text edit is applied in the
 editor's buffer and is not yet saved to disk. -/
-def filesNotReceivingText (s : DiskRecord) : IO (Array Lsp.DocumentUri) :=
-  s.records.filterMapM fun r => do
+def filesNotReceivingText (record : DiskRecord) : IO (Array Lsp.DocumentUri) :=
+  record.records.filterMapM fun r => do
     let now ← FileStateOf.readDisk r.path r.regions
     return if now == .absent || now.receivedTextAfter r.state then none else some r.uri
 
@@ -394,7 +394,7 @@ def alreadyExistingCreatedFiles (edit : Lsp.WorkspaceEdit) : IO (Array Lsp.Docum
 def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let singular := files.size == 1
   let names := (files.map (·.toDisplayString)).toList.toOxford
-  s!"{names} already exist{if singular then "" else "s"}."
+  s!"{names} already exist{if singular then "s" else ""}."
 
 def possiblyUnsavedFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
     Array Lsp.DocumentUri :=
@@ -476,7 +476,7 @@ def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns 
 
 def message (c : Concerns) : String := Id.run do
   let mut sentences := c.isAlreadyApplied.concernMessage?.toArray
-  sentences := sentences ++ c.dependencyChanges.map (·.message)
+  sentences := sentences ++ c.dependencyChanges.map (s!"{·.message} since this link was made.")
   let files := c.possiblyUnsavedFiles
   unless files.isEmpty do
     let names := (files.map (·.toDisplayString)).toList.toOxford

@@ -107,7 +107,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     let edit := edit.fillMissingVersion doc
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
-    let before ← DiskRecord.take <| others.foldl (init := ∅) (·.insert · #[.whole])
+    let before ← DiskRecord.record <| others.foldl (init := ∅) (·.insert · #[.whole])
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
     if let some reason ← link.claimFor edit then
@@ -433,7 +433,7 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
-    some <$> Baseline.take (← getFileMap) edit
+    some <$> Baseline.record (← getFileMap) edit
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
