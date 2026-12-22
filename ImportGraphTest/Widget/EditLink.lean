@@ -207,7 +207,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     edits := #[{ range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩
                  newText := "replaced the first line\n" }] }] }
   let fileMap ← getFileMap
-  let thisFile := System.Uri.pathToUri (← getFileName)
+  let thisFile ← DocumentUri.approxOfFileName (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 12 below).
   let link12 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
