@@ -282,9 +282,9 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨5, 7⟩)])
     fun dir => IO.FS.writeFile (dir / "old.txt") "old\nappended\n"
 
--- A file depended on both for where the edit lands and otherwise has one change, to the union of
--- both.
-/-- info: #["`old.txt` has changed in lines 1–5 since this link was made."] -/
+-- What the caller says leaves out the text which the edit replaces: a change there is a change to
+-- where the edit lands, and only that.
+/-- info: #["`old.txt` has changed in line 1 since this link was made."] -/
 #guard_msgs in run_cmd
   changeReasons (replaceFirstLine "old.txt")
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨5, 0⟩)])
@@ -295,6 +295,13 @@ meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 #guard_msgs in run_cmd
   changeReasons (replaceFirstLine "old.txt") (editorConfirms := true) fun dir =>
     IO.FS.writeFile (dir / "old.txt") "new\n"
+
+-- Even if the caller depends on that text too.
+/-- info: #[] -/
+#guard_msgs in run_cmd
+  changeReasons (replaceFirstLine "old.txt") (editorConfirms := true)
+    (extra := fun dir => #[(System.Uri.pathToUri (dir / "old.txt"), .upTo ⟨5, 0⟩)])
+    fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- But not a change to what else the edit depends on.
 /-- info: #["`old.txt` has changed in line 1 since this link was made."] -/
@@ -391,7 +398,7 @@ info: Std.TreeMap.ofList [("file:///a.txt",
     { start := { line := 7, character := 2 }, stop? := some { line := 7, character := 3 } },
     { start := { line := 9, character := 0 }, stop? := some { line := 10, character := 0 } }])]
 -/
-#guard_msgs in #eval editDependencies { documentChanges? := some #[
+#guard_msgs in #eval CheckableWorkspaceEdit.editDependencies { documentChanges? := some #[
   .edit {
     textDocument := { uri := "file:///a.txt" }
     edits := #[deleteAt 3 0, deleteAt 7 2, { range := ⟨⟨9, 4⟩, ⟨9, 4⟩⟩, newText := "x" }] }] }
@@ -402,18 +409,19 @@ info: Std.TreeMap.ofList [("file:///a.txt",
   #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
     { start := { line := 1, character := 0 }, stop? := some { line := 1, character := 1 } }])]
 -/
-#guard_msgs in #eval editDependencies { documentChanges? := some #[
+#guard_msgs in #eval CheckableWorkspaceEdit.editDependencies { documentChanges? := some #[
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
   .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 1 0] }] }
 
--- Together with what the caller says.
+-- Together with what the caller says, less what the text edits already cover.
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
   #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+    { start := { line := 0, character := 0 }, stop? := some { line := 3, character := 0 } },
+    { start := { line := 3, character := 1 }, stop? := some { line := 5, character := 0 } }]),
  ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := some { line := 0, character := 0 } }])]
 -/
-#guard_msgs in #eval editDependencies {
+#guard_msgs in #eval CheckableWorkspaceEdit.editDependencies {
   documentChanges? := some #[
     .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] }]
   extraDependencies := #[("file:///a.txt", .upTo ⟨5, 0⟩), ("file:///b.txt", .upTo ⟨0, 0⟩)] }
@@ -422,9 +430,10 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
   #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }])]
+    { start := { line := 0, character := 0 }, stop? := some { line := 3, character := 0 } },
+    { start := { line := 3, character := 1 }, stop? := some { line := 5, character := 0 } }])]
 -/
-#guard_msgs in #eval editDependencies {
+#guard_msgs in #eval CheckableWorkspaceEdit.editDependencies {
   documentChanges? := some #[
     .edit { textDocument := { uri := "file:///a%2Etxt" }, edits := #[deleteAt 3 0] }]
   extraDependencies := #[("file:///a.txt", .upTo ⟨5, 0⟩)] }
@@ -433,7 +442,8 @@ info: Std.TreeMap.ofList [("file:///a.txt",
 /--
 info: Std.TreeMap.ofList [("file:///a.txt",
   #[{ start := { line := 3, character := 0 }, stop? := some { line := 3, character := 1 } },
-    { start := { line := 0, character := 0 }, stop? := some { line := 5, character := 0 } }]),
+    { start := { line := 0, character := 0 }, stop? := some { line := 3, character := 0 } },
+    { start := { line := 3, character := 1 }, stop? := some { line := 5, character := 0 } }]),
  ("file:///b.txt", #[{ start := { line := 0, character := 0 }, stop? := none }])]
 -/
 #guard_msgs in #eval
@@ -442,7 +452,7 @@ info: Std.TreeMap.ofList [("file:///a.txt",
       .edit { textDocument := { uri := "file:///a.txt" }, edits := #[deleteAt 3 0] },
       .delete { uri := "file:///b.txt" }]
     extraDependencies := #[("file:///a.txt", .upTo ⟨5, 0⟩)] }
-  editDependencies edit
+  edit.editDependencies
 
 /-! ## Unsaved changes -/
 
@@ -451,7 +461,7 @@ exist on disk and have not received text after `change`, counting `new.txt`, whi
 before, if it is empty. -/
 meta def notReceivingTextAfter (change : System.FilePath → IO Unit) : CommandElabM Unit :=
     withScratchDir fun dir => do
-  let snapshot ← DiskRecord.take <| Std.TreeMap.ofList <|
+  let snapshot ← DiskRecord.record <| Std.TreeMap.ofList <|
     ["old.txt", "new.txt"].map fun (file : String) =>
       (System.Uri.pathToUri (dir / file), #[FileRegion.whole])
   change dir
@@ -486,7 +496,11 @@ selects, and, if `editorConfirms`, as the editor's preview of the edit does not 
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
     (status : AppliedStatus := .notApplied) (confirmCfg : ConfirmConfig := {})
-    (editorConfirms := false) : CommandElabM Unit := withScratchDir fun dir => do
+    (editorConfirms := false)
+    (extra : System.FilePath → Array (DocumentUri × FileRegion) := fun _ => #[]) :
+    CommandElabM Unit := withScratchDir fun dir => do
+  let edit (dir : System.FilePath) : CheckableWorkspaceEdit :=
+    { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
   let baseline ← Baseline.take (FileMap.ofString doc) (edit dir)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
@@ -540,6 +554,12 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 #guard_msgs in run_cmd
   precheckAfter (replaceFirstLine "old.txt") (status := .applied)
     (editorConfirms := true) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+
+-- But not a file which the edit only relies on, so its unsaved changes are asked about.
+/-- info: asks: This edit ignores any unsaved changes to `other.txt`. -/
+#guard_msgs in run_cmd
+  precheckAfter (replaceFirstLine "old.txt") (editorConfirms := true)
+    (extra := fun dir => #[(System.Uri.pathToUri (dir / "other.txt"), .whole)])
 
 -- An edit applied before needs confirmation to be applied again, first of all.
 /--

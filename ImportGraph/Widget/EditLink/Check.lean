@@ -92,6 +92,20 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
+/-- The parts of `r` outside `cut`: none, one or two regions, which do not overlap `cut`. -/
+def minus (r cut : FileRegion) : Array FileRegion := Id.run do
+  -- Whether `p` comes before the stop `stop?`, which is the end of the file if `none`.
+  let before (p : Lsp.Position) (stop? : Option Lsp.Position) := stop?.all (compare p · |>.isLT)
+  if cut.isEmpty || !(before cut.start r.stop? && before r.start cut.stop?) then
+    return #[r]
+  let mut result := #[]
+  if compare r.start cut.start == .lt then
+    result := result.push ⟨r.start, some cut.start⟩
+  if let some stop := cut.stop? then
+    if before stop r.stop? then
+      result := result.push ⟨stop, r.stop?⟩
+  return result
+
 end FileRegion
 
 end Widget
@@ -252,6 +266,7 @@ deriving Inhabited, BEq, Repr
 
 namespace DiskRecord
 
+/-- Capture a `DiskRecord` from the files and dependences referred to in `dependences`. -/
 def record (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO DiskRecord := do
   let records ← dependences.foldlM (init := #[]) fun records uri regions => do
     let some path := System.Uri.fileUriToPath? uri | return records
@@ -323,8 +338,13 @@ def _root_.ImportGraph.Lean.Lsp.WorkspaceEdit.textEditRegions (edit : Lsp.Worksp
 
 private def textDependencies (edit : CheckableWorkspaceEdit) :
     NormalizedUriMap (Array FileRegion) :=
-  edit.extraDependencies.foldl (init := edit.toWorkspaceEdit.textEditRegions)
-    fun dependences (uri, region) => dependences.addDependence uri #[region]
+  let textEditRegions := edit.toWorkspaceEdit.textEditRegions
+  -- The parts of an extra region which the edit's text edits change are already depended on, as
+  -- those regions; leaving them out keeps the rest apart from what the editor's preview shows.
+  edit.extraDependencies.foldl (init := textEditRegions) fun dependences (uri, region) =>
+    let cuts := textEditRegions[uri.normalize]?.getD #[]
+    dependences.addDependence uri <| cuts.foldl (init := #[region]) fun pieces cut =>
+      pieces.flatMap (·.minus cut)
 
 def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     : NormalizedUriMap (Array FileRegion) :=
@@ -335,13 +355,16 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     | .edit _ | .create _ => dependences
 
 structure Baseline where
+  /-- We store the current `FileMap` since, unlike for other files, whose editor text we cannot
+  access, we know the most recent `FileMap` (at least up to the widget). We may want to make this
+  more precise/uniform in the future. -/
   currentFileMap : FileMap
   disk : DiskRecord := {}
 deriving Inhabited
 
 namespace Baseline
 
-def take (currentFileMap : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
+def record (currentFileMap : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
   return {
     currentFileMap
     disk := ← DiskRecord.record (edit.editDependencies) }
@@ -439,6 +462,7 @@ def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns 
   let shown := edit.toWorkspaceEdit.textEditRegions
   let notShown (change : DependencyChange) : Option DependencyChange :=
     match change.kind with
+    -- Creations and deletions are not shown in the editor preview.
     | .created | .deleted => some change
     | .changed regions =>
       let shown := shown[change.uri.normalize]?.getD #[]
@@ -446,7 +470,9 @@ def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns 
       if hidden.isEmpty then none else some { change with kind := .changed hidden }
   { c with
     dependencyChanges := c.dependencyChanges.filterMap notShown
-    possiblyUnsavedFiles := #[] }
+    -- The preview shows the buffers of the files the edit changes, but not of the files it only
+    -- relies on (through `extraDependencies`).
+    possiblyUnsavedFiles := c.possiblyUnsavedFiles.filter (!shown.contains ·.normalize) }
 
 def message (c : Concerns) : String := Id.run do
   let mut sentences := c.isAlreadyApplied.concernMessage?.toArray
