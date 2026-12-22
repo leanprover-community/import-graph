@@ -10,10 +10,6 @@ public import ImportGraph.WorkspaceModel.Base
 
 import ImportGraph.Util.Modules
 
--- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
-set_option genInjectivity false
-set_option genSizeOfSpec false
-
 /-!
 # Transporting a Lake workspace summary over Json
 

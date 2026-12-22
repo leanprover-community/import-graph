@@ -11,10 +11,6 @@ meta import Lean.Parser.Module.Syntax
 import ImportGraph.Lean.Syntax
 import Lean.Meta.Hint
 
--- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
-set_option genInjectivity false
-set_option genSizeOfSpec false
-
 /-!
 # Pretty-printing imports
 
@@ -344,9 +340,8 @@ def collectWithWhitespaceFromSource (newImps : Array Import)
 
   return (impsWithWs, { unusedWithComments, multipleTrailing, reviewWhitespace : FormatErrors })
 
-/-- Format the errors found while normalizing an import block. -/
-def FormatErrors.format : FormatErrors → Format
-  | { multipleTrailing, reviewWhitespace, unusedWithComments } => Id.run do
+instance : ToFormat FormatErrors where
+  format | { multipleTrailing, reviewWhitespace, unusedWithComments } => Id.run do
     let mut msg := #[]
     for (imp, refsWithTrailing) in multipleTrailing do
       let annotations := f!"\n".joinSep (refsWithTrailing.map fun (ref, trailing) =>
@@ -382,9 +377,6 @@ def FormatErrors.format : FormatErrors → Format
         {f!"\n\n".joinSep sourceMsg.toList}\n\
         ```\n"
     return f!"\n\n".joinSep msg.toList
-
--- The body is a separate definition so that the proofs in it are not exported.
-instance : ToFormat FormatErrors := ⟨FormatErrors.format⟩
 
 /-- Wraps the `Whitespace` associated with each import around it, and formats the array of imports
 as an import block according to `formatAs`. -/

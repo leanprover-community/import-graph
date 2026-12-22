@@ -23,8 +23,8 @@ public meta section
 section NeedsKind
 
 def shortName : NeedsKind → String
-  | .pub => "pub" | .priv => "priv" | .metaPub => "𝓶pub" | .metaPriv => "𝓶priv"
-  | { isMeta := false, .. } => "all" | { isMeta := true, .. } => "𝓶all"
+  | .pub => "pub" | .priv => "priv" | .privOfPriv => "all"
+  | .metaPub => "𝓶pub" | .metaPriv => "𝓶priv" | .metaPrivOfPriv => "𝓶all"
 
 /-- All ordered pairs of `NeedsKind`s. -/
 def NeedsKind.allPairs : Array (NeedsKind × NeedsKind) :=

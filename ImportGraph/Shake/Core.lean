@@ -13,10 +13,6 @@ module
 public import Lean.Environment
 public import Lean.Setup
 
--- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
-set_option genInjectivity false
-set_option genSizeOfSpec false
-
 /-!
 # `shake` core types
 
@@ -88,12 +84,9 @@ structure VisibilityKind where
   imported into the private scope of the target. -/
   isExported : Bool
   /-- Represents a need for `(meta)? import all`: an import of the private scope into the private
-  scope. `false` means the private scope of the source is not accessed.
-
-  The private scope is never needed in the public scope, so `isExported` and `isAll` are never both
-  `true`. This is not recorded as a field, so that importing this module does not export a proof;
-  functions which match on a `NeedsKind` treat `isAll` as taking precedence. -/
+  scope. `false` means the private scope of the source is not accessed. -/
   isAll : Bool := false
+  not_isExported_and_isAll : ¬(isExported ∧ isAll) := by grind
 deriving Inhabited, BEq, Repr, Hashable, Ord
 
 namespace VisibilityKind
@@ -183,8 +176,6 @@ instance : EmptyCollection Needs := ⟨.empty⟩
   | .metaPriv => needs.metaPriv
   | .privOfPriv => needs.privOfPriv
   | .metaPrivOfPriv => needs.metaPrivOfPriv
-  | { isMeta := false, .. } => needs.privOfPriv
-  | { isMeta := true, .. } => needs.metaPrivOfPriv
 
 @[inline, expose] def Needs.has (needs : Needs) (k : NeedsKind) (i : Nat) : Bool :=
   needs.get k |>.has i
@@ -201,8 +192,6 @@ instance : EmptyCollection Needs := ⟨.empty⟩
   | .metaPriv => { needs with metaPriv := s }
   | .privOfPriv => { needs with privOfPriv := s }
   | .metaPrivOfPriv => { needs with metaPrivOfPriv := s }
-  | { isMeta := false, .. } => { needs with privOfPriv := s }
-  | { isMeta := true, .. } => { needs with metaPrivOfPriv := s }
 
 def Needs.modify (needs : Needs) (k : NeedsKind) (f : Bitset → Bitset) : Needs :=
   needs.set k (f (needs.get k))

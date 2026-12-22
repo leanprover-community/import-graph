@@ -14,10 +14,6 @@ public meta import ImportGraph.Widget.Collapsible
 public meta import ImportGraph.Widget.Copy
 public meta import Lean.Meta.Tactic.TryThis
 
--- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
-set_option genInjectivity false
-set_option genSizeOfSpec false
-
 /-!
 # `import_diff`: comparing different import states
 

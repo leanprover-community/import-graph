@@ -5,10 +5,6 @@ Authors: Thomas R. Murrills
 -/
 module
 
--- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
-set_option genInjectivity false
-set_option genSizeOfSpec false
-
 public section
 
 open Lean
