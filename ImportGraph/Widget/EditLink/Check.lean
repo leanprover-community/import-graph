@@ -397,8 +397,8 @@ def record (currentFileName : String) (currentText : FileMap) (edit : CheckableW
 -- Throws unless `doc` is the file which `b` was recorded in.
 def changes (b : Baseline) (doc : DocumentMeta) : IO (Array DependencyChange) := do
   unless doc.uri.toFileName == b.currentFileName do
-    throw <| .userError s!"The baseline of an edit was recorded in \
-      {b.currentFileName}, not in {doc.uri.toFileName}."
+    throw <| .userError s!"Wrong file for computing changes from baseline: this baseline was
+      recorded in {b.currentFileName}, not in {doc.uri.toFileName}."
   let before := FileStateOf.present (regions := b.currentRegions) b.currentHashes
   let current? := before.change? (.ofText doc.text b.currentRegions)
   return (current?.map ({ uri := doc.uri, kind := · })).toArray ++ (← b.disk.changes)
