@@ -158,6 +158,7 @@ structure EditCodeAction where
   ref : Syntax
   /-- The title of the code action. -/
   title : String
+deriving Inhabited, BEq, Repr
 
 /-- The info tree entry for an `EditCodeAction`, which `editLinkCodeActions` looks for. -/
 structure EditCodeActionInfo where
