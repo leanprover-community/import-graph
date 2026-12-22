@@ -202,13 +202,20 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if singular then "s" else ""}."
 
+/-- The persistent status of an edit which records whether/how the edit was applied: `.notApplied`,
+`.applied`, or `.requestedAsCodeAction`. In the last case, we can't tell if it was successfully
+applied or not.
+
+Note that this status may be stored in an rpc ref, so it persists until re-elaborating the command
+and can inform future states of an edit widget after clicking. -/
 inductive AppliedStatus where
   | notApplied
   | applied
+    /-- The edit was requested by the user as a code action (and we don't know if it succeeded). -/
   | requestedAsCodeAction
 deriving Inhabited, BEq, Repr
 
-def AppliedStatus.concern? : AppliedStatus → Option String
+def AppliedStatus.concernMessage? : AppliedStatus → Option String
   | .notApplied => none
   | .applied => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
@@ -237,7 +244,7 @@ def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
   isAlreadyApplied := if cfg.ifAlreadyApplied then c.isAlreadyApplied else .notApplied
 
 def message (c : Concerns) : String :=
-  c.isAlreadyApplied.concern?.getD ""
+  c.isAlreadyApplied.concernMessage?.getD ""
 
 end Concerns
 
