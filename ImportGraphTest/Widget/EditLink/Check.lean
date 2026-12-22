@@ -46,7 +46,7 @@ meta def elsewhere : DocumentMeta :=
 
 /-! ## Files whose unsaved changes cannot be seen
 
-One case for each case of `diskTextDependencies`'s documentation, in order. -/
+One case for each case of `possiblyUnsavedFiles`'s documentation, in order. -/
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
@@ -58,62 +58,62 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 -- Edits to text, or `extraDependencies` text, beyond the start.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 1)
 
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  diskTextDependencies elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
 
 -- Insertions at the start, and `extraDependencies` only the start.
 /-- info: #[] -/
-#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "file:///a.txt" 0)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
 #guard_msgs in #eval
-  diskTextDependencies elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
+  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  diskTextDependencies elsewhere
+  possiblyUnsavedFiles elsewhere
     (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
 
 /-- info: #[] -/
-#guard_msgs in #eval diskTextDependencies elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
     insertLineAt "file:///a.txt" 1)
 
 -- Creating a file unless it exists, then editing it.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval diskTextDependencies elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
 
 -- Renaming a file, then editing it under its new name.
 /-- info: #["file:///b.txt"] -/
-#guard_msgs in #eval diskTextDependencies elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (({ documentChanges? := some #[
       .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
     insertLineAt "file:///b.txt" 1)
 
 -- Renaming or deleting a file without editing its text.
 /-- info: #[] -/
-#guard_msgs in #eval diskTextDependencies elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
       .delete { uri := "file:///c.txt" }] }
 
 -- A document without a `file://` URI.
 /-- info: #["untitled:Untitled-2"] -/
-#guard_msgs in #eval diskTextDependencies elsewhere (insertLineAt "untitled:Untitled-2" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
 
 -- Never the current document, whatever URI names it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  diskTextDependencies (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
+  possiblyUnsavedFiles (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
 
 -- A file named by several URIs appears once.
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  diskTextDependencies elsewhere
+  possiblyUnsavedFiles elsewhere
     (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
@@ -367,7 +367,7 @@ info: { start := { line := 1, character := 0 }, stop? := some { line := 2, chara
 /--
 info: #["`a.txt` has changed since this link was made.", "`a.txt` has changed in lines 3–5 since this link was made.",
   "`a.txt` has changed in line 3 since this link was made.",
-  "`a.txt` has changed in lines 3, 7–9 and 11 onwards since this link was made.",
+  "`a.txt` has changed in lines 3, 7–9, and 11–end since this link was made.",
   "`a.txt` has changed in lines 2–6 since this link was made."]
 -/
 #guard_msgs in #eval #[
