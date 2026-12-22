@@ -176,6 +176,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
         match result with
         | .ok edit => applyChecked link edit none p.force p.confirmInEditor cancelTk
         | .error msg =>
+          let msg ← msg.toString
           return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
     link.cancellation.finish p.call
@@ -240,7 +241,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
         return ← check edit link.baseline?
     match ← lazy.run (← IO.CancelToken.new) (some doc.text) with
     | .ok edit => check edit none
-    | .error msg => return .error s!"Could not compute the edit: {msg}"
+    | .error msg => return .error s!"Could not compute the edit: {← msg.toString}"
 where
   /-- Checks the edit `edit` of `link` against `baseline?`, as above. -/
   check (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline) :
@@ -626,7 +627,7 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     else pure none
   -- Recorded whatever `confirmCfg` says, since it also tells when to compute the edit again.
   let baseline? ← precomputed?.mapM fun edit => do
-    Baseline.record (← getDocumentUri) (← getFileMap) edit
+    Baseline.record (← getFileName) (← getFileMap) edit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied

@@ -87,7 +87,7 @@ and with which `progress` is under way. -/
 meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline? ← match source with
-    | .eager edit | .lazy _ (some edit) => some <$> Baseline.record doc.uri doc.text edit
+    | .eager edit | .lazy _ (some edit) => some <$> Baseline.record doc.uri.toFileName doc.text edit
     | .lazy _ none => pure none
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress

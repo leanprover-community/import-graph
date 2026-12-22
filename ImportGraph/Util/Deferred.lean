@@ -30,7 +30,7 @@ structure Deferred (α : Type) where
   of Lean's metaprograms call regularly). If `fileMap?` is given, the computation sees it as the
   text of its file (`getFileMap`), rather than the text when it was captured: e.g. the document's
   text as it is when a widget is clicked. -/
-  run (cancelTk : IO.CancelToken) (fileMap? : Option FileMap := none) : IO (Except String α)
+  run (cancelTk : IO.CancelToken) (fileMap? : Option FileMap := none) : IO (Except MessageData α)
 
 /-- The computation `x`, to be run later in the context in which `ofCoreM` itself is run: with the
 same environment, options and file map (unless a run is given another), for instance. Only its
@@ -67,7 +67,7 @@ def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
   return { run := fun cancelTk fileMap? => do
     match ← (run (cancelTk, fileMap?)).toBaseIO with
     | .ok a => return .ok a
-    | .error e => return .error (← e.toMessageData.toString) }
+    | .error e => return .error e.toMessageData }
 
 /-- The cancellation of the calls of an RPC method made on behalf of one client object, such as a
 widget. The client gives each call an ID, and cancels a call with a request of its own, naming its

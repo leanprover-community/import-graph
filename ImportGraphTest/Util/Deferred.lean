@@ -35,11 +35,11 @@ open ImportGraph Lean
 
 /-! ## Deferred computations -/
 
-/-- Runs `d`, and shows its result or the error. -/
-meta def showRun (d : Deferred String) : IO String := do
-  return match ← d.run (← IO.CancelToken.new) with
-    | .ok s => s!"ok: {s}"
-    | .error msg => s!"error: {msg}"
+/-- Runs `d`, given `fileMap?`, and shows its result or the error. -/
+meta def showRun (d : Deferred String) (fileMap? : Option FileMap := none) : IO String := do
+  match ← d.run (← IO.CancelToken.new) fileMap? with
+  | .ok s => return s!"ok: {s}"
+  | .error msg => return s!"error: {← msg.toString}"
 
 -- The computation is run only when `run` is, each time it is.
 /-- info: (0, 2) -/
@@ -62,9 +62,7 @@ meta def showRun (d : Deferred String) : IO String := do
 #guard_msgs in #eval show CoreM _ from do
   let d ← withReader ({ · with fileMap := .ofString "before" }) <|
     Deferred.ofCoreM do return (← getFileMap).source
-  let cancelTk ← IO.CancelToken.new
-  let display (r : Except String String) := match r with | .ok s => s!"ok: {s}" | .error e => e
-  return (display (← d.run cancelTk), display (← d.run cancelTk (some (.ofString "after"))))
+  return (← showRun d, ← showRun d (some (.ofString "after")))
 
 -- Setting the cancel token interrupts the computation wherever it checks for interruption.
 /-- info: (false, true) -/
