@@ -433,7 +433,8 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
-    some <$> Baseline.record (← getFileName) (← getFileMap) edit
+    let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
+    some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied

@@ -84,7 +84,7 @@ info: [{"uri": "file:///d/c.txt",
 `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
-  let baseline ← Baseline.record doc.uri.toFileName doc.text edit
+  let baseline ← Baseline.record doc.uri doc.text edit
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   return { edit, editorLabel? := none, reveal := .none, baseline? := some baseline,

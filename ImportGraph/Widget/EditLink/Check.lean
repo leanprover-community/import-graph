@@ -364,19 +364,13 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     | .delete d => dependences.addDependence d.uri #[.whole]
     | .edit _ | .create _ => dependences
 
--- The name which the server gives the file at `uri` when it elaborates it (`getFileName`): its
--- path if it has one, else `uri` itself (see `Lean.Server.DocumentMeta.mkInputContext`).
-def _root_.ImportGraph.Lean.Lsp.DocumentUri.toFileName (uri : Lsp.DocumentUri) : String :=
-  (System.Uri.fileUriToPath? uri).getD uri |>.toString
-
 -- What an edit depends on, recorded when its link is made: in the current file, from the server's
 -- text, and in other files, from disk.
 structure Baseline where
-  /-- The result of `(← getFileName)` during elaboration. The current file may not have a path if
-  new & unsaved, but it does have a name given by the server. When using the current document's
-  URI, we should compare it after converting to a filename. See
-  `Lean.Lsp.DocumentUri.toFileName`. -/
-  currentFileName : String
+  /-- The URI of the current file, recovered from the result of `(← getFileName)` during
+  elaboration. This only approximates the current document's URI, so we should compare the two with
+  `normEq`. See `Lean.Lsp.DocumentUri.approxOfFileName`. -/
+  currentFileUri : Lsp.DocumentUri
   /-- The regions of the current file we depend on. -/
   currentRegions : Array FileRegion
   /-- The hashes of the regions of the current file we depend on. Note that we can check these
@@ -387,22 +381,21 @@ deriving Inhabited
 
 namespace Baseline
 
-def record (currentFileName : String) (currentText : FileMap) (edit : CheckableWorkspaceEdit) :
-    IO Baseline := do
-  let (current, others) := edit.editDependencies.partition fun uri _ =>
-    uri.toFileName == currentFileName
-  let currentRegions := current.foldl (init := #[]) fun all _ regions => all ++ regions
+def record (currentFileUri : Lsp.DocumentUri) (currentText : FileMap)
+    (edit : CheckableWorkspaceEdit) : IO Baseline := do
+  let dependencies := edit.editDependencies
+  let currentRegions := dependencies[currentFileUri.normalize]?.getD #[]
   return {
-    currentFileName, currentRegions
+    currentFileUri, currentRegions
     currentHashes := FileRegion.hashes currentRegions currentText
-    disk := ← DiskRecord.record others }
+    disk := ← DiskRecord.record (dependencies.erase currentFileUri.normalize) }
 
 -- How what the edit depends on has changed by now, in `doc`, the current file, and on disk.
 -- Throws unless `doc` is the file which `b` was recorded in.
 def changes (b : Baseline) (doc : DocumentMeta) : IO (Array DependencyChange) := do
-  unless doc.uri.toFileName == b.currentFileName do
+  unless doc.uri.normEq b.currentFileUri do
     throw <| .userError s!"Wrong file for computing changes from baseline: this baseline was \
-      recorded in {b.currentFileName}, not in {doc.uri.toFileName}."
+      recorded in {b.currentFileUri}, not in {doc.uri}."
   let before := FileStateOf.present (regions := b.currentRegions) b.currentHashes
   let current? := before.change? (.ofText doc.text b.currentRegions)
   return (current?.map ({ uri := doc.uri, kind := · })).toArray ++ (← b.disk.changes)
