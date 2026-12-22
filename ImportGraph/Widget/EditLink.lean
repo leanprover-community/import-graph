@@ -426,13 +426,6 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 }
 "#
 
-/-- The URI of the document being elaborated. The server names it by its path if it has one, and
-otherwise by its URI (see `Lean.Server.DocumentMeta.mkInputContext`), so this is the
-`DocumentUri.normalize`d form of the URI the editor gives it. -/
-def getDocumentUri : CoreM Lsp.DocumentUri := do
-  let fileName ← getFileName
-  return if (fileName : System.FilePath).isAbsolute then System.Uri.pathToUri fileName else fileName
-
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
@@ -440,7 +433,7 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
-    some <$> Baseline.record (← getDocumentUri) (← getFileMap) edit
+    some <$> Baseline.record (← getFileName) (← getFileMap) edit
   else pure none
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied

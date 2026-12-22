@@ -25,13 +25,6 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
     .failed "r", .unsupported "r", .filesAlreadyExist "r", .unconfirmed "r"]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
-/-! ## The current document -/
-
--- A document with a path is named by the `file://` URI of that path.
-/-- info: true -/
-#guard_msgs in #eval show CoreM Bool from do
-  return System.Uri.fileUriToPath? (← getDocumentUri) == some (← getFileName)
-
 /-! ## Displays, as the widget reads them -/
 
 /--
@@ -91,7 +84,7 @@ info: [{"uri": "file:///d/c.txt",
 `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
-  let baseline ← Baseline.record doc.uri doc.text edit
+  let baseline ← Baseline.record doc.uri.toFileName doc.text edit
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   return { edit, editorLabel? := none, reveal := .none, baseline? := some baseline,

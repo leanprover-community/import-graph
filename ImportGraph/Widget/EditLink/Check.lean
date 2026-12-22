@@ -97,7 +97,7 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
   regions.toVector.map fun region => hash (region.slice text)
 
-/-- Those of `regions` whose hashes differ between `before` and `after`. -/
+-- The regions whose hashes differ between `before` and `after`.
 def changedRegions (regions : Array FileRegion) (before after : Vector UInt64 regions.size) :
     Array FileRegion :=
   (regions.toVector.zip (before.zip after)).toArray.filterMap
@@ -364,56 +364,59 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     | .delete d => dependences.addDependence d.uri #[.whole]
     | .edit _ | .create _ => dependences
 
-/-- Regions of interest in the current file, and the hashes of their text in the server's copy of
-it at some given moment. Unlike a `FileRecord`, it is not read from disk, and the file need not have
-a path. -/
+-- The name which the server gives the file at `uri` when it elaborates it (`getFileName`): its
+-- path if it has one, else `uri` itself (see `Lean.Server.DocumentMeta.mkInputContext`).
+def _root_.ImportGraph.Lean.Lsp.DocumentUri.toFileName (uri : Lsp.DocumentUri) : String :=
+  (System.Uri.fileUriToPath? uri).getD uri |>.toString
+
+-- Like `FileRecord`, but for the current file, which is named by its `fileName` and read from the
+-- server's text rather than from disk, and so always exists and need not have a path.
 structure CurrentFileRecord where
-  /-- The URI of the current file. -/
-  uri : Lsp.DocumentUri
-  /-- The regions of interest in the current file. -/
+  -- As the server names it (see `Lean.Lsp.DocumentUri.toFileName`).
+  fileName : String
   regions : Array FileRegion
-  /-- The hashes of the text of `regions`, in corresponding order. -/
   hashes : Vector UInt64 regions.size
 deriving Inhabited, Repr
 
 namespace CurrentFileRecord
 
-/-- The record of `regions` of the current file at `uri`, whose text is `text`. -/
-def ofText (uri : Lsp.DocumentUri) (regions : Array FileRegion) (text : FileMap) :
+def ofText (fileName : String) (regions : Array FileRegion) (text : FileMap) :
     CurrentFileRecord :=
-  { uri, regions, hashes := FileRegion.hashes regions text }
+  { fileName, regions, hashes := FileRegion.hashes regions text }
 
-/-- How the regions of `r` have changed, if at all, given that the current file's text is now
-`text`. -/
-def change? (r : CurrentFileRecord) (text : FileMap) : Option DependencyChange :=
-  let changed := FileRegion.changedRegions r.regions r.hashes (FileRegion.hashes r.regions text)
-  if changed.isEmpty then none else some { uri := r.uri, kind := .changed changed }
+-- How the regions of `r` have changed in `doc`, which is the current file now, if at all.
+def change? (r : CurrentFileRecord) (doc : DocumentMeta) : Option DependencyChange :=
+  let changed := FileRegion.changedRegions r.regions r.hashes (FileRegion.hashes r.regions doc.text)
+  if changed.isEmpty then none else some { uri := doc.uri, kind := .changed changed }
 
 end CurrentFileRecord
 
-/-- What an edit depends on, recorded when its link is made, to be checked when it is applied. -/
+-- What an edit depends on, recorded when its link is made: in the current file, from the server's
+-- text, and in other files, from disk.
 structure Baseline where
-  /-- What the edit depends on in the current file, read from the server's copy of its text. -/
   currentFile : CurrentFileRecord
-  /-- What the edit depends on in other files, read from disk. -/
   disk : DiskRecord := {}
 deriving Inhabited
 
 namespace Baseline
 
-/-- The baseline of `edit`, made from the current file at `currentUri`, whose text is
-`currentText`. -/
-def record (currentUri : Lsp.DocumentUri) (currentText : FileMap) (edit : CheckableWorkspaceEdit) :
+-- `currentFileName` and `currentText` are the current file's name (`getFileName`) and text.
+def record (currentFileName : String) (currentText : FileMap) (edit : CheckableWorkspaceEdit) :
     IO Baseline := do
-  let dependencies := edit.editDependencies
+  let (current, others) := edit.editDependencies.partition fun uri _ =>
+    uri.toFileName == currentFileName
+  let currentRegions := current.foldl (init := #[]) fun all _ regions => all ++ regions
   return {
-    currentFile := .ofText currentUri (dependencies[currentUri.normalize]?.getD #[]) currentText
-    disk := ← DiskRecord.record (dependencies.erase currentUri.normalize) }
+    currentFile := .ofText currentFileName currentRegions currentText
+    disk := ← DiskRecord.record others }
 
-/-- How what the edit depends on has changed since `b` was recorded, given that the current file's
-text is now `currentText`. -/
-def changes (b : Baseline) (currentText : FileMap) : IO (Array DependencyChange) :=
-  return (b.currentFile.change? currentText).toArray ++ (← b.disk.changes)
+-- How what the edit depends on has changed by now, in `doc`, the current file, and on disk.
+-- Throws unless `doc` is the file which `b` was recorded in.
+def changes (b : Baseline) (doc : DocumentMeta) : IO (Array DependencyChange) := do
+  unless doc.uri.toFileName == b.currentFile.fileName do
+    throw <| .userError s!"The baseline of an edit was recorded in \
+      {b.currentFile.fileName}, not in {doc.uri.toFileName}."
+  return (b.currentFile.change? doc).toArray ++ (← b.disk.changes)
 
 end Baseline
 
@@ -534,7 +537,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc.text)
+  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc)
   let possiblyUnsavedFiles := possiblyUnsavedFiles doc edit
   return .concerns { isAlreadyApplied, dependencyChanges, possiblyUnsavedFiles }
 
