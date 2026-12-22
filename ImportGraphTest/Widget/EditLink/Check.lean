@@ -97,10 +97,10 @@ and logs whether it is refused, and otherwise what the user would be asked to co
 `confirmCfg` selects. -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ())
-    (status : AppliedStatus := .notApplied) (confirmCfg : ConfirmConfig := {}) :
+    (prior? : Option PriorApplication := none) (confirmCfg : ConfirmConfig := {}) :
     CommandElabM Unit := withScratchDir fun dir => do
   change dir
-  logInfo <| match ← precheck vscodeCaps (edit dir) status with
+  logInfo <| match ← precheck vscodeCaps (edit dir) prior? with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
@@ -118,16 +118,17 @@ meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 
 -- An edit applied before needs confirmation to be applied again.
 /-- info: asks: This edit has already been applied. -/
-#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
 
 /-- info: nothing to ask -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
     (confirmCfg := { ifAlreadyApplied := false })
 
 -- The server is not told whether the editor applied an edit chosen as a code action.
 /-- info: asks: This edit has already been requested as a code action. -/
-#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt") (status := .requestedAsCodeAction)
+#guard_msgs in run_cmd
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .requestedAsCodeAction)
 
 -- Nothing lets an edit overwrite a file.
 /-- info: files already exist: `new.txt` already exists. -/

@@ -206,26 +206,24 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if singular then "s" else ""}."
 
-/-- The persistent status of an edit which records whether/how the edit was applied: `.notApplied`,
-`.applied`, or `.requestedAsCodeAction`. In the last case, we can't tell if it was successfully
-applied or not.
+/-- How an edit was applied before: `.applied` or `.requestedAsCodeAction`. In the latter case, we
+can't tell if it was successfully applied or not.
 
-Note that this status may be stored in an rpc ref, so it persists until re-elaborating the command
-and can inform future states of an edit widget after clicking. -/
-inductive AppliedStatus where
-  | notApplied
+Note that this may be stored in an rpc ref (as an `Option`, `none` if the edit has not been applied
+yet), so it persists until re-elaborating the command and can inform future states of an edit widget
+after clicking. -/
+inductive PriorApplication where
   | applied
     /-- The edit was requested by the user as a code action (and we don't know if it succeeded). -/
   | requestedAsCodeAction
 deriving Inhabited, BEq, Repr
 
-def AppliedStatus.concernMessage? : AppliedStatus → Option String
-  | .notApplied => none
+def PriorApplication.concernMessage : PriorApplication → String
   | .applied => "This edit has already been applied."
   | .requestedAsCodeAction => "This edit has already been requested as a code action."
 
 structure Concerns where
-  appliedStatus : AppliedStatus := .notApplied
+  priorApplication? : Option PriorApplication := none
 deriving Inhabited, BEq, Repr
 
 /-- When to interactively confirm within a widget by creating messages and buttons `[apply anyway]`
@@ -241,14 +239,14 @@ deriving Inhabited, BEq, Repr
 namespace Concerns
 
 def isEmpty (c : Concerns) : Bool :=
-  c.appliedStatus == .notApplied
+  c.priorApplication?.isNone
 
 /-- Only retain concerns of interest specified in `ConfirmConfig`, otherwise clearing the field. -/
 def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
-  appliedStatus := if cfg.ifAlreadyApplied then c.appliedStatus else .notApplied
+  priorApplication? := if cfg.ifAlreadyApplied then c.priorApplication? else none
 
 def message (c : Concerns) : String :=
-  c.appliedStatus.concernMessage?.getD ""
+  c.priorApplication?.elim "" (·.concernMessage)
 
 end Concerns
 
@@ -262,10 +260,10 @@ inductive Precheck where
 deriving Inhabited, BEq, Repr
 
 def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit)
-    (appliedStatus : AppliedStatus) : IO Precheck := do
+    (priorApplication? : Option PriorApplication) : IO Precheck := do
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  return .concerns { appliedStatus }
+  return .concerns { priorApplication? }
 
 end ImportGraph.Widget

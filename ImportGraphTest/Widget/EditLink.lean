@@ -125,14 +125,14 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
-/-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and with which
+/-- A link to `edit` from `doc`, whose edit was applied before as `prior?` says, and with which
 `progress` is under way. -/
-meta def linkTo (edit : WorkspaceEdit) (status : AppliedStatus := .notApplied)
+meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData := do
-  let applied ← IO.mkRef status
+  let priorApplication ← IO.mkRef prior?
   let progress ← IO.mkRef progress
   return { edit, editorLabel? := none, reveal := .none, notAppliedHint := "", confirmCfg := {},
-           applied, progress }
+           priorApplication, progress }
 
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
@@ -167,7 +167,7 @@ info: {"documentChanges":
    "description": "This edit has already been applied."}}}
 -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (status := .applied))
+  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (prior? := some .applied))
 
 -- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/
