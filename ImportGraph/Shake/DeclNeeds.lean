@@ -18,6 +18,10 @@ import ImportGraph.Lean.Syntax
 
 import all Lean.Compiler.LCNF.Visibility -- for `collectUsedDecls`
 
+-- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
+set_option genInjectivity false
+set_option genSizeOfSpec false
+
 /-!
 # Declaration needs
 
@@ -253,6 +257,10 @@ def toPhasedNeeds (needs : ImportNeeds) : Needs := { needs with
   | .pubPhaseless => needs.pubPhaseless
   | .privPhaseless => needs.privPhaseless
   | .privOfPrivPhaseless => needs.privOfPrivPhaseless
+  -- `isExported` and `isAll` are never both set; treat such a kind as `isAll`.
+  | { meta? := some false, .. } => needs.privOfPrivRuntime
+  | { meta? := some true, .. } => needs.metaPrivOfPriv
+  | { meta? := none, .. } => needs.privOfPrivPhaseless
 
 @[inline, expose] def has (needs : ImportNeeds) (k : ImportNeedsKind) (i : ModuleIdx) :
     Bool :=
@@ -270,6 +278,10 @@ def toPhasedNeeds (needs : ImportNeeds) : Needs := { needs with
   | .pubPhaseless => { needs with pubPhaseless := s }
   | .privPhaseless => { needs with privPhaseless := s }
   | .privOfPrivPhaseless => { needs with privOfPrivPhaseless := s }
+  -- `isExported` and `isAll` are never both set; treat such a kind as `isAll`.
+  | { meta? := some false, .. } => { needs with privOfPrivRuntime := s }
+  | { meta? := some true, .. } => { needs with metaPrivOfPriv := s }
+  | { meta? := none, .. } => { needs with privOfPrivPhaseless := s }
 
 -- TODO: check if this successfully ekes out a little extra performance by having an explicit match
 @[specialize] def modify (needs : ImportNeeds) (k : ImportNeedsKind) (f : Bitset → Bitset) :
@@ -284,6 +296,10 @@ def toPhasedNeeds (needs : ImportNeeds) : Needs := { needs with
   | .pubPhaseless => { needs with pubPhaseless := f needs.pubPhaseless }
   | .privPhaseless => { needs with privPhaseless := f needs.privPhaseless }
   | .privOfPrivPhaseless => { needs with privOfPrivPhaseless := f needs.privOfPrivPhaseless }
+  -- `isExported` and `isAll` are never both set; treat such a kind as `isAll`.
+  | { meta? := some false, .. } => { needs with privOfPrivRuntime := f needs.privOfPrivRuntime }
+  | { meta? := some true, .. } => { needs with metaPrivOfPriv := f needs.metaPrivOfPriv }
+  | { meta? := none, .. } => { needs with privOfPrivPhaseless := f needs.privOfPrivPhaseless }
 
 def union (needs : ImportNeeds) (k : ImportNeedsKind) (s : Bitset) : ImportNeeds :=
   needs.modify k (· ∪ s)
@@ -533,11 +549,8 @@ structure Stance where
   `Option Bool`.) -/
   isPublic : Bool
   /-- Whether the declaration is exposed. `none` if the notion of exposure does not apply (e.g. a
-  theorem). -/
+  theorem). Only public declarations can be exposed. -/
   isExposed : Option Bool
-  /-- Only public declarations can be exposed. -/
-  isPublic_if_isExposed : (isExposed != some true) || isPublic := by
-    grind [Stance.isPublic, Stance.isExposed]
   /-- Whether the declaration is meta, i.e. has exported IR. `none` if there is no IR to be
   exported. If `some false`, the declaration has runtime IR. -/
   isMeta : Option Bool
@@ -551,7 +564,7 @@ structure Stance where
   isExact := true
 
 /-- Whether a `Stance` is not `isPublic`. -/
-@[expose, macro_inline, grind] public def Stance.isPrivate (s : Stance) := !s.isPublic
+@[expose, macro_inline] public def Stance.isPrivate (s : Stance) := !s.isPublic
 
 def Stance.toString : Stance → String
   | { isPublic, isExposed, isMeta, isExact, .. } =>
@@ -687,7 +700,7 @@ def findStanceOfNonImported? (decl : Name) : CoreM (Option Stance) :=
   let isMeta :=
     if ← pure !(isNoncomputable env decl) <&&> Compiler.LCNF.shouldGenerateCode decl then
       some (isMarkedMeta env decl) else none
-  return some { isPublic, isExposed, isMeta, isPublic_if_isExposed := by grind [Option] }
+  return some { isPublic, isExposed, isMeta }
 
 open Compiler in
 /-- Like `shouldGenerateCode`, but for imported constants. -/
@@ -736,7 +749,7 @@ def findLowerBoundStanceOfImported? (decl : Name) : CoreM (Option Stance) :=
     -- This is redundant given the outer `withExporting`, but for readability.
     let isExposed := (env.setExporting false).find? decl |>.any (·.hasValue)
     return some {
-      isPublic, isExposed, isMeta, isPublic_if_isExposed := by grind [Option]
+      isPublic, isExposed, isMeta
       isExact := true }
   else
     -- We demand a public name to be considered public.
@@ -750,7 +763,7 @@ def findLowerBoundStanceOfImported? (decl : Name) : CoreM (Option Stance) :=
     let isExposable := kind?.isEqSome .defn || kind?.isEqSome .opaque
     let isExposed := if isExposable then ci? else none
     return some {
-      isPublic, isExposed, isMeta, isPublic_if_isExposed := by grind [Option]
+      isPublic, isExposed, isMeta
       isExact := false }
 
 /-- The `ImportNeedsKind` implied by a downstream constant with stance `downstreamStance` demanding

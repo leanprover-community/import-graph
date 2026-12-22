@@ -7,6 +7,10 @@ module
 
 public meta import Lean.Widget.UserWidget
 
+-- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
+set_option genInjectivity false
+set_option genSizeOfSpec false
+
 /-!
 # Collapsible `MessageData` widget
 

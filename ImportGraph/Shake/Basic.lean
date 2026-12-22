@@ -7,6 +7,10 @@ module
 
 public import ImportGraph.Shake.Core
 
+-- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
+set_option genInjectivity false
+set_option genSizeOfSpec false
+
 /-!
 ## Utilities for Shake types
 
@@ -368,10 +372,6 @@ also `Needs.coveredBy` for testing against an import hierarchy. -/
   n.privOfPriv.le m.privOfPriv &&
   n.metaPrivOfPriv.le m.metaPrivOfPriv
 
-theorem directLe_eq_allWithKind_le :
-    directLe = fun n m => n.allWithKind fun k nb => nb.le <| m.get k := by
-  ext; simp [directLe, allWithKind, applyAt, NeedsKind.all, get, Bool.and_assoc]
-
 /-! ## Representations -/
 
 /-- A braille cell depicting the set of `NeedsKind`s of `n` at index `i`. The left column holds
@@ -429,8 +429,8 @@ instance : ToString NeedsKind where
     | .metaPub  => "public meta"
     | .priv     => "private"
     | .metaPriv => "private meta"
-    | .privOfPriv     => "all"
-    | .metaPrivOfPriv => "meta all"
+    | { isMeta := false, .. } => "all"
+    | { isMeta := true, .. } => "meta all"
 
 /-- The prefix to the import command corresponding to the import. If `clarifyPriv` is `true`,
 (default `false`), we include "`private`" in front of private imports. This is useful in display
@@ -440,18 +440,18 @@ def toImportString (clarifyPriv := false) : NeedsKind → String
   | .metaPub  => "public meta import"
   | .priv     => s!"{if clarifyPriv then "private " else ""}import"
   | .metaPriv => s!"{if clarifyPriv then "private " else ""}meta import"
-  | .privOfPriv     => "import all"
-  | .metaPrivOfPriv => "meta import all"
+  | { isMeta := false, .. } => "import all"
+  | { isMeta := true, .. } => "meta import all"
 
 /-- The `NeedsKind`s which land (directly) in the private scope. -/
-@[inline, expose, grind] def toPrivate   : Array NeedsKind :=
+@[inline, expose] def toPrivate   : Array NeedsKind :=
   #[.priv, .privOfPriv, .metaPriv, .metaPrivOfPriv]
 /-- The `NeedsKind`s which land (directly) in the public scope. -/
-@[inline, expose, grind] def toPublic    : Array NeedsKind := #[.pub, .metaPub]
+@[inline, expose] def toPublic    : Array NeedsKind := #[.pub, .metaPub]
 /-- The `NeedsKind`s which (directly) demand the private scope. -/
-@[inline, expose, grind] def fromPrivate : Array NeedsKind := #[.privOfPriv, .metaPrivOfPriv]
+@[inline, expose] def fromPrivate : Array NeedsKind := #[.privOfPriv, .metaPrivOfPriv]
 /-- The `NeedsKind`s which (directly) demand the public scope. -/
-@[inline, expose, grind] def fromPublic  : Array NeedsKind := #[.priv, .pub, .metaPriv, .metaPub]
+@[inline, expose] def fromPublic  : Array NeedsKind := #[.priv, .pub, .metaPriv, .metaPub]
 
 /-- The `NeedsKind`s which land (directly) in the given scope. -/
 @[inline, expose] def to (vis : Environment.Visibility) : Array NeedsKind :=
@@ -466,22 +466,22 @@ def toImportString (clarifyPriv := false) : NeedsKind → String
 
 /-- The `NeedsKind`s which land in the private scope after taking into account `public` ⊆ `private`
 on both ends. This is simply `NeedsKind.all`, but can help record why we're using it. -/
-@[inline, expose, grind] def toPrivateTrans   : Array NeedsKind := NeedsKind.all
+@[inline, expose] def toPrivateTrans   : Array NeedsKind := NeedsKind.all
 /-- The `NeedsKind`s which land in the public scope after taking into account `public` ⊆ `private`
 on both ends. This is simply `toPublic`, but can help record why we're using it. -/
-@[inline, expose, grind] def toPublicTrans    : Array NeedsKind := toPublic
+@[inline, expose] def toPublicTrans    : Array NeedsKind := toPublic
 /-- The `NeedsKind`s which demand the private scope after taking into account `public` ⊆ `private`
 on both ends. -/
-@[inline, expose, grind] def fromPrivateTrans : Array NeedsKind := fromPrivate
+@[inline, expose] def fromPrivateTrans : Array NeedsKind := fromPrivate
 /-- The `NeedsKind`s which demand the public scope after taking into account `public` ⊆ `private`
 on both ends. This is simply `NeedsKind.all`, but can help record why we're using it. -/
-@[inline, expose, grind] def fromPublicTrans  : Array NeedsKind := NeedsKind.all
+@[inline, expose] def fromPublicTrans  : Array NeedsKind := NeedsKind.all
 
 /-- The scope (directly) demanded by the `NeedsKind`. -/
-@[inline, simp, expose] def source (k : NeedsKind) : Environment.Visibility :=
+@[inline, expose] def source (k : NeedsKind) : Environment.Visibility :=
   if k.isAll then .private else .public
 /-- The scope targeted by the `NeedsKind`. -/
-@[inline, simp, expose] def target (k : NeedsKind) : Environment.Visibility :=
+@[inline, expose] def target (k : NeedsKind) : Environment.Visibility :=
   if k.isExported then .public else .private
 
 /-- Whether `k` places the `src` in the `tgt` visibility, after taking into account `public` ⊆
@@ -515,24 +515,16 @@ def andThen (k₁ k₂ : NeedsKind) (connectable : k₁.target = k₂.source := 
   isMeta := k₁.isMeta || k₂.isMeta
   isExported := k₂.isExported
   isAll := k₁.isAll && k₂.isAll
-  not_isExported_and_isAll := by grind [k₂.not_isExported_and_isAll]
 
-@[simp, grind =] theorem target_andThen_eq_right_target (k₁ k₂ : NeedsKind)
-    (connectable : k₁.target = k₂.source) : (andThen k₁ k₂).target = k₂.target := by
-  grind [target, andThen]
 
-@[simp, grind =] theorem source_andThen_eq_left_source (k₁ k₂ : NeedsKind)
-    (connectable : k₁.target = k₂.source) : (andThen k₁ k₂).source = k₁.source := by
-  simp only [target, source] at connectable
-  grind only [source, andThen, k₁.not_isExported_and_isAll]
-
-@[simp] theorem andThen_assoc (k₁ k₂ k₃: NeedsKind)
-    (connectable₁₂ : k₁.target = k₂.source) (connectable₂₃ : k₂.target = k₃.source) :
-    (k₁.andThen k₂).andThen k₃ = k₁.andThen (k₂.andThen k₃) := by
-  grind only [andThen, k₁.not_isExported_and_isAll]
+/-- Decide equality of `Environment.Visibility`s. This is written by hand rather than derived so
+that no proofs are exported. -/
+def _root_.Lean.Environment.Visibility.decEq : (a b : Environment.Visibility) → Decidable (a = b)
+  | .public, .public | .private, .private => isTrue rfl
+  | .public, .private | .private, .public => isFalse nofun
 
 -- The following is necessary for `if h : k₁.target = k₂.source then ...`.
-deriving instance DecidableEq for Environment.Visibility
+instance : DecidableEq Environment.Visibility := Environment.Visibility.decEq
 
 /-- The `NeedsKind` that represents a connection from `src` to `tgt`, with `tgt` the importing
 file. E.g., `connecting? .public .private` is the `NeedsKind` that imports a public scope into a

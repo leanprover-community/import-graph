@@ -20,8 +20,10 @@ import ImportGraphTest.MinImports.ToolNormalize
 import ImportGraphTest.MinImports.ToolUse
 import ImportGraphTest.MinImports.UseSyntax
 import ImportGraphTest.NormImports
+import ImportGraphTest.PublicProofs
 import ImportGraphTest.NoLakeAxioms
 import ImportGraphTest.Shake.Algebra
+import ImportGraphTest.Shake.Basic
 import ImportGraphTest.Shake.Workspace
 import ImportGraphTest.TableMessage
 import ImportGraphTest.ToTarget

@@ -10,6 +10,10 @@ public import ImportGraph.Shake.Basic
 public import ImportGraph.WorkspaceModel.Base
 public import Lean.Message -- only for `ToMessageData` on `WorkspaceModel.Error`
 
+-- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
+set_option genInjectivity false
+set_option genSizeOfSpec false
+
 /-!
 # A model of the Lake workspace
 

@@ -8,6 +8,10 @@ module
 public import ImportGraph.Shake.Basic
 import Std.Data.HashMap.AdditionalOperations
 
+-- Keep generated proofs out of the exported environment; see `ImportGraphTest.PublicProofs`.
+set_option genInjectivity false
+set_option genSizeOfSpec false
+
 /-!
 # Algebra of an import hierarchy
 
@@ -75,15 +79,14 @@ def Needs.addAndThen (impTransDeps : Needs) (kImp : NeedsKind)
   let mut composed := base
   -- `{ j [k⟩[kImp⟩ · | j, k s.t. (j [k⟩ ·) ∈ impTransDeps ∧ k.target = kImp.source }`
   if _ : kImp.isAll then
-    for h : k in NeedsKind.toPrivate do
-      composed := composed.union
-        (k.andThen kImp (by simp; grind))
-        (impTransDeps.get k)
+    for k in NeedsKind.toPrivate do
+      -- Always true; checked rather than proved so that no proofs about `NeedsKind` are exported.
+      if h : k.target = kImp.source then
+        composed := composed.union (k.andThen kImp h) (impTransDeps.get k)
   else
-    for h : k in NeedsKind.toPublic do
-      composed := composed.union
-        (k.andThen kImp (by simp; grind))
-        (impTransDeps.get k)
+    for k in NeedsKind.toPublic do
+      if h : k.target = kImp.source then
+        composed := composed.union (k.andThen kImp h) (impTransDeps.get k)
   return composed
 
 @[inline] def Needs.andThen (impTransDeps : Needs) (kImp : NeedsKind) : Needs :=
