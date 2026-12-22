@@ -57,6 +57,15 @@ meta def showRun (d : Deferred String) : IO String := do
   showRun (← withOptions (maxRecDepth.set · 7) <| Deferred.ofCoreM do
     return toString (maxRecDepth.get (← getOptions)))
 
+-- A run can be given the text its file has by then.
+/-- info: ("ok: before", "ok: after") -/
+#guard_msgs in #eval show CoreM _ from do
+  let d ← withReader ({ · with fileMap := .ofString "before" }) <|
+    Deferred.ofCoreM do return (← getFileMap).source
+  let cancelTk ← IO.CancelToken.new
+  let display (r : Except String String) := match r with | .ok s => s!"ok: {s}" | .error e => e
+  return (display (← d.run cancelTk), display (← d.run cancelTk (some (.ofString "after"))))
+
 -- Setting the cancel token interrupts the computation wherever it checks for interruption.
 /-- info: (false, true) -/
 #guard_msgs in #eval show CoreM _ from do

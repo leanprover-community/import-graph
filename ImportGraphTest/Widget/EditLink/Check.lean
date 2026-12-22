@@ -588,28 +588,3 @@ info: asks: This edit has already been applied. `old.txt` has changed in line 1 
 /-- info: #[1, 3, 2] -/
 #guard_msgs in #eval #[DependencyChangeKind.created, .deleted, .changed .empty].map
   (toJson ·.toFileChangeType)
-
-/-! ## Edits computed when the link is clicked -/
-
-/-- In a scratch directory `dir` (see `withScratchDir`), prechecks `edit dir`, computed only when
-the link is clicked against the current document as it was with text `before`, when it now has text
-`after`, and logs what the user would be asked about. -/
-meta def precheckDocument (edit : System.FilePath → WorkspaceEdit) (before after : String) :
-    CommandElabM Unit := withScratchDir fun dir => do
-  let found ← precheck vscodeCaps (docWith after dir) (edit dir)
-    (some { currentFileMap := FileMap.ofString before }) (isAlreadyApplied := .notApplied)
-  logInfo <| match found with
-    | .unsupported reason => s!"unsupported: {reason}"
-    | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
-    | .concerns found => if found.isEmpty then "nothing to ask" else s!"asks: {found.message}"
-
--- An edit which does not touch the current document does not depend on it.
-/-- info: nothing to ask -/
-#guard_msgs in run_cmd precheckDocument (createIn "new.txt") "a\n" "b\n"
-
--- An edit replacing its first line depends only on that line.
-/-- info: nothing to ask -/
-#guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "a\nchanged\n"
-
-/-- info: asks: `Doc.lean` has changed in line 1 since this link was made. -/
-#guard_msgs in run_cmd precheckDocument (replaceFirstLine "Doc.lean") "a\nb\n" "changed\nb\n"

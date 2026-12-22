@@ -27,15 +27,17 @@ namespace ImportGraph
 structure Deferred (α : Type) where
   /-- Runs the computation, returning its result or why it failed. It is interrupted (and fails)
   once `cancelTk` is set, wherever it checks for interruption (e.g. `Core.checkSystem`, which most
-  of Lean's metaprograms call regularly). -/
-  run (cancelTk : IO.CancelToken) : IO (Except String α)
+  of Lean's metaprograms call regularly). If `fileMap?` is given, the computation sees it as the
+  text of its file (`getFileMap`), rather than the text when it was captured: e.g. the document's
+  text as it is when a widget is clicked. -/
+  run (cancelTk : IO.CancelToken) (fileMap? : Option FileMap := none) : IO (Except String α)
 
 /-- The computation `x`, to be run later in the context in which `ofCoreM` itself is run: with the
-same environment, options and file map, for instance. Only its result is kept: messages, traces and
-info trees which it produces are discarded.
+same environment, options and file map (unless a run is given another), for instance. Only its
+result is kept: messages, traces and info trees which it produces are discarded.
 
 This is `Core.wrapAsync`, which gives `x` its own name generators, so that the names it generates do
-not clash with those generated after `ofCoreM`, and discards its final state. It differs in three
+not clash with those generated after `ofCoreM`, and discards its final state. It differs in four
 ways, each marked below, since the computation is run later, perhaps several times, rather than at
 once in another thread:
 
@@ -44,7 +46,8 @@ once in another thread:
 * A run's heartbeats are counted from its start, rather than from the start of the elaboration it
   was captured in.
 * The messages, traces, info trees and other output which elaboration has collected before
-  `ofCoreM` are not captured, since they would be kept alive for as long as the computation is. -/
+  `ofCoreM` are not captured, since they would be kept alive for as long as the computation is.
+* A run can be given the text its file has by then, as its file map. -/
 def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
   -- Third difference: `wrapAsync` captures the current state, so clear the output collected so
   -- far for the capture, and restore it afterwards, keeping the name generators `wrapAsync`
@@ -53,14 +56,16 @@ def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
   modify fun st => { st with
     traceState := {}, cache := {}, messages := {}, infoState := { enabled := false }
     snapshotTasks := #[] }
-  let run ← Core.wrapAsync (cancelTk? := none) fun (cancelTk : IO.CancelToken) =>
-    -- First difference: the cancel token of each run.
-    withReader ({ · with cancelTk? := some cancelTk }) <|
+  let run ← Core.wrapAsync (cancelTk? := none)
+      fun ((cancelTk, fileMap?) : IO.CancelToken × Option FileMap) =>
+    -- First and fourth differences: the cancel token and the file map of each run.
+    withReader (fun ctx => { ctx with cancelTk? := some cancelTk
+                                      fileMap := fileMap?.getD ctx.fileMap }) <|
     -- Second difference: `wrapAsync` counts the heartbeats elaboration has used; start afresh.
     withCurrHeartbeats x
   modify fun st => { saved with ngen := st.ngen, auxDeclNGen := st.auxDeclNGen }
-  return { run := fun cancelTk => do
-    match ← (run cancelTk).toBaseIO with
+  return { run := fun cancelTk fileMap? => do
+    match ← (run (cancelTk, fileMap?)).toBaseIO with
     | .ok a => return .ok a
     | .error e => return .error (← e.toMessageData.toString) }
 

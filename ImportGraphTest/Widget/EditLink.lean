@@ -93,14 +93,13 @@ info: [{"uri": "file:///d/c.txt",
 and with which `progress` is under way. -/
 meta def linkFrom (source : EditSource) (status : AppliedStatus := .notApplied)
     (progress : EditProgress := .idle) : IO EditLinkData := do
-  let baseline : Baseline ← match source with
-    | .eager edit => Baseline.record doc.text edit
-    | .lazy _ (some edit) => Baseline.record doc.text edit
-    | .lazy _ none => pure { currentFileMap := doc.text }
+  let baseline? ← match source with
+    | .eager edit | .lazy _ (some edit) => some <$> Baseline.record doc.uri doc.text edit
+    | .lazy _ none => pure none
   let applied ← IO.mkRef status
   let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
-  return { source, editorLabel? := none, reveal := .none, baseline? := some baseline,
+  return { source, editorLabel? := none, reveal := .none, baseline?,
            notAppliedHint := "", confirmCfg := {}, cancellation, applied, progress }
 
 /-- A link to `edit` from `doc`, whose edit has been applied as `status` says, and with which
@@ -172,18 +171,21 @@ info: {"documentChanges":
 -/
 #guard_msgs in run_cmd do
   let edit : WorkspaceEdit := .insertTextAt doc.uri ⟨0, 0⟩ "x"
-  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.ok edit) } none))
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ _ => pure (.ok edit) } none))
 
 /-- info: Could not compute the edit: boom -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkFrom (.lazy { run := fun _ => pure (.error "boom") } none))
+  logCodeActionEdit (← linkFrom (.lazy { run := fun _ _ => pure (.error "boom") } none))
 
 /-- A lazy link from `doc` whose edit, computed when the link was made, inserts `made` within its
-first line, and which, computed again, inserts `again` there. -/
+first line, and which, computed again, inserts `again from ` and the text it is computed from (with
+its line breaks removed) there. -/
 meta def precomputedLink : IO EditLinkData :=
   let insert (text : String) : CheckableWorkspaceEdit :=
     WorkspaceEdit.insertTextAt doc.uri ⟨0, 1⟩ text
-  linkFrom (.lazy { run := fun _ => pure (.ok (insert "again")) } (some (insert "made")))
+  let again (fileMap? : Option FileMap) :=
+    insert s!"again from {(fileMap?.map (·.source.replace "\n" "")).getD "nothing"}"
+  linkFrom (.lazy { run := fun _ fileMap? => pure (.ok (again fileMap?)) } (some (insert "made")))
 
 /-- Logs the text which the code action edit of `link`, chosen from `fromDoc`, inserts. -/
 meta def logInserted (link : EditLinkData) (fromDoc : DocumentMeta := doc) :
@@ -196,8 +198,9 @@ meta def logInserted (link : EditLinkData) (fromDoc : DocumentMeta := doc) :
 /-- info: [made] -/
 #guard_msgs in run_cmd do logInserted (← precomputedLink)
 
--- Otherwise it is computed again: here, the first line of the current document has changed.
-/-- info: [again] -/
+-- Otherwise it is computed again, from the current document as it is now: here, its first line
+-- has changed.
+/-- info: [again from changed] -/
 #guard_msgs in run_cmd do
   logInserted (← precomputedLink) { doc with text := .ofString "changed\n" }
 

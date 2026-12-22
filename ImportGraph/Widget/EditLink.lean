@@ -89,10 +89,6 @@ def Precheck.stale : Precheck → Bool
   | .concerns found => !found.dependencyChanges.isEmpty
   | .unsupported _ => false
 
-/-- The baseline `b` for an edit computed when a link is clicked: only the current document's text
-can have changed since, since the edit is computed from the other files as they are then. -/
-def Baseline.forRecomputed (b : Baseline) : Baseline := { currentFileMap := b.currentFileMap }
-
 def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
     BaseIO (Option String) :=
   link.progress.modifyGet fun
@@ -168,17 +164,17 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     match link.source with
     | .eager edit => applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
     | .lazy lazy precomputed? =>
+      let doc := (← RequestM.readDoc).meta
       if let some edit := precomputed? then
-        let doc := (← RequestM.readDoc).meta
         let caps := (← read).initParams.capabilities
         unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
           return ← applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
-      let computed ← RequestM.asTask (lazy.run cancelTk : IO _)
+      -- The edit is computed from the files as they are now, the current document included, and
+      -- `applyChecked` attaches the document's version to it, so it needs no baseline.
+      let computed ← RequestM.asTask (lazy.run cancelTk (some doc.text) : IO _)
       RequestM.bindRequestTaskCheap computed fun result => unlessCancelled cancelTk do
         match result with
-        | .ok edit =>
-          let baseline? := link.baseline?.map (·.forRecomputed)
-          applyChecked link edit baseline? p.force p.confirmInEditor cancelTk
+        | .ok edit => applyChecked link edit none p.force p.confirmInEditor cancelTk
         | .error msg =>
           return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
@@ -242,8 +238,8 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     if let some edit := precomputed? then
       unless (← precheck caps doc edit link.baseline? (← link.applied.get)).stale do
         return ← check edit link.baseline?
-    match ← lazy.run (← IO.CancelToken.new) with
-    | .ok edit => check edit (link.baseline?.map (·.forRecomputed))
+    match ← lazy.run (← IO.CancelToken.new) (some doc.text) with
+    | .ok edit => check edit none
     | .error msg => return .error s!"Could not compute the edit: {msg}"
 where
   /-- Checks the edit `edit` of `link` against `baseline?`, as above. -/
@@ -609,12 +605,14 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
 in the context in which `EditLinkData.newLazy` is run (see `Deferred.ofCoreM`). If `mkEdit` throws,
 the edit is not applied, and the error is shown. While `mkEdit` runs, the link offers to cancel it.
 
-The edit is computed from the files as they are on disk when the link is clicked, and so needs no
-check that they are up to date. The current document is the exception: `mkEdit` sees it as it was
-when the link was made (e.g. through `getFileMap`). So if `confirmCfg.ifDependenciesChanged` is
-true (the default), the user is asked to confirm an edit to the current document if what the edit
-depends on in it has changed since then (see `Baseline`). Besides the edit, `mkEdit` can say what
-else it depends on there (see `CheckableWorkspaceEdit.extraDependencies`); a plain
+The edit is computed from the files as they are when the link is clicked, and so needs no check
+that they are up to date: other files as they are on disk, and the current document as the server
+has it, which `mkEdit` sees as its file map (`getFileMap`). Its environment, syntax and info trees
+are still those of when the link was made, but they agree with that text up to the end of the
+command: an edit before then elaborates the command again, and makes a new link. The edit's text
+edits to the current document carry the version of the document it was computed from, so that the
+editor refuses them if the document changes before they are applied. Besides the edit, `mkEdit`
+can say what else it depends on (see `CheckableWorkspaceEdit.extraDependencies`); a plain
 `Lsp.WorkspaceEdit` it returns is coerced.
 
 If `computeNow`, `mkEdit` is also run at once, and its edit is shown by the link (e.g. its codicon)
@@ -633,11 +631,9 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
         | none => IO.CancelToken.new
       pure (← lazy.run cancelTk).toOption
     else pure none
-  let baseline? : Option Baseline ← if confirmCfg.ifDependenciesChanged then
-      match precomputed? with
-      | some edit => some <$> Baseline.record (← getFileMap) edit
-      | none => pure <| some { currentFileMap := ← getFileMap }
-    else pure none
+  -- Recorded whatever `confirmCfg` says, since it also tells when to compute the edit again.
+  let baseline? ← precomputed?.mapM fun edit => do
+    Baseline.record (← getDocumentUri) (← getFileMap) edit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied
