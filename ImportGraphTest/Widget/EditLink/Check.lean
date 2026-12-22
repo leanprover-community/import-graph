@@ -143,10 +143,10 @@ meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
   setup dir
   let edit : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (FileMap.ofString before) edit
+  let baseline ← Baseline.record (docWith before dir).uri (FileMap.ofString before) edit
   change dir
   let doc := docWith after dir
-  let concerns : Concerns := { dependencyChanges := ← baseline.changes doc edit }
+  let concerns : Concerns := { dependencyChanges := ← baseline.changes doc.text }
   let concerns := if editorConfirms then concerns.notShownInPreview edit else concerns
   logInfo (repr (concerns.dependencyChanges.map (·.message)))
 
@@ -350,8 +350,9 @@ info: #[{ uri := "untitled:Untitled-1",
               #[{ start := { line := 0, character := 0 }, stop? := some { line := 1, character := 0 } }] }]
 -/
 #guard_msgs in run_cmd do
-  let changes ← ({ currentFileMap := FileMap.ofString "a\n" } : Baseline).changes
-    (docAt "untitled:Untitled-1" "b\n") (replaceFirstLineAt "untitled:Untitled-1")
+  let baseline ← Baseline.record "untitled:Untitled-1" (FileMap.ofString "a\n")
+    (replaceFirstLineAt "untitled:Untitled-1")
+  let changes ← baseline.changes (FileMap.ofString "b\n")
   logInfo (repr changes)
 
 /-! ## File regions -/
@@ -499,7 +500,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     CommandElabM Unit := withScratchDir fun dir => do
   let edit (dir : System.FilePath) : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (FileMap.ofString doc) (edit dir)
+  let baseline ← Baseline.record (docWith doc dir).uri (FileMap.ofString doc) (edit dir)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
     | .unsupported reason => s!"unsupported: {reason}"

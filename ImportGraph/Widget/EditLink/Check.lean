@@ -93,6 +93,16 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
+/-- The hashes of the text of each of `regions` in `text`. -/
+def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
+  regions.toVector.map fun region => hash (region.slice text)
+
+/-- Those of `regions` whose hashes differ between `before` and `after`. -/
+def changedRegions (regions : Array FileRegion) (before after : Vector UInt64 regions.size) :
+    Array FileRegion :=
+  (regions.toVector.zip (before.zip after)).toArray.filterMap
+    fun (region, before, after) => if before == after then none else some region
+
 /-- The parts of `r` outside `cut`: none, one or two regions, which do not overlap `cut`. -/
 def minus (r cut : FileRegion) : Array FileRegion := Id.run do
   -- Whether `p` comes before the stop `stop?`, which is the end of the file if `none`.
@@ -138,7 +148,7 @@ namespace FileStateOf
 
 /-- The state of the regions `regions` (given that the file exists). -/
 def ofText (text : FileMap) (regions : Array FileRegion) : FileStateOf regions :=
-  .present (regions.toVector.map fun region => hash (region.slice text))
+  .present (FileRegion.hashes regions text)
 
 /-- The current state of the regions `regions` in the file at `path` on disk. If the file is not
 found, the state is `.absent`. -/
@@ -282,8 +292,7 @@ def changes (s : DiskRecord) : IO (Array DependencyChange) :=
       | .absent, _ => .created
       | _, .absent => .deleted
       | .present before, .present after =>
-        .changed <| (r.regions.toVector.zip (before.zip after)).toArray.filterMap
-          fun (region, before, after) => if before == after then none else some region
+        .changed <| FileRegion.changedRegions r.regions before after
     return some { uri := r.uri, kind }
 
 /-- The files of `record` which exist on disk, but have not received text since `record` was
@@ -355,31 +364,56 @@ def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     | .delete d => dependences.addDependence d.uri #[.whole]
     | .edit _ | .create _ => dependences
 
+/-- Regions of interest in the current file, and the hashes of their text in the server's copy of
+it at some given moment. Unlike a `FileRecord`, it is not read from disk, and the file need not have
+a path. -/
+structure CurrentFileRecord where
+  /-- The URI of the current file. -/
+  uri : Lsp.DocumentUri
+  /-- The regions of interest in the current file. -/
+  regions : Array FileRegion
+  /-- The hashes of the text of `regions`, in corresponding order. -/
+  hashes : Vector UInt64 regions.size
+deriving Inhabited, Repr
+
+namespace CurrentFileRecord
+
+/-- The record of `regions` of the current file at `uri`, whose text is `text`. -/
+def ofText (uri : Lsp.DocumentUri) (regions : Array FileRegion) (text : FileMap) :
+    CurrentFileRecord :=
+  { uri, regions, hashes := FileRegion.hashes regions text }
+
+/-- How the regions of `r` have changed, if at all, given that the current file's text is now
+`text`. -/
+def change? (r : CurrentFileRecord) (text : FileMap) : Option DependencyChange :=
+  let changed := FileRegion.changedRegions r.regions r.hashes (FileRegion.hashes r.regions text)
+  if changed.isEmpty then none else some { uri := r.uri, kind := .changed changed }
+
+end CurrentFileRecord
+
+/-- What an edit depends on, recorded when its link is made, to be checked when it is applied. -/
 structure Baseline where
-  /-- We store the current `FileMap` since, unlike for other files, whose editor text we cannot
-  access, we know the most recent `FileMap` (at least up to the widget). We may want to make this
-  more precise/uniform in the future. -/
-  currentFileMap : FileMap
+  /-- What the edit depends on in the current file, read from the server's copy of its text. -/
+  currentFile : CurrentFileRecord
+  /-- What the edit depends on in other files, read from disk. -/
   disk : DiskRecord := {}
 deriving Inhabited
 
 namespace Baseline
 
-def record (currentFileMap : FileMap) (edit : CheckableWorkspaceEdit) : IO Baseline :=
+/-- The baseline of `edit`, made from the current file at `currentUri`, whose text is
+`currentText`. -/
+def record (currentUri : Lsp.DocumentUri) (currentText : FileMap) (edit : CheckableWorkspaceEdit) :
+    IO Baseline := do
+  let dependencies := edit.editDependencies
   return {
-    currentFileMap
-    disk := ← DiskRecord.record (edit.editDependencies) }
+    currentFile := .ofText currentUri (dependencies[currentUri.normalize]?.getD #[]) currentText
+    disk := ← DiskRecord.record (dependencies.erase currentUri.normalize) }
 
-def changes (b : Baseline) (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    IO (Array DependencyChange) := do
-  let documentChange? : Option DependencyChange := do
-    let dependence ← edit.editDependencies[doc.uri.normalize]?
-    let changed := dependence.filter fun region =>
-      region.slice b.currentFileMap != region.slice doc.text
-    guard !changed.isEmpty
-    return { uri := doc.uri, kind := .changed changed }
-  let others : DiskRecord := { records := b.disk.records.filter (!·.uri.normEq doc.uri) }
-  return documentChange?.toArray ++ (← others.changes)
+/-- How what the edit depends on has changed since `b` was recorded, given that the current file's
+text is now `currentText`. -/
+def changes (b : Baseline) (currentText : FileMap) : IO (Array DependencyChange) :=
+  return (b.currentFile.change? currentText).toArray ++ (← b.disk.changes)
 
 end Baseline
 
@@ -500,7 +534,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
   if let some reason := edit.unsupportedReason? caps then return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
-  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc edit)
+  let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc.text)
   let possiblyUnsavedFiles := possiblyUnsavedFiles doc edit
   return .concerns { isAlreadyApplied, dependencyChanges, possiblyUnsavedFiles }
 

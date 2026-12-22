@@ -27,6 +27,13 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
     .failed "r", .unsupported "r", .filesAlreadyExist "r", .unconfirmed "r", .cancelled]
   outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
 
+/-! ## The current document -/
+
+-- A document with a path is named by the `file://` URI of that path.
+/-- info: true -/
+#guard_msgs in #eval show CoreM Bool from do
+  return System.Uri.fileUriToPath? (← getDocumentUri) == some (← getFileName)
+
 /-! ## Displays, as the widget reads them -/
 
 /--
