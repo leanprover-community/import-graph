@@ -535,7 +535,7 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
     (confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false })
     fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
@@ -548,7 +548,7 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
     (editorConfirms := true) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- But not a file which the edit only relies on, so its unsaved changes are asked about.
@@ -562,7 +562,7 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 info: asks: This edit has already been applied. `old.txt` has changed in line 1 since this link was made.
 -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
     (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }) fun dir =>
       IO.FS.writeFile (dir / "old.txt") "new\n"
 
