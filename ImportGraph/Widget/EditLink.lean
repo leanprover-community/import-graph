@@ -66,6 +66,22 @@ deriving Inhabited, BEq, Repr, ToJson, FromJson
 def defaultNotAppliedHint : String :=
   "The editor did not apply the edit, and did not say why."
 
+-- What to report when the editor replied that it did not apply `edit`, sent from `doc`: the
+-- likeliest reason we can find, or else `hint`. `failureReason?` is the editor's own reason, if
+-- it gave one.
+def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+    (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
+  let existing ← alreadyExistingCreatedFiles edit
+  unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
+  if let some reason := failureReason? then return .notApplied reason
+  -- The user probably declined in the editor's preview, so there is nothing to explain.
+  if edit.needsConfirmation then return .notApplied "The edit was not applied."
+  -- These edits carry the document's version, so the editor refuses them if it has changed.
+  if edit.textEditedFiles.any (·.normEq doc.uri) then
+    return .notApplied
+      s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
+  return .notApplied hint
+
 structure ApplyEditParams where
   link : WithRpcRef EditLinkData
   force : Bool := false
@@ -90,7 +106,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     if p.confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
       { link.edit with toWorkspaceEdit := marked }
     else link.edit
-  match ← precheck caps doc edit link.baseline? (← link.applied.get) with
+  match ← edit.precheck caps doc link.baseline? (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
@@ -124,10 +140,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
         if result.applied then
           link.applied.set .applied
           return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
-        let existing ← alreadyExistingCreatedFiles edit
-        unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
-        let reason? := result.failureReason? <|> guessNotAppliedReason? doc edit
-        return .notApplied (reason?.getD link.notAppliedHint)
+        notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -174,7 +187,7 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : 
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
-  match ← precheck caps doc link.edit link.baseline? (← link.applied.get) with
+  match ← link.edit.precheck caps doc link.baseline? (← link.applied.get) with
   | .unsupported reason => return .error reason
   | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
   | .concerns found =>

@@ -531,12 +531,4 @@ def CheckableWorkspaceEdit.precheck (caps : Lsp.ClientCapabilities) (currentFile
   let possiblyUnsavedFiles := edit.possiblyUnsavedFiles currentFile.uri
   return .concerns { isAlreadyApplied, dependencyChanges, possiblyUnsavedFiles }
 
-/-- Guess why the edit -/
-def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
-    Option String :=
-  if edit.needsConfirmation then some "The edit was not applied."
-  else if edit.textEditedFiles.any (·.normEq doc.uri) then
-    some s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
-  else none
-
 end ImportGraph.Widget

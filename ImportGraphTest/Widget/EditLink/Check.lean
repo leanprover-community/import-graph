@@ -11,15 +11,7 @@ open CheckableWorkspaceEdit (possiblyUnsavedFiles)
 The tests which read or write files do so with `run_cmd`, in a temporary directory.
 -/
 
-/-! ## Guessing why an edit was not applied -/
-
-/-- The document with URI `uri` and text `text`, as the server sees it. -/
-meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
-  { (default : DocumentMeta) with uri, text := FileMap.ofString text }
-
-/-- A current document which none of the edits below touch, unless they say so. -/
-meta def elsewhere : DocumentMeta :=
-  docAt "file:///nonexistent/Elsewhere.lean"
+/-! ## Files on disk -/
 
 /-- info: `Check.lean` already exists. -/
 #guard_msgs in run_cmd do
@@ -27,27 +19,12 @@ meta def elsewhere : DocumentMeta :=
   let existing ← alreadyExistingCreatedFiles (.createFile (System.Uri.pathToUri path) "")
   logInfo (alreadyExistingFilesMessage existing)
 
-/-- info: some "The edit was not applied." -/
-#guard_msgs in #eval guessNotAppliedReason? elsewhere confirmedCreate
-
-/-- info: none -/
-#guard_msgs in #eval guessNotAppliedReason? elsewhere (.createFile "file:///nonexistent/a.txt" "")
-
--- An edit to the text of the current document which was not applied was out of date.
-/-- info: some "`Elsewhere.lean` changed in the editor while the edit was being applied." -/
-#guard_msgs in #eval
-  guessNotAppliedReason? elsewhere
-    (.insertTextAt "file:///nonexistent/Elsewhere.lean" ⟨0, 0⟩ "x")
-
--- A document without a `file://` URI is recognized by its URI.
-/-- info: some "`untitled:Untitled-1` changed in the editor while the edit was being applied." -/
-#guard_msgs in #eval
-  guessNotAppliedReason? (docAt "untitled:Untitled-1")
-    (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x")
-
 /-! ## Files whose unsaved changes cannot be seen
 
 One case for each case of `possiblyUnsavedFiles`'s documentation, in order. -/
+
+/-- The URI of a current document which none of the edits below touch. -/
+meta def elsewhere : DocumentUri := "file:///nonexistent/Elsewhere.lean"
 
 /-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
@@ -59,52 +36,52 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 -- Edits to text, or `extraDependencies` text, beyond the start.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "file:///a.txt" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 1)
 
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere.uri { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
 
 -- Insertions at the start, and `extraDependencies` only the start.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "file:///a.txt" 0)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere.uri { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
+  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere.uri
+  possiblyUnsavedFiles elsewhere
     (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
 
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
     insertLineAt "file:///a.txt" 1)
 
 -- Creating a file unless it exists, then editing it.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
 
 -- Renaming a file, then editing it under its new name.
 /-- info: #["file:///b.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   (({ documentChanges? := some #[
       .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
     insertLineAt "file:///b.txt" 1)
 
 -- Renaming or deleting a file without editing its text.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
       .delete { uri := "file:///c.txt" }] }
 
 -- A document without a `file://` URI.
 /-- info: #["untitled:Untitled-2"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "untitled:Untitled-2" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
 
 -- Never the current document, whatever URI names it.
 /-- info: #[] -/
@@ -114,10 +91,14 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 -- A file named by several URIs appears once.
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere.uri
+  possiblyUnsavedFiles elsewhere
     (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
+
+/-- The document with URI `uri` and text `text`, as the server sees it. -/
+meta def docAt (uri : DocumentUri) (text : String := "") : DocumentMeta :=
+  { (default : DocumentMeta) with uri, text := FileMap.ofString text }
 
 /-- Runs `k` in a new temporary directory with just a file `old.txt` in it, which is removed
 afterwards. -/
@@ -514,7 +495,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
   let baseline ← Baseline.record (docWith doc dir).uri (FileMap.ofString doc) (edit dir)
   change dir
-  logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
+  logInfo <| match ← (edit dir).precheck vscodeCaps (docWith doc dir) baseline status with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
