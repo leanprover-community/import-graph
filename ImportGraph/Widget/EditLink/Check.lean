@@ -7,6 +7,7 @@ module
 
 public import ImportGraph.Lean.Lsp.DocumentUri
 public import ImportGraph.Lean.Lsp.WorkspaceEdit
+public import Lean.Data.Lsp.Workspace
 public import Lean.Server.Utils
 
 import Lean.Elab.ErrorUtils
