@@ -259,6 +259,55 @@ info: {"uri": "file:///a.txt",
     .edit { textDocument := { uri := "file:///a.txt" }, edits := #[insertAt 2] }] }
   toJson edit.firstEditLocation?
 
+/-- A change which inserts `x` at the start of line `line` of `uri`. -/
+meta def insertLine (uri : DocumentUri) (line : Nat) : DocumentChange :=
+  .edit {
+    textDocument := { uri }
+    edits := #[{ range := ⟨⟨line, 0⟩, ⟨line, 0⟩⟩, newText := "x" }] }
+
+/-- The document and line of `firstEditLocation?` for the edit made of `changes`. -/
+meta def firstEditLine? (changes : Array DocumentChange) : Option (DocumentUri × Nat) :=
+  ({ documentChanges? := some changes } : WorkspaceEdit).firstEditLocation?.map fun loc =>
+    (loc.uri, loc.range.start.line)
+
+-- A renamed document is found under its new name, also when it is edited under that name.
+/-- info: some ("file:///b.txt", 5) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5,
+  .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }]
+
+/-- info: some ("file:///b.txt", 2) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5,
+  .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }, insertLine "file:///b.txt" 2]
+
+-- A document which is only renamed is located at its start.
+/-- info: some ("file:///b.txt", 0) -/
+#guard_msgs in #eval firstEditLine? #[
+  .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }, insertLine "file:///c.txt" 3]
+
+-- A document deleted afterwards is skipped.
+/-- info: some ("file:///c.txt", 1) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5,
+  .delete { uri := "file:///a.txt" }, insertLine "file:///c.txt" 1]
+
+-- Changes to other documents before the deletion count, as do later changes to the deleted one.
+/-- info: some ("file:///c.txt", 1) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5, insertLine "file:///c.txt" 1,
+  .delete { uri := "file:///a.txt" }, insertLine "file:///d.txt" 2]
+
+/-- info: some ("file:///a.txt", 2) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5, insertLine "file:///a.txt" 7,
+  .delete { uri := "file:///a.txt" }, insertLine "file:///a.txt" 2]
+
+-- A document overwritten afterwards is a new document, changed from its start, in its place.
+/-- info: some ("file:///a.txt", 0) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5,
+  .create { uri := "file:///a.txt", options? := some { overwrite := true } },
+  insertLine "file:///c.txt" 1]
+
+/-- info: some ("file:///a.txt", 0) -/
+#guard_msgs in #eval firstEditLine? #[insertLine "file:///a.txt" 5,
+  .rename { oldUri := "file:///b.txt", newUri := "file:///a.txt" }]
+
 -- Only the unversioned edits of the target get the version.
 /--
 info: {"documentChanges":
