@@ -490,7 +490,7 @@ selects, and, if `editorConfirms`, as the editor's preview of the edit does not 
 `Concerns.notShownInPreview`). -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
-    (status : AppliedStatus := .notApplied) (confirmCfg : ConfirmConfig := {})
+    (prior? : Option PriorApplication := none) (confirmCfg : ConfirmConfig := {})
     (editorConfirms := false)
     (extra : System.FilePath → Array (DocumentUri × FileRegion) := fun _ => #[]) :
     CommandElabM Unit := withScratchDir fun dir => do
@@ -498,7 +498,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
   let baseline ← Baseline.record (docWith doc dir).uri (FileMap.ofString doc) (edit dir)
   change dir
-  logInfo <| match ← (edit dir).precheck vscodeCaps (docWith doc dir) baseline status with
+  logInfo <| match ← (edit dir).precheck vscodeCaps (docWith doc dir) baseline prior? with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
@@ -535,7 +535,7 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
     (confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false })
     fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
@@ -548,7 +548,7 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
     (editorConfirms := true) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- But not a file which the edit only relies on, so its unsaved changes are asked about.
@@ -562,13 +562,13 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 info: asks: This edit has already been applied. `old.txt` has changed in line 1 since this link was made.
 -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (status := .applied)
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .applied)
     (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }) fun dir =>
       IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- The server is not told whether the editor applied an edit chosen as a code action.
 /-- info: asks: This edit has already been requested as a code action. -/
-#guard_msgs in run_cmd precheckAfter (insertInto "old.txt") (status := .requestedAsCodeAction)
+#guard_msgs in run_cmd precheckAfter (insertInto "old.txt") (prior? := some .requestedAsCodeAction)
 
 -- Nothing lets an edit overwrite a file.
 /-- info: files already exist: `new.txt` already exists. -/
