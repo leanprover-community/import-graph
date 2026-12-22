@@ -238,9 +238,9 @@ inductive EditLinkDisplay.Side where
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 inductive EditLinkDisplay.Content where
-  | text (s : String) (hasIcon := true)
+  | text (text : String) (hasIcon := true)
   | iconOnly
-deriving Inhabited, BEq, Repr
+deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 namespace EditLinkDisplay.Content
 
@@ -250,16 +250,6 @@ instance : Coe String EditLinkDisplay.Content where
 def text? : EditLinkDisplay.Content → Option String
   | .text s _ => s
   | .iconOnly => none
-
-instance : ToJson EditLinkDisplay.Content where
-  toJson
-    | .text s hasIcon => Json.mkObj [("text", s), ("hasIcon", hasIcon)]
-    | .iconOnly => "iconOnly"
-
-instance : FromJson EditLinkDisplay.Content where
-  fromJson? json := do
-    if json == "iconOnly" then return .iconOnly
-    return .text (← json.getObjValAs? String "text") (← json.getObjValAs? Bool "hasIcon")
 
 end EditLinkDisplay.Content
 
@@ -399,13 +389,13 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
   // Icon-only: the codicon is the content. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
   const { content, confirmInEditorIcon: confirmIcon } = display
-  const showIcon = content === 'iconOnly' || content.hasIcon || state.kind !== 'idle'
+  const showIcon = content === 'iconOnly' || content.text.hasIcon || state.kind !== 'idle'
   const contentPart = content === 'iconOnly'
     ? part(false, title, codicon(iconName), tone)
     : part(false, title, '', undefined,
         showIcon &&
           h('span', { className: codicon(iconName), style: { ...tone, ...gap('after', '0.4em') } }),
-        content.text)
+        content.text.text)
   const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon),
     gap(confirmIcon.side === 'before' ? 'after' : 'before', '0.2em'))
   const parts = !confirmIcon ? [contentPart]

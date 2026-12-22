@@ -253,20 +253,28 @@ def message (c : Concerns) : String :=
 
 end Concerns
 
+/-- The result of checking whether an edit can be sent and applied. If it can, returns `.concerns`,
+which can be processed according to a separate `ConfirmConfig` to determine whether they should be
+considered blocking or not. -/
 inductive Precheck where
+  /-- The edit cannot be sent because it is not supported by the client. -/
   | unsupported (reason : String)
   /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
   them), but they already exist (see `alreadyExistingCreatedFiles`). -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
-  /-- All potential concerns. Note that this may not be filtered. -/
+  /-- All potential concerns (which may be empty). Whether the edit can still be sent depends on
+  whether the concerns are deemed blocking; this information is given in `ConfirmConfig`.  -/
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
+/-- Check whether an edit can be sent. -/
 def precheck (caps : Lsp.ClientCapabilities) (edit : Lsp.WorkspaceEdit)
     (priorApplication? : Option PriorApplication) : IO Precheck := do
-  if let some reason := edit.unsupportedReason? caps then return .unsupported reason
+  if let some reason := edit.unsupportedReason? caps then
+    return .unsupported reason
   let existing ← alreadyExistingCreatedFiles edit
-  unless existing.isEmpty do return .filesAlreadyExist existing
+  unless existing.isEmpty do
+    return .filesAlreadyExist existing
   return .concerns { priorApplication? }
 
 end ImportGraph.Widget

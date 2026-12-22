@@ -73,9 +73,9 @@ info: ImportGraph.Widget.ApplyEditOutcome.filesAlreadyExist "`EditLink.lean` alr
 /-! ## Displays, as the widget reads them -/
 
 /--
-info: [{"content": {"text": "a", "hasIcon": true}},
+info: [{"content": {"text": {"text": "a", "hasIcon": true}}},
  {"content": "iconOnly"},
- {"content": {"text": "b", "hasIcon": false},
+ {"content": {"text": {"text": "b", "hasIcon": false}},
   "confirmInEditorIcon":
   {"side": "before",
    "icon": "surround-with",
