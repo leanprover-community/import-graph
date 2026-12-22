@@ -349,7 +349,7 @@ def _root_.ImportGraph.Lean.Lsp.WorkspaceEdit.textEditRegions (edit : Lsp.Worksp
     | _ => pure ()
   return regions
 
-private def textDependencies (edit : CheckableWorkspaceEdit) :
+private def CheckableWorkspaceEdit.textDependencies (edit : CheckableWorkspaceEdit) :
     NormalizedUriMap (Array FileRegion) :=
   let textEditRegions := edit.toWorkspaceEdit.textEditRegions
   -- The parts of an extra region which the edit's text edits change are already depended on, as
@@ -361,7 +361,7 @@ private def textDependencies (edit : CheckableWorkspaceEdit) :
 
 def CheckableWorkspaceEdit.editDependencies (edit : CheckableWorkspaceEdit)
     : NormalizedUriMap (Array FileRegion) :=
-  edit.allDocumentChanges.foldl (init := textDependencies edit) fun dependences change =>
+  edit.allDocumentChanges.foldl (init := edit.textDependencies) fun dependences change =>
     match change with
     | .rename r => dependences.addDependence r.oldUri #[.whole] |>.addDependence r.newUri #[.whole]
     | .delete d => dependences.addDependence d.uri #[.whole]
@@ -424,7 +424,7 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
 
 def CheckableWorkspaceEdit.possiblyUnsavedFiles (currentFileUri : Lsp.DocumentUri)
     (edit : CheckableWorkspaceEdit) : Array Lsp.DocumentUri :=
-  (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
+  edit.textDependencies.foldl (init := #[]) fun uris uri dependence =>
     if dependence.all (·.isEmpty) || uri.normEq currentFileUri then uris else uris.push uri
 
 /-- How an edit was applied before: `.appliedFromLink` or `.requestedAsCodeAction`. In the latter
