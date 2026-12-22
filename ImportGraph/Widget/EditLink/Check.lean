@@ -92,6 +92,10 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
   | some stop => (text.source.slice? (pos r.start) (pos stop)).getD "".toSlice
   | none => text.source.sliceFrom (pos r.start)
 
+-- The hash of each region's text in `text`.
+def hashes (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
+  regions.toVector.map fun region => hash (region.slice text)
+
 end FileRegion
 
 /-- The hashed state of a file. This is either `.absent` or `.present hashes`, where `hashes` holds
@@ -109,7 +113,7 @@ namespace FileStateOf
 
 /-- The state of the regions `regions` (given that the file exists). -/
 def ofText (text : FileMap) (regions : Array FileRegion) : FileStateOf regions :=
-  .present (regions.toVector.map fun region => hash (region.slice text))
+  .present (FileRegion.hashes regions text)
 
 /-- The current state of the regions `regions` in the file at `path` on disk. If the file is not
 found, the state is `.absent`. -/
