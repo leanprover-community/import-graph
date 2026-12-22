@@ -372,17 +372,21 @@ def _root_.ImportGraph.Lean.Lsp.DocumentUri.toFileName (uri : Lsp.DocumentUri) :
 -- What an edit depends on, recorded when its link is made: in the current file, from the server's
 -- text, and in other files, from disk.
 structure Baseline where
-  -- As the server names it (see `Lean.Lsp.DocumentUri.toFileName`).
+  /-- The result of `(← getFileName)` during elaboration. The current file may not have a path if
+  new & unsaved, but it does have a name given by the server. When using the current document's
+  URI, we should compare it after converting to a filename. See
+  `Lean.Lsp.DocumentUri.toFileName`. -/
   currentFileName : String
+  /-- The regions of the current file we depend on. -/
   currentRegions : Array FileRegion
-  -- In the server's text. (The current file always exists.)
+  /-- The hashes of the regions of the current file we depend on. Note that we can check these
+  against an up-to-date document in the server even if reusing the widget/elaboration results. -/
   currentHashes : Vector UInt64 currentRegions.size
   disk : DiskRecord := {}
 deriving Inhabited
 
 namespace Baseline
 
--- `currentFileName` and `currentText` are the current file's name (`getFileName`) and text.
 def record (currentFileName : String) (currentText : FileMap) (edit : CheckableWorkspaceEdit) :
     IO Baseline := do
   let (current, others) := edit.editDependencies.partition fun uri _ =>
@@ -419,10 +423,10 @@ def alreadyExistingFilesMessage (files : Array Lsp.DocumentUri) : String :=
   let names := (files.map (·.toDisplayString)).toList.toOxford
   s!"{names} already exist{if singular then "s" else ""}."
 
-def possiblyUnsavedFiles (doc : DocumentMeta) (edit : CheckableWorkspaceEdit) :
-    Array Lsp.DocumentUri :=
+def CheckableWorkspaceEdit.possiblyUnsavedFiles (currentFileUri : Lsp.DocumentUri)
+    (edit : CheckableWorkspaceEdit) : Array Lsp.DocumentUri :=
   (textDependencies edit).foldl (init := #[]) fun uris uri dependence =>
-    if dependence.all (·.isEmpty) || uri.normEq doc.uri then uris else uris.push uri
+    if dependence.all (·.isEmpty) || uri.normEq currentFileUri then uris else uris.push uri
 
 /-- The persistent status of an edit which records whether/how the edit was applied: `.notApplied`,
 `.applied`, or `.requestedAsCodeAction`. In the last case, we can't tell if it was successfully
@@ -479,7 +483,8 @@ def filter (c : Concerns) (cfg : ConfirmConfig) : Concerns where
   possiblyUnsavedFiles :=
     if cfg.ifDependsOnPossiblyUnsavedFiles then c.possiblyUnsavedFiles else #[]
 
-/-- Concerns -/
+/-- Concerns that would not appear in an editor preview confirmation, and therefore are eligible to
+be shown in an interactive widget message confirmation. -/
 def notShownInPreview (c : Concerns) (edit : CheckableWorkspaceEdit) : Concerns :=
   -- The editor's preview shows the regions which the edit's text edits change.
   let shown := edit.toWorkspaceEdit.textEditRegions
@@ -510,10 +515,10 @@ end Concerns
 
 inductive Precheck where
   | unsupported (reason : String)
-  /-- The edit cannot be sent, since it would create the files `files` without overwriting them,
-  and they already exist (see `alreadyExistingCreatedFiles`). No confirmation overrides this, but
-  removing the files does. -/
+  /-- The edit cannot be sent, since it would try to create the files `files` (without overwriting
+  them), but they already exist (see `alreadyExistingCreatedFiles`). -/
   | filesAlreadyExist (files : Array Lsp.DocumentUri)
+  /-- All potential concerns. Note that this may not be filtered. -/
   | concerns (found : Concerns)
 deriving Inhabited, BEq, Repr
 
@@ -523,7 +528,7 @@ def precheck (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (edit : Checka
   let existing ← alreadyExistingCreatedFiles edit.toWorkspaceEdit
   unless existing.isEmpty do return .filesAlreadyExist existing
   let dependencyChanges ← baseline?.elim (pure #[]) (·.changes doc)
-  let possiblyUnsavedFiles := possiblyUnsavedFiles doc edit
+  let possiblyUnsavedFiles := edit.possiblyUnsavedFiles doc.uri
   return .concerns { isAlreadyApplied, dependencyChanges, possiblyUnsavedFiles }
 
 def guessNotAppliedReason? (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit) :
