@@ -313,6 +313,7 @@ end DiskRecord
 
 structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
   extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]
+deriving Inhabited
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
@@ -382,7 +383,7 @@ structure Baseline where
   currentHashes : Vector UInt64 currentRegions.size
   /-- The snapshot of dependencies in other files as judged from disk. -/
   disk : DiskRecord := {}
-deriving Inhabited
+deriving Inhabited, Repr
 
 namespace Baseline
 
