@@ -31,7 +31,7 @@ def Lean.Lsp.DocumentUri.normalize (uri : Lean.Lsp.DocumentUri) :
 
 This is generally only needed when comparing possibly non-normalized URIs from the editor with URIs
 constructed by a metaprogram, which can differ in e.g. path separators. -/
-def Lean.Lsp.DocumentUri.normEq (uri uri' : Lean.Lsp.DocumentUri) : Bool :=
+@[inline] def Lean.Lsp.DocumentUri.normEq (uri uri' : Lean.Lsp.DocumentUri) : Bool :=
   normalize uri == normalize uri'
 
 /-- Attempts to infer the document's URI from the result of `← getFileName`. This therefore is an
