@@ -552,7 +552,8 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     CoreM EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
-    some <$> Baseline.record (← getFileName) (← getFileMap) edit
+    let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
+    some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
@@ -627,7 +628,8 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     else pure none
   -- Recorded whatever `confirmCfg` says, since it also tells when to compute the edit again.
   let baseline? ← precomputed?.mapM fun edit => do
-    Baseline.record (← getFileName) (← getFileMap) edit
+    let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
+    Baseline.record currentFileUri (← getFileMap) edit
   let cancellation ← CallCancellation.new
   let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
   let applied ← IO.mkRef .notApplied

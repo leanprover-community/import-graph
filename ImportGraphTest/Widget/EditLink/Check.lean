@@ -5,6 +5,7 @@ public meta import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 public meta import Lean.Elab.Command
 
 open ImportGraph Widget Lean Server Lsp Elab Command
+open CheckableWorkspaceEdit (possiblyUnsavedFiles)
 
 /-!
 The tests which read or write files do so with `run_cmd`, in a temporary directory.
@@ -58,62 +59,62 @@ meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : Workspa
 
 -- Edits to text, or `extraDependencies` text, beyond the start.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "file:///a.txt" 1)
 
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
+  possiblyUnsavedFiles elsewhere.uri { extraDependencies := #[("file:///a.txt", .upTo ⟨1, 0⟩)] }
 
 -- Insertions at the start, and `extraDependencies` only the start.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "file:///a.txt" 0)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "file:///a.txt" 0)
 
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
+  possiblyUnsavedFiles elsewhere.uri { extraDependencies := #[("file:///a.txt", .upTo ⟨0, 0⟩)] }
 
 -- Creating a file, then editing it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere
+  possiblyUnsavedFiles elsewhere.uri
     (WorkspaceEdit.createFile "file:///a.txt" "" ++ insertLineAt "file:///a.txt" 1)
 
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
   (createWith "file:///a.txt" { overwrite := true, ignoreIfExists := true } ++
     insertLineAt "file:///a.txt" 1)
 
 -- Creating a file unless it exists, then editing it.
 /-- info: #["file:///a.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
   (createWith "file:///a.txt" { ignoreIfExists := true } ++ insertLineAt "file:///a.txt" 1)
 
 -- Renaming a file, then editing it under its new name.
 /-- info: #["file:///b.txt"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
   (({ documentChanges? := some #[
       .rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" }] } : WorkspaceEdit) ++
     insertLineAt "file:///b.txt" 1)
 
 -- Renaming or deleting a file without editing its text.
 /-- info: #[] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri
   { documentChanges? := some #[.rename { oldUri := "file:///a.txt", newUri := "file:///b.txt" },
       .delete { uri := "file:///c.txt" }] }
 
 -- A document without a `file://` URI.
 /-- info: #["untitled:Untitled-2"] -/
-#guard_msgs in #eval possiblyUnsavedFiles elsewhere (insertLineAt "untitled:Untitled-2" 1)
+#guard_msgs in #eval possiblyUnsavedFiles elsewhere.uri (insertLineAt "untitled:Untitled-2" 1)
 
 -- Never the current document, whatever URI names it.
 /-- info: #[] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles (docAt "file:///a.txt") (insertLineAt "file:///a%2Etxt" 1)
+  possiblyUnsavedFiles "file:///a.txt" (insertLineAt "file:///a%2Etxt" 1)
 
 -- A file named by several URIs appears once.
 /-- info: #["file:///a.txt"] -/
 #guard_msgs in #eval
-  possiblyUnsavedFiles elsewhere
+  possiblyUnsavedFiles elsewhere.uri
     (insertLineAt "file:///a.txt" 1 ++ insertLineAt "file:///a%2Etxt" 2)
 
 /-! ## Changes since a link was made -/
@@ -143,7 +144,7 @@ meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
   setup dir
   let edit : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (docWith before dir).uri.toFileName (FileMap.ofString before) edit
+  let baseline ← Baseline.record (docWith before dir).uri (FileMap.ofString before) edit
   change dir
   let doc := docWith after dir
   let concerns : Concerns := { dependencyChanges := ← baseline.changes doc }
@@ -366,11 +367,6 @@ info: Wrong file for computing changes from baseline: this baseline was recorded
   | .ok _ => logInfo "checked"
   | .error e => logInfo (toString e)
 
--- A file is named as the server names it when it elaborates it.
-/-- info: [true, true, true] -/
-#guard_msgs in #eval ["file:///d/a.txt", "file:///d/a%2Etxt", "untitled:Untitled-1"].map fun uri =>
-  uri.toFileName == (docAt uri "").mkInputContext.fileName
-
 /-! ## File regions -/
 
 -- A region is read at the same positions in any text, past the end of which is the end.
@@ -516,7 +512,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     CommandElabM Unit := withScratchDir fun dir => do
   let edit (dir : System.FilePath) : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (docWith doc dir).uri.toFileName (FileMap.ofString doc) (edit dir)
+  let baseline ← Baseline.record (docWith doc dir).uri (FileMap.ofString doc) (edit dir)
   change dir
   logInfo <| match ← precheck vscodeCaps (docWith doc dir) (edit dir) baseline status with
     | .unsupported reason => s!"unsupported: {reason}"
