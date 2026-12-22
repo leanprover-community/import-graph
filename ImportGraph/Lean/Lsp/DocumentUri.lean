@@ -35,9 +35,9 @@ constructed by a metaprogram, which can differ in e.g. path separators. -/
   normalize uri == normalize uri'
 
 /-- Attempts to infer the document's URI from the result of `← getFileName`. This therefore is an
-approximate inverse to `Lsp.DocumentUri.toFileName`.
+approximate inverse to the naming in `Lean.Server.DocumentMeta.mkInputContext`.
 
-We assume the following about `Lsp.DocumentUri.toFileName` in our inversion of it:
+We assume the following about `Lean.Server.DocumentMeta.mkInputContext` in our inversion of it:
 
 * The name produced from a `file://<path>` URI is `<path>`, and `<path>` is absolute or empty.
   (Note that neovim creates empty `<path>`s for untitled files.)
