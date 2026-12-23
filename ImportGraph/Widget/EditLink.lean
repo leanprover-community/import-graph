@@ -109,8 +109,9 @@ def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   if let some reason := failureReason? then return .notApplied reason
   -- The user probably declined in the editor's preview, so there is nothing to explain.
   if edit.needsConfirmation then return .notApplied "The edit was not applied."
-  -- These edits carry the document's version, so the editor refuses them if it has changed.
-  if edit.textEditedFiles.any (·.normEq currentFile.uri) then
+  -- Edits in `documentChanges?` carry the document's version, so the editor refuses them if it has
+  -- changed. Those in `changes?` cannot.
+  if edit.documentChanges?.isSome && edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
       s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
   return .notApplied "The editor did not apply the edit, and did not say why."

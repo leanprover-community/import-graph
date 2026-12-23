@@ -54,6 +54,15 @@ info: ImportGraph.Widget.ApplyEditOutcome.notApplied
 #guard_msgs in #eval
   outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
 
+-- Edits in `changes?` carry no version, so the document having changed does not explain it.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The editor did not apply the edit, and did not say why."
+-/
+#guard_msgs in #eval
+  let changes := (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///nonexistent/Doc.lean"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] : Array TextEdit)
+  outcomeOf { changes? := changes }
+
 -- Nothing explains it.
 /--
 info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The editor did not apply the edit, and did not say why."
