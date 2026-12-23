@@ -315,7 +315,7 @@ end DiskRecord
 the edit depends on. (For example, the result of `#find_home` depends on the range of the
 declaration it inserts below and other dependencies.) -/
 structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
-  /-- Extra file regions considered to be dependencies of the edit (in addition to the targted
+  /-- Extra file regions considered to be dependencies of the edit (in addition to the targeted
   ranges of the edit itself, which are already taken to be dependencies). -/
   extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]
 deriving Inhabited
@@ -471,7 +471,9 @@ certain other notions of "confirmation" at play here, such as whether a workspac
 structure ConfirmConfig where
   ifAlreadyApplied : Bool := true
   ifDependenciesChanged : Bool := true
-  /-- Confirm if the edits depend on text that could be modified in an editor buffer by the user (which we cannot determine). This includes normal text edits to "body" regions of a file, but excludes cases such as insertions at the top of the file and creations of a new file. -/
+  /-- Confirm if the edits depend on text that could be modified in an editor buffer by the user
+  (which we cannot determine). This includes normal text edits to "body" regions of a file, but
+  excludes cases such as insertions at the top of the file and creations of a new file. -/
   ifDependsOnPossiblyUnsavedFiles : Bool := true
 deriving Inhabited, BEq, Repr
 
