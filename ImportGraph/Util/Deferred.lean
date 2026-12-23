@@ -7,12 +7,17 @@ module
 
 public import Lean.CoreM
 
+/-!
+# Utilities for deferring a computation to a widget
+-/
+
 open Lean
 
 public section
 
 namespace ImportGraph
 
+/-- A computation in `IO` that takes in an `IO.CancelToken` and, optionally, a `FileMap`. -/
 structure Deferred (α : Type) where
   run (cancelTk : IO.CancelToken) (fileMap? : Option FileMap := none) : IO (Except MessageData α)
 
