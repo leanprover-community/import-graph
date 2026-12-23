@@ -26,6 +26,26 @@ meta def showRun (d : Deferred String) (fileMap? : Option FileMap := none) : IO 
   showRun (← withOptions (maxRecDepth.set · 7) <| Deferred.ofCoreM do
     return toString (maxRecDepth.get (← getOptions)))
 
+-- The computation sees the messages and info trees there were when it was captured. Those it adds
+-- are discarded after each run.
+/-- info: ("ok: messages: 2, info trees: 2", "ok: messages: 2, info trees: 2", 1, 1) -/
+#guard_msgs in #eval show CoreM _ from do
+  let addBoth : CoreM Unit := do
+    logInfo "a message"
+    Elab.pushInfoLeaf <| .ofFieldRedeclInfo { stx := .missing }
+  let count : CoreM (Nat × Nat) := do
+    return ((← get).messages.toArray.size, (← Elab.getInfoTrees).size)
+  let saved ← get
+  set { saved with messages := {}, infoState := {} }
+  addBoth
+  let d ← Deferred.ofCoreM do
+    addBoth
+    let (messages, infoTrees) ← count
+    return s!"messages: {messages}, info trees: {infoTrees}"
+  let result := (← showRun d, ← showRun d, ← count)
+  set saved
+  return result
+
 -- A run can be given the text its file has by then.
 /-- info: ("ok: before", "ok: after") -/
 #guard_msgs in #eval show CoreM _ from do
