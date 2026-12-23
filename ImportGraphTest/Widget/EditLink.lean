@@ -253,6 +253,15 @@ info: This edit cannot be applied as a code action, since it changes the text of
 #guard_msgs in run_cmd do
   logCodeActionEdit (← linkTo (.insertTextAt "file:///d/a.txt" ⟨0, 0⟩ "x"))
 
+-- The same goes for one in `changes?`, which would be copied to `documentChanges?` to be confirmed.
+/--
+info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
+-/
+#guard_msgs in run_cmd do
+  let changes := (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///d/a.txt"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] : Array TextEdit)
+  logCodeActionEdit (← linkTo { changes? := changes } (prior? := some .appliedFromLink))
+
 -- A lazy edit is computed when the code action is chosen, and checked as an eager one is.
 /--
 info: {"documentChanges":

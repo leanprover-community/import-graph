@@ -301,7 +301,8 @@ where
       IO (Except String Lsp.WorkspaceEdit) := do
     let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
     -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
-    if (versioned edit.toWorkspaceEdit)._hasUnversionedTextEdits then
+    -- `changes?` is copied since `requireConfirmation` would do so.
+    if (versioned edit.toWorkspaceEdit.copyChangesToDocumentChanges)._hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
     match ← edit.precheck caps currentFile baseline? (← link.priorApplication.get)
