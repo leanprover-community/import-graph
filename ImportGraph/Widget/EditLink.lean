@@ -47,7 +47,6 @@ structure EditLinkData where
   edit : Lsp.WorkspaceEdit
   editorLabel? : Option String
   reveal : RevealLocation
-  notAppliedFallback : String
   confirmCfg : ConfirmConfig
   applied : IO.Ref Bool
   progress : IO.Ref EditProgress
@@ -62,13 +61,10 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-def defaultNotAppliedFallback : String :=
-  "The editor did not apply the edit, and did not say why."
-
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
-likeliest reason we can find, or else `fallbackReason`. `failureReason?` is the editor's reason. -/
+likeliest reason we can find, if any. `failureReason?` is the editor's reason. -/
 def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
-    (failureReason? : Option String) (fallbackReason : String) : IO ApplyEditOutcome := do
+    (failureReason? : Option String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
   if let some reason := failureReason? then return .notApplied reason
@@ -78,7 +74,7 @@ def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   if edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
       s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
-  return .notApplied fallbackReason
+  return .notApplied "The editor did not apply the edit, and did not say why."
 
 structure ApplyEditParams where
   /-- A persistent RPC ref backing the link, which stores the status and up-to-date info. -/
@@ -139,7 +135,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
           link.applied.set true
           let unsaved ← before.filesNotReceivingText
           return .applied <| documentsToShow currentFile edit unsaved link.reveal
-        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedFallback
+        notAppliedOutcome currentFile edit result.failureReason?
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -169,7 +165,7 @@ def text? : EditLinkDisplay.Content → Option String
 
 end EditLinkDisplay.Content
 
-/-
+/--
 How to render a clickable button (by default an icon, but possibly text) allowing the user to
 confirm the edit in an editor diff preview.
 -/
@@ -236,10 +232,10 @@ const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
 
-export default function ({ link, display, icon, hoverText, editAsksEditor }) {
+export default function ({ link, display, defaultIcon, editAsksEditor }) {
   // How the link looks in each kind of state.
   const looks = {
-    idle:        { iconName: icon, title: hoverText },
+    idle:        { iconName: display.iconOverride ?? defaultIcon, title: display.hoverText },
     pending:     { iconName: spinner, title: 'Applying edit...' },
     inEditorPreview: { iconName: spinner, title: 'Edit is being handled in the editor preview...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
@@ -318,11 +314,12 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
         className: 'link pointer dim ' + className, style }, ...children)
 
   // A margin of `width` on one side of a codicon, which sets it off from what is next to it: 0.4em
-  // between the status codicon and the text, and 0.2em beside the confirm-in-editor codicon.
+  // between a codicon and its text, and 0.2em beside a confirm-in-editor link which is only a
+  // codicon. (One with text is set off by 0.4em too.)
   const gap = (side, width) => side === 'after' ? { marginRight: width } : { marginLeft: width }
   // Icon-only: the codicon is the content. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
-  const { content, confirmInEditorIcon: confirmIcon } = display
+  const { content, confirmInEditorDisplay: confirmDisplay } = display
   const showIcon = content === 'iconOnly' || content.text.hasIcon || state.kind !== 'idle'
   const contentPart = content === 'iconOnly'
     ? part(false, title, codicon(iconName), tone)
@@ -330,10 +327,16 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
         showIcon &&
           h('span', { className: codicon(iconName), style: { ...tone, ...gap('after', '0.4em') } }),
         content.text.text)
-  const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon),
-    gap(confirmIcon.side === 'before' ? 'after' : 'before', '0.2em'))
-  const parts = !confirmIcon ? [contentPart]
-    : confirmIcon.side === 'before' ? [confirmPart, contentPart] : [contentPart, confirmPart]
+  // The confirm-in-editor link is laid out like the content, but does not show the state.
+  const confirmGap = width => gap(confirmDisplay.side === 'before' ? 'after' : 'before', width)
+  const confirmPart = confirmDisplay && (confirmDisplay.content === 'iconOnly'
+    ? part(true, confirmDisplay.hoverText, codicon(confirmDisplay.icon), confirmGap('0.2em'))
+    : part(true, confirmDisplay.hoverText, '', confirmGap('0.4em'),
+        confirmDisplay.content.text.hasIcon &&
+          h('span', { className: codicon(confirmDisplay.icon), style: gap('after', '0.4em') }),
+        confirmDisplay.content.text.text))
+  const parts = !confirmDisplay ? [contentPart]
+    : confirmDisplay.side === 'before' ? [confirmPart, contentPart] : [contentPart, confirmPart]
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
@@ -362,12 +365,11 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 "#
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
-    (notAppliedFallback? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
-  let notAppliedFallback := notAppliedFallback?.getD defaultNotAppliedFallback
+    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
+    CoreM EditLinkData := do
   let applied ← IO.mkRef false
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, notAppliedFallback, confirmCfg, applied, progress }
+  return { edit, editorLabel?, reveal, confirmCfg, applied, progress }
 
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
   let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
@@ -403,10 +405,9 @@ Optional arguments:
 * (optional) `editorLabel?`
 -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
-    (reveal : RevealLocation := .firstEdit)
+    (editorLabel? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedFallback? reveal confirmCfg
+  let link ← EditLinkData.new edit editorLabel? reveal confirmCfg
   link.widget display
 
 end ImportGraph.Widget
