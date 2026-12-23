@@ -711,8 +711,11 @@ def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog
   link.pushCodeAction ref title
 
 /-- Creates a backend for an edit link that computes `mkEdit` only when clicked or requested via
-code action (and each time thereafter). If `computeNow := true`, also runs `mkEdit` immediately;
-this can affect e.g. automatic icons in widgets, which depend on the resulting edit. -/
+code action (and again on each click or request thereafter, but without persisting state). If
+
+If `computeNow := true`, runs `mkEdit` immediately, and only recomputes if its dependencies are out
+of date. Note that computing immediately can affect e.g. automatic icons in widgets, which depend
+on the resulting edit itself. -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) (computeNow := false) : CoreM EditLinkData := do
