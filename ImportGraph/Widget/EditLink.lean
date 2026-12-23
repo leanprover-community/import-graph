@@ -149,6 +149,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
       return ServerTask.pure <| .ok (.notApplied reason)
     let release : BaseIO Unit := link.progress.set .idle
     let response ← try
+        -- TODO: remove `_toJsonWithNullVersions` (and send `params`) when lean4#17154 lands
         RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
           "workspace/applyEdit" params._toJsonWithNullVersions
       catch e => release; throw e
@@ -246,7 +247,7 @@ edit is then checked with `precheck`, as when the link is clicked. If it needs c
 marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
 with the reason as its description; an editor which cannot ask applies it without asking. It is
 refused if it changes the text of files other than `doc` (see
-`Lsp.WorkspaceEdit.hasUnversionedTextEdits`). -/
+`Lsp.WorkspaceEdit._hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   if let some reason := (← link.progress.get).busyReason? then return .error reason
@@ -264,7 +265,8 @@ where
   check (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline) :
       IO (Except String Lsp.WorkspaceEdit) := do
     let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
-    if (versioned edit.toWorkspaceEdit).hasUnversionedTextEdits then
+    -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
+    if (versioned edit.toWorkspaceEdit)._hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
     match ← edit.precheck caps doc baseline? (← link.priorApplication.get) with

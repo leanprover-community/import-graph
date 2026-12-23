@@ -149,6 +149,7 @@ meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
   match ← codeActionEdit vscodeCaps doc link "Title" with
+  -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands
   | .ok edit => logInfo (toString edit._toJsonWithNullVersions)
   | .error reason => logInfo reason
 
@@ -192,6 +193,7 @@ info: {"documentChanges":
     (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
 
 -- An edit to the text of another file cannot be a code action yet.
+-- TODO: remove this refusal when lean4#17154 lands
 /--
 info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
 -/
@@ -377,6 +379,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 17\n")
       "Append a comment to this file (also a quick fix here)"
       (codeAction? := some { ref := ← getRef, title := "Append a comment (link 17)" }),
+    -- TODO: remove the refusal from this link's text and from step 18 when lean4#17154 lands
     ← editLink (insert existingTxt) "Insert into existing.txt (its quick fix refuses)"
       (codeAction? := some { ref := ← getRef, title := "Insert into existing.txt (link 18)" }),
     ← lazyEditLink (display := "Append the time to this file (lazy, also a quick fix here)")

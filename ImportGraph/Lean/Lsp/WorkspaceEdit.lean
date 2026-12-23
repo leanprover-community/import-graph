@@ -181,8 +181,8 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (inWid
   none
 
 /-- Returns a reason why a client with capabilities `caps` might apply `edit` without asking the
-user to confirm the changes which need confirmation (see `needsConfirmation`), or `none` if it
-asks. -/
+user to confirm the changes which need confirmation in the editor preview (see
+`needsConfirmation`). Returns `none` if it -/
 def confirmationUnsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) :
     Option String := do
   unless edit.needsConfirmation do none
@@ -356,7 +356,7 @@ vscode-languageclient then rejects the whole edit. `_toJsonWithNullVersions` wor
 we serialize the edit ourselves, but not where Lean core does, as for the edit of a code action.
 
 TODO: remove along with `_toJsonWithNullVersions`. -/
-def hasUnversionedTextEdits (edit : WorkspaceEdit) : Bool :=
+def _hasUnversionedTextEdits (edit : WorkspaceEdit) : Bool :=
   edit.documentChanges?.any (·.any fun
     | .edit e => e.textDocument.version?.isNone
     | _ => false)
