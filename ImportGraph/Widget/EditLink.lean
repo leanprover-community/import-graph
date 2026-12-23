@@ -711,7 +711,7 @@ def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog
   link.pushCodeAction ref title
 
 /-- Creates a backend for an edit link that computes `mkEdit` only when clicked or requested via
-code action (and again on each click or request thereafter, but without persisting state). If
+code action (and again on each click or request thereafter, but without persisting state).
 
 If `computeNow := true`, runs `mkEdit` immediately, and only recomputes if its dependencies are out
 of date. Note that computing immediately can affect e.g. automatic icons in widgets, which depend
@@ -737,10 +737,12 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
            confirmCfg, priorApplication, progress, lastOutcome }
 
 /--
-Creates a clickable widget that computes an edit via `mkEdit` when clicked (and again on subsequent
-requests if out of date or if prior attempts failed, but without persisting any state).
-If `computeNow := true`, computes immediately as well; this can inform e.g.
-automatic codicon selection.
+Creates a clickable widget that computes an edit via `mkEdit` only when clicked or requested via
+code action (and again on each click or request thereafter, but without persisting state).
+
+If `computeNow := true`, runs `mkEdit` immediately, and only recomputes if its dependencies are out
+of date. Note that computing immediately can affect e.g. automatic icons, which depend on the
+resulting edit itself.
 
 See `editLink` for details.
 -/
@@ -753,8 +755,8 @@ def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisp
   link.widget display
 
 /-- Offers an edit computed via `mkEdit` exclusively as a code action (without a clickable link).
-Computes the edit only when requested via code action (and again on subsequent requests if out of
-date or if prior attempts failed, but without persisting any state).
+Computes the edit only when requested via code action (and again on each request thereafter, but
+without persisting state).
 
 To retain the link backend created, use `link ← EditLinkData.newLazy ..` followed by
 `link.pushCodeAction ..` instead. -/
