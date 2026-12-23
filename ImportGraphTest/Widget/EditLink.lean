@@ -1,0 +1,159 @@
+module
+
+public import ImportGraph.Widget.EditLink
+public import Lean.Elab.Command
+
+open ImportGraph Widget Lean Server Elab Command Lsp
+
+/-! ## Outcomes -/
+
+/--
+info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
+ {"notApplied": {"reason": "r"}},
+ {"failed": {"reason": "r"}},
+ {"unsupported": {"reason": "r"}},
+ {"filesAlreadyExist": {"reason": "r"}},
+ {"unconfirmed": {"reason": "r"}}]
+-/
+#guard_msgs in #eval toJson [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }],
+  .notApplied "r", .failed "r", .unsupported "r", .filesAlreadyExist "r", .unconfirmed "r"]
+
+/-- info: true -/
+#guard_msgs in #eval
+  let outcomes := [ApplyEditOutcome.applied #[{ uri := "file:///a.txt" }], .notApplied "r",
+    .failed "r", .unsupported "r", .filesAlreadyExist "r", .unconfirmed "r"]
+  outcomes.all fun o => (fromJson? (toJson o) : Except String _).toOption == some o
+
+/-! ## When the editor does not apply an edit -/
+
+-- The outcome when the editor did not apply `edit`, sent from the document at `uri`.
+meta def outcomeOf (edit : WorkspaceEdit) (failureReason? : Option String := none)
+    (uri : DocumentUri := "file:///nonexistent/Doc.lean") : IO ApplyEditOutcome :=
+  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason?
+
+-- An edit to the text of the current document was out of date.
+meta def insertInDoc : WorkspaceEdit := .insertTextAt "file:///nonexistent/Doc.lean" ⟨0, 0⟩ "x"
+
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "`Doc.lean` changed in the editor while the edit was being applied."
+-/
+#guard_msgs in #eval outcomeOf insertInDoc
+
+-- The editor's own reason is preferred.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "reason" -/
+#guard_msgs in #eval outcomeOf insertInDoc (failureReason? := "reason")
+
+-- A document without a `file://` URI is recognized by its URI.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied
+  "`untitled:Untitled-1` changed in the editor while the edit was being applied."
+-/
+#guard_msgs in #eval
+  outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
+
+-- Edits in `changes?` carry no version, so the document having changed does not explain it.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The editor did not apply the edit, and did not say why."
+-/
+#guard_msgs in #eval
+  let changes := (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///nonexistent/Doc.lean"
+    (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] : Array TextEdit)
+  outcomeOf { changes? := changes }
+
+-- Nothing explains it.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The editor did not apply the edit, and did not say why."
+-/
+#guard_msgs in #eval outcomeOf (.createFile "file:///nonexistent/a.txt" "")
+
+-- The user probably declined.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The edit was not applied." -/
+#guard_msgs in #eval outcomeOf <|
+  (WorkspaceEdit.createFile "file:///nonexistent/a.txt" "").requireConfirmation "Create a.txt"
+
+-- A file in the way comes before any other reason.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.filesAlreadyExist "`EditLink.lean` already exists."
+-/
+#guard_msgs in run_cmd do
+  let path ← IO.FS.realPath (← getFileName)
+  let edit := .createFile (System.Uri.pathToUri path) ""
+  logInfo (repr (← outcomeOf edit (failureReason? := "reason")))
+
+/-! ## Displays, as the widget reads them -/
+
+/--
+info: [{"hoverText": "Apply edit",
+  "content": {"text": {"text": "a", "hasIcon": true}}},
+ {"hoverText": "Apply edit", "content": "iconOnly"},
+ {"hoverText": "Apply edit",
+  "content": {"text": {"text": "b", "hasIcon": true}},
+  "confirmInEditorDisplay":
+  {"side": "before",
+   "icon": "surround-with",
+   "hoverText": "Review and apply in editor preview",
+   "content": "iconOnly"}},
+ {"iconOverride": "beaker",
+  "hoverText": "hover",
+  "content": {"text": {"text": "c", "hasIcon": false}},
+  "confirmInEditorDisplay":
+  {"side": "after",
+   "icon": "surround-with",
+   "hoverText": "Review and apply in editor preview",
+   "editorLabel": "label",
+   "content": {"text": {"text": "review", "hasIcon": true}}}}]
+-/
+#guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly, .confirming "b",
+  { content := .text "c" (hasIcon := false), iconOverride? := "beaker", hoverText := "hover",
+    confirmInEditorDisplay? :=
+      some { side := .after, content := "review", editorLabel? := "label" } }]
+
+/-- An edit inserting at the start of a file, which needs no confirmation. -/
+meta def insertAtStart : WorkspaceEdit := .insertTextAt "file:///nonexistent/a.txt" ⟨0, 0⟩ "x"
+
+/-- info: [review] [apply] b -/
+#guard_msgs in run_cmd liftCoreM do logInfo (← editLink insertAtStart (.confirming "b"))
+
+-- There is no second link to ask for confirmation in the editor if the edit itself does.
+/-- info: [apply] b -/
+#guard_msgs in run_cmd liftCoreM do
+  logInfo (← editLink (insertAtStart.requireConfirmation "label") (.confirming "b"))
+
+/-! ## What is shown once an edit is applied -/
+
+/-- A current document. -/
+meta def currentFile : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
+
+/-- An edit inserting at the start of line 2 of `a.txt`. -/
+meta def insertA : WorkspaceEdit := .insertTextAt "file:///d/a.txt" ⟨2, 0⟩ "x"
+
+-- The unsaved files, then the start of the first change.
+/--
+info: [{"uri": "file:///d/b.txt"},
+ {"uri": "file:///d/a.txt",
+  "selection":
+  {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}]
+-/
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .firstEdit
+
+/-- info: [] -/
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #[] .none
+
+-- The current document again, after the unsaved files.
+/-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .none
+
+/--
+info: [{"uri": "file:///d/c.txt",
+  "selection":
+  {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}]
+-/
+#guard_msgs in #eval toJson <|
+  documentsToShow currentFile insertA #[]
+    (.location { uri := "file:///d/c.txt", range := ⟨⟨1, 0⟩, ⟨1, 3⟩⟩ })
+
+-- An edit without a location to show, as with `.none`.
+/-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
+#guard_msgs in #eval toJson <|
+  documentsToShow currentFile { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
+    #["file:///d/b.txt"] .firstEdit
