@@ -84,35 +84,35 @@ def insertTextAt (uri : DocumentUri) (pos : Lsp.Position) (text : String) : Work
       textDocument := { uri }
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
-/-- If `edit` has no `documentChanges?`, moves the text edits in `edit.changes?` there as
-unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is.
+/-- If `edit` has no `documentChanges?`, copies the text edits in `edit.changes?` there as
+unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is. `changes?` is kept as a
+fallback for clients which do not support `documentChanges`.
 
 Clients which support `documentChanges` prefer it to `changes` when both are present
 (vscode-languageclient ignores `changes`), and vscode-languageclient drops the annotations of edits
 in `changes`. -/
-def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
+def copyChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
   match edit.documentChanges?, edit.changes? with
   | none, some changes =>
     let documentChanges := changes.foldl (init := #[])
       fun acc uri edits => acc.push <| .edit { textDocument := { uri }, edits }
-    { edit with
-      changes? := none
-      documentChanges? := some documentChanges }
+    { edit with documentChanges? := some documentChanges }
   | _, _ => edit
 
 /-- All the changes of `edit` as `DocumentChange`s: those in `documentChanges?` if it is present,
 and otherwise those in `changes?`. -/
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
-  edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
+  edit.copyChangesToDocumentChanges.documentChanges?.getD #[]
 
 /-- Annotates every change in `edit` with the change annotation `annotationId`. (Overwrites any
 existing annotations of the changes and drops all previous `changeAnnotations?`.)
 
-If there are no `documentChanges?`, moves `changes?` there first (see
-`migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
+If there are no `documentChanges?`, copies `changes?` there first (see
+`copyChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored.
+`changes?` itself is not annotated. -/
 def annotateWith (annotationId : String) (annotation : ChangeAnnotation) (edit : WorkspaceEdit)
     : WorkspaceEdit :=
-  let edit := edit.migrateChangesToDocumentChanges
+  let edit := edit.copyChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith annotationId))
     changeAnnotations? := Id.run do
@@ -170,6 +170,8 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (needs
   -- Every editor which applies edits supports `changes?`.
   if let some changes := edit.documentChanges? then
     unless editCaps.documentChanges?.getD false do
+      -- The editor uses `changes?` instead if it is present.
+      if edit.changes?.isSome then none
       return "The editor does not support this kind of edit (`documentChanges`)."
     let resourceOps := editCaps.resourceOperations?.getD #[]
     for change in changes do
@@ -188,10 +190,13 @@ def confirmationUnsupportedReason? (caps : ClientCapabilities) (edit : Workspace
     Option String := do
   unless edit.needsConfirmation do none
   let editCaps := (caps.workspace?.bind (·.workspaceEdit?)).getD {}
-  if editCaps.changeAnnotationSupport?.isNone then
+  -- Without support for `documentChanges`, the editor can only use `changes?`, whose edits
+  -- `annotateWith` does not annotate.
+  if editCaps.changeAnnotationSupport?.isNone ||
+      edit.documentChanges?.isSome && !editCaps.documentChanges?.getD false then
     return "The editor cannot ask for confirmation before applying this edit."
   -- `changes?` is only used without `documentChanges?`, and vscode-languageclient drops the
-  -- annotations of the edits in it (see `migrateChangesToDocumentChanges`).
+  -- annotations of the edits in it (see `copyChangesToDocumentChanges`).
   let needsConfirmation (textEdit : TextEdit) := textEdit.annotationId?.any fun id =>
     edit.changeAnnotations?.any (·[id]?.any (·.needsConfirmation))
   if edit.documentChanges?.isNone &&

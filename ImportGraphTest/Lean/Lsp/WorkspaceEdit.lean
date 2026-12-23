@@ -61,7 +61,7 @@ public meta def changesOnly : WorkspaceEdit where
   changes? := some <| (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///b.txt"
     (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "y" }] : Array TextEdit)
 
--- Edits in `changes?` are moved into `documentChanges?`, so that they can be annotated.
+-- Edits in `changes?` are copied into `documentChanges?`, so that they can be annotated.
 /--
 info: {"documentChanges":
  [{"textDocument": {"version": null, "uri": "file:///b.txt"},
@@ -70,6 +70,11 @@ info: {"documentChanges":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
      "newText": "y",
      "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changes":
+ {"file:///b.txt":
+  [{"range":
+    {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+    "newText": "y"}]},
  "changeAnnotations":
  {"ImportGraph.needsConfirmation":
   {"needsConfirmation": true, "label": "Insert y"}}}
@@ -184,10 +189,28 @@ public meta def confirmedChange : WorkspaceEdit where
   { confirmedChange with documentChanges? := confirmedCreate.documentChanges? }
     |> (WorkspaceEdit.confirmationUnsupportedReason? vscodeCaps)
 
--- Moved into `documentChanges?`, it is kept.
+-- Copied into `documentChanges?`, it is kept.
 /-- info: none -/
 #guard_msgs in #eval
-  confirmedChange.migrateChangesToDocumentChanges.confirmationUnsupportedReason? vscodeCaps
+  confirmedChange.copyChangesToDocumentChanges.confirmationUnsupportedReason? vscodeCaps
+
+/-- The capabilities of `vscodeCaps`, without support for `documentChanges`. -/
+public meta def noDocumentChangesCaps : ClientCapabilities := { vscodeCaps with
+  workspace? := vscodeCaps.workspace?.map fun w => { w with
+    workspaceEdit? := w.workspaceEdit?.map ({ · with documentChanges? := none }) } }
+
+-- The editor can use `changes?` instead, but not ask first.
+/-- info: none -/
+#guard_msgs in #eval
+  (changesOnly.requireConfirmation "Insert y").unsupportedReason? noDocumentChangesCaps
+
+/-- info: some "The editor cannot ask for confirmation before applying this edit." -/
+#guard_msgs in #eval
+  (changesOnly.requireConfirmation "Insert y").confirmationUnsupportedReason? noDocumentChangesCaps
+
+/-- info: some "The editor does not support this kind of edit (`documentChanges`)." -/
+#guard_msgs in #eval
+  (WorkspaceEdit.insertTextAt "file:///a.txt" ⟨0, 0⟩ "x").unsupportedReason? noDocumentChangesCaps
 
 /-! ## Which files an edit touches -/
 
