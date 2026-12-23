@@ -85,12 +85,13 @@ def insertTextAt (uri : DocumentUri) (pos : Lsp.Position) (text : String) : Work
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
 /-- If `edit` has no `documentChanges?`, copies the text edits in `edit.changes?` there as
-unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is. `changes?` is kept as a
-fallback for clients which do not support `documentChanges`.
+unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is.
 
-Clients which support `documentChanges` prefer it to `changes` when both are present
-(vscode-languageclient ignores `changes`), and vscode-languageclient drops the annotations of edits
-in `changes`. -/
+Clients prefer the more featureful `documentChanges?` to `changes?` when supported (and ignore
+`changes?` in that case). Copying allows us to attempt to use those LSP features (namely,
+annotation, which the lean extension drops from `changes?`) in case the edit was constructed using
+the old `changes?`, even though most editors support `documentChanges?`. We leave `changes?` in
+place for older editors. -/
 def copyChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
   match edit.documentChanges?, edit.changes? with
   | none, some changes =>
