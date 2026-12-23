@@ -32,7 +32,7 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
 -- The outcome when the editor did not apply `edit`, sent from the document at `uri`.
 meta def outcomeOf (edit : WorkspaceEdit) (failureReason? : Option String := none)
     (uri : DocumentUri := "file:///nonexistent/Doc.lean") : IO ApplyEditOutcome :=
-  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "fallback"
+  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason?
 
 -- An edit to the text of the current document was out of date.
 meta def insertInDoc : WorkspaceEdit := .insertTextAt "file:///nonexistent/Doc.lean" ⟨0, 0⟩ "x"
@@ -54,8 +54,10 @@ info: ImportGraph.Widget.ApplyEditOutcome.notApplied
 #guard_msgs in #eval
   outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
 
--- With nothing else to go on, the fallback reason.
-/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "fallback" -/
+-- Nothing explains it.
+/--
+info: ImportGraph.Widget.ApplyEditOutcome.notApplied "The editor did not apply the edit, and did not say why."
+-/
 #guard_msgs in #eval outcomeOf (.createFile "file:///nonexistent/a.txt" "")
 
 -- The user probably declined.
@@ -75,16 +77,28 @@ info: ImportGraph.Widget.ApplyEditOutcome.filesAlreadyExist "`EditLink.lean` alr
 /-! ## Displays, as the widget reads them -/
 
 /--
-info: [{"content": {"text": {"text": "a", "hasIcon": true}}},
- {"content": "iconOnly"},
- {"content": {"text": {"text": "b", "hasIcon": false}},
-  "confirmInEditorIcon":
+info: [{"hoverText": "Apply edit",
+  "content": {"text": {"text": "a", "hasIcon": true}}},
+ {"hoverText": "Apply edit", "content": "iconOnly"},
+ {"hoverText": "Apply edit",
+  "content": {"text": {"text": "b", "hasIcon": true}},
+  "confirmInEditorDisplay":
   {"side": "before",
    "icon": "surround-with",
-   "hoverText": "Review and apply in editor preview"}}]
+   "hoverText": "Review and apply in editor preview",
+   "content": "iconOnly"}},
+ {"iconOverride": "beaker",
+  "hoverText": "hover",
+  "content": {"text": {"text": "c", "hasIcon": false}},
+  "confirmInEditorDisplay":
+  {"side": "after",
+   "icon": "surround-with",
+   "hoverText": "Review and apply in editor preview",
+   "content": {"text": {"text": "review", "hasIcon": true}}}}]
 -/
-#guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly,
-  { content := .text "b" (hasIcon := false), confirmInEditorIcon? := some { side := .before } }]
+#guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly, .confirming "b",
+  { content := .text "c" (hasIcon := false), iconOverride? := "beaker", hoverText := "hover",
+    confirmInEditorDisplay? := some { side := .after, content := "review" } }]
 
 /-! ## What is shown once an edit is applied -/
 
@@ -139,7 +153,7 @@ meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := non
   let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
   return { source, editorLabel? := none, reveal := .none, baseline?,
-           notAppliedFallback := "", confirmCfg := {}, cancellation, priorApplication, progress }
+           confirmCfg := {}, cancellation, priorApplication, progress }
 
 /-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
 which `progress` is under way. -/
@@ -311,9 +325,9 @@ edit's first change (`RevealLocation.firstEdit`). Expected outcomes:
     **Experiment:** record whether VS Code keeps a tab for each, or replaces one preview tab with
     the other.
 16. A link which inserts a line at the top of `new.txt`, with a codicon before it
-    (`confirmInEditorIcon?`): clicking the text applies the edit directly, and clicking the codicon
-    shows VS Code's preview first. While VS Code asks, neither can be clicked, and the status
-    codicon is a spinner for both.
+    (`confirmInEditorDisplay?`): clicking the text applies the edit directly, and clicking the
+    codicon shows VS Code's preview first. While VS Code asks, neither can be clicked, and the
+    status codicon is a spinner for both.
     **Experiment:** the second widget, after it, shows the same link. While VS Code asks, clicking
     it says "This edit is already being applied." Once the edit has been applied from either
     widget, clicking either asks "This edit has already been applied." The other shows the check
@@ -367,8 +381,8 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (.createFile revealedTxt "revealed\nsecond line\n")
       "Create revealed.txt and show its second line"
       (reveal := .location { uri := revealedTxt, range := ⟨⟨1, 0⟩, ⟨1, 0⟩⟩ }),
-    ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n") .iconOnly
-      (hoverText := "Create icon.txt"),
+    ← editLink (.createFile (System.Uri.pathToUri (dir / "icon.txt")) "icon\n")
+      { content := .iconOnly, hoverText := "Create icon.txt" },
     ← editLink (.createFile (System.Uri.pathToUri (dir / "plain.txt")) "plain\n")
       (.text "Create plain.txt" (hasIcon := false)),
     ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 10\n")
@@ -391,7 +405,7 @@ elab "#edit_link_demo" : command => liftCoreM do
     ← editLink (insert existingTxt ++ insert (System.Uri.pathToUri (dir / "other.txt")))
       "Insert into existing.txt and other.txt, staying here" (reveal := .none),
     m!"{← link16.widget { content := "Insert into new.txt"
-                          confirmInEditorIcon? := some { side := .before } }} \
+                          confirmInEditorDisplay? := some { side := .before } }} \
       {← link16.widget (.text "(the same link)" (hasIcon := false))}",
     ← editLink (.insertTextAt thisFile endOfThisFile "\n-- appended by link 17\n")
       "Append a comment to this file (also a quick fix here)"
