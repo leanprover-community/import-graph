@@ -36,9 +36,6 @@ namespace ImportGraph.Widget
 
 inductive EditSource where
   | eager (edit : CheckableWorkspaceEdit)
-  /-- An edit computed when it is needed, by `edit`. If `precomputed?` is given, it is `edit`'s
-  result when the link was made, which is used instead while the files it depends on are as they
-  were. -/
   | lazy (edit : Deferred CheckableWorkspaceEdit) (precomputed? : Option CheckableWorkspaceEdit)
 
 /-- A location at which to reveal the user's cursor. -/
@@ -96,7 +93,6 @@ inductive ApplyEditOutcome where
   | unsupported (reason : String)
   | filesAlreadyExist (reason : String)
   | unconfirmed (reason : String)
-  /-- The edit was not sent to the editor, since the user cancelled it first. -/
   | cancelled
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
@@ -121,8 +117,6 @@ def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask Apply
   if ← cancelTk.isSet then return ServerTask.pure <| .ok .cancelled
   k
 
-/-- Whether `p` shows that the files have changed since an edit was computed, so that it should be
-computed again: what it depends on has changed, or files it would create now exist. -/
 def Precheck.stale : Precheck → Bool
   | .filesAlreadyExist _ => true
   | .concerns found => !found.dependencyChanges.isEmpty
@@ -271,16 +265,6 @@ structure EditCodeActionInfo where
   title : String
 deriving TypeName
 
-/-- The edit which the code action of `link` gives the editor to apply from `currentFile` when the
-user chooses it, or why it gives none.
-
-It gives none while something is under way with the edit from the link (see
-`EditLinkData.progress`). Otherwise, a lazy edit is computed first, without a way to cancel it. The
-edit is then checked with `precheck`, as when the link is clicked. If it needs confirmation, it is
-marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
-with `confirmationLabel` as its label and the reason as its description; an editor which cannot ask
-applies it without asking. It is refused if it changes the text of files other than `currentFile`
-(see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   if let some reason := (← link.progress.get).busyReason? then return .error reason
@@ -296,7 +280,6 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     | .ok edit => check edit none
     | .error msg => return .error s!"Could not compute the edit: {← msg.toString}"
 where
-  /-- Checks the edit `edit` of `link` against `baseline?`, as above. -/
   check (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline) :
       IO (Except String Lsp.WorkspaceEdit) := do
     let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
@@ -725,25 +708,6 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
   link.widget display
 
-/-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
-in the context in which `EditLinkData.newLazy` is run (see `Deferred.ofCoreM`). If `mkEdit` throws,
-the edit is not applied, and the error is shown. While `mkEdit` runs, the link offers to cancel it.
-
-The edit is computed from the files as they are when the link is clicked, and so needs no check
-that they are up to date: other files as they are on disk, and the current document as the server
-has it, which `mkEdit` sees as its file map (`getFileMap`). Its environment, syntax and info trees
-are still those of when the link was made, but they agree with that text up to the end of the
-command: an edit before then elaborates the command again, and makes a new link. The edit's text
-edits to the current document carry the version of the document it was computed from, so that the
-editor refuses them if the document changes before they are applied. Besides the edit, `mkEdit`
-can say what else it depends on (see `CheckableWorkspaceEdit.extraDependencies`); a plain
-`Lsp.WorkspaceEdit` it returns is coerced.
-
-If `computeNow`, `mkEdit` is also run at once, and its edit is shown by the link (e.g. its codicon)
-and recorded like an eager edit (see `Baseline`). When the link is clicked, that edit is applied
-unless the files have changed since in a way which `Precheck.stale` notices, in which case `mkEdit`
-is run again. If running it at once fails, the link behaves as without `computeNow`.
--/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) (computeNow := false) : CoreM EditLinkData := do
@@ -764,10 +728,6 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
   return { source := .lazy lazy precomputed?, reveal, baseline?,
            confirmCfg, cancellation, priorApplication, progress }
 
-/-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
-`EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
-is given, the edit is also offered as a code action, which computes it when chosen (see
-`EditLinkData.pushCodeAction` and `codeActionEdit`). -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})

@@ -163,8 +163,6 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
-/-- A link to the edit from `source`, made from `currentFile`, whose edit was applied before as
-`prior?` says, and with which `progress` is under way. -/
 meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline? ← match source with
@@ -279,9 +277,6 @@ info: {"documentChanges":
 #guard_msgs in run_cmd do
   logCodeActionEdit (← linkFrom (.lazy { run := fun _ _ => pure (.error "boom") } none))
 
-/-- A lazy link from `currentFile` whose edit, computed when the link was made, inserts `made`
-within its first line, and which, computed again, inserts `again from ` and the text it is computed
-from (with its line breaks removed) there. -/
 meta def precomputedLink : IO EditLinkData :=
   let insert (text : String) : CheckableWorkspaceEdit :=
     WorkspaceEdit.insertTextAt currentFile.uri ⟨0, 1⟩ text
@@ -289,7 +284,6 @@ meta def precomputedLink : IO EditLinkData :=
     insert s!"again from {(fileMap?.map (·.source.replace "\n" "")).getD "nothing"}"
   linkFrom (.lazy { run := fun _ fileMap? => pure (.ok (again fileMap?)) } (some (insert "made")))
 
-/-- Logs the text which the code action edit of `link`, chosen from `currentFile`, inserts. -/
 meta def logInserted (link : EditLinkData) (currentFile : DocumentMeta := currentFile) :
     CommandElabM Unit := do
   match ← codeActionEdit vscodeCaps currentFile link "Title" with

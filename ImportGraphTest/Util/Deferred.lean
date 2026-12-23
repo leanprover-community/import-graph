@@ -35,7 +35,6 @@ open ImportGraph Lean
 
 /-! ## Deferred computations -/
 
-/-- Runs `d`, given `fileMap?`, and shows its result or the error. -/
 meta def showRun (d : Deferred String) (fileMap? : Option FileMap := none) : IO String := do
   match ← d.run (← IO.CancelToken.new) fileMap? with
   | .ok s => return s!"ok: {s}"
