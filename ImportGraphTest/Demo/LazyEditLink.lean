@@ -71,8 +71,7 @@ run_cmd liftCoreM do
   let source ← demoFile "lazy-edit-link/unchanged-source.txt" "original\n"
   let target ← demoFile "lazy-edit-link/unchanged.txt" "original\n"
   let count ← IO.mkRef 0
-  logInfo (← lazyEditLink (display := "Insert into unchanged.txt") (computeNow := true)
-      (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }) do
+  logInfo (← lazyEditLink (display := "Insert into unchanged.txt") (computeNow := true) do
     let n ← count.modifyGet fun n => (n + 1, n + 1)
     return {
       toWorkspaceEdit := .insertTextAt target ⟨0, 0⟩ s!"computation {n}\n"
@@ -86,8 +85,7 @@ run_cmd liftCoreM do
   let source ← demoFile "lazy-edit-link/changed-source.txt" "original\n"
   let target ← demoFile "lazy-edit-link/recomputed.txt" "original\n"
   let count ← IO.mkRef 0
-  logInfo (← lazyEditLink (display := "Insert into recomputed.txt") (computeNow := true)
-      (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }) do
+  logInfo (← lazyEditLink (display := "Insert into recomputed.txt") (computeNow := true) do
     let n ← count.modifyGet fun n => (n + 1, n + 1)
     return {
       toWorkspaceEdit := .insertTextAt target ⟨0, 0⟩ s!"computation {n}\n"
