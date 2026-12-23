@@ -128,6 +128,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       return ServerTask.pure <| .ok (.notApplied reason)
     let release : BaseIO Unit := link.progress.set .idle
     let response ← try
+        -- TODO: remove `_toJsonWithNullVersions` (and send `params`) when lean4#17154 lands
         RequestM.sendServerRequest Json Lsp.ApplyWorkspaceEditResult
           "workspace/applyEdit" params._toJsonWithNullVersions
       catch e => release; throw e
