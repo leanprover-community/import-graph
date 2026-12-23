@@ -199,7 +199,8 @@ structure EditCodeActionInfo where
   title : String
 deriving TypeName
 
-/-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot be applied as an error.
+/-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot
+be applied as an error.
 
 If the edit is being applied a second time, confirms in the editor diff preview. -/
 def EditLinkData.codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
