@@ -126,7 +126,7 @@ def annotateWith (annotationId : String) (annotation : ChangeAnnotation) (edit :
 def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 
 /-- Marks every change in `edit` as needing editor preview confirmation by the user before it is
-applied, with the given `label` and `description?`. See `annotateWith`.
+applied. See `annotateWith`.
 
 An editor which does not support change annotations might still apply the edit without asking. See
 `confirmationUnsupportedReason?`. -/
@@ -180,9 +180,9 @@ def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (needs
           return s!"The editor does not support file operations of kind `{kind}`."
   none
 
-/-- Returns a reason why a client with capabilities `caps` might apply `edit` without asking the
-user to confirm the changes which need confirmation (see `needsConfirmation`), or `none` if it
-asks. -/
+/-- Why an edit annotated to require confirmation in the editor preview might be ignored by the
+client. Returns `none` if no edit in `edit` actually requires confirmation, or if the edit will
+(likely) be successfully displayed in the editor preview for confirmation. -/
 def confirmationUnsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) :
     Option String := do
   unless edit.needsConfirmation do none
