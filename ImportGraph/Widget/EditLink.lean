@@ -169,15 +169,31 @@ def text? : EditLinkDisplay.Content → Option String
 
 end EditLinkDisplay.Content
 
-structure EditLinkDisplay.ConfirmInEditorIcon where
-  side : EditLinkDisplay.Side := .after
+/-
+How to render a clickable button (by default an icon, but possibly text) allowing the user to
+confirm the edit in an editor diff preview.
+-/
+structure EditLinkDisplay.ConfirmInEditorDisplay where
+  /-- Which side of the base link to locate the confirm-in-editor link. -/
+  side : EditLinkDisplay.Side := .before
+  /-- How to display the button. -/
+  content : EditLinkDisplay.Content := .iconOnly
+  /-- The codicon name for the icon. -/
   icon : String := "surround-with"
   hoverText : String := "Review and apply in editor preview"
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
+/-- The visible clickable text and/or icon constituting the link in the infoview. -/
 structure EditLinkDisplay where
   content : EditLinkDisplay.Content
-  confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
+  /-- If `none`, the icon is automatically determined from the nature of the edit. This is ignored
+  if `content := .text _ (hasIcon := false)`. -/
+  iconOverride? : Option String := none
+  hoverText := "Apply edit"
+  /-- Whether to render an additional link alongside the base link which, if clicked, allows the
+  user to confirm the diff in an editor preview. By default, `none` (i.e. not shown); `some {}`
+  shows just a codicon similar to `[⋯]` before the link. -/
+  confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 namespace EditLinkDisplay
@@ -194,6 +210,9 @@ abbrev text (s : String) (hasIcon := true) : EditLinkDisplay :=
 abbrev iconOnly : EditLinkDisplay :=
   { content := .iconOnly }
 
+abbrev confirming (content : Content) : EditLinkDisplay :=
+  { content, confirmInEditorDisplay? := some {} }
+
 def text? (display : EditLinkDisplay) : Option String :=
   display.content.text?
 
@@ -202,8 +221,8 @@ end EditLinkDisplay
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : EditLinkDisplay
-  icon : String
-  hoverText : String
+  /-- The default codicon shown if `display` does not override it. -/
+  defaultIcon : String
   editAsksEditor : Bool
 deriving Server.RpcEncodable
 
@@ -350,23 +369,44 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
   let progress ← IO.mkRef .idle
   return { edit, editorLabel?, reveal, notAppliedFallback, confirmCfg, applied, progress }
 
-def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
-    (iconOverride? : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := iconOverride?.getD (link.edit.codicon?.getD "edit-sparkle")
+def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
+  let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
   let props : EditLinkProps := {
-    link := ← WithRpcRef.mk link, display, icon, hoverText
+    link := ← WithRpcRef.mk link, display, defaultIcon
     editAsksEditor := link.edit.needsConfirmation }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
     m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
 
+/--
+Creates a clickable widget that applies the `edit : Lsp.WorkspaceEdit` when clicked, or else offers
+interactive feedback for why it couldn't be applied.
+
+* `display : EditLinkDisplay`: specifies the visible clickable link text. A `String` may be used
+  directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
+  string plus an icon determined from how the edit modifies file. Using the preset `.confirming s`,
+  where `s` may be given as a `String`, prepends a clickable icon allowing confirmation in the
+  editor diff preview (assuming it's supported). The icons, hover text, and more are configurable;
+  see `EditLinkDisplay` for more configuration options.
+* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
+  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
+  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
+  edit in the editor's diff preview.)
+
+Optional arguments:
+
+* `reveal : RevealLocation := .firstEdit`: where to put the cursor once the edit is applied. By
+  default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
+  `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
+  that text will be selected.)
+* (optional) `editorLabel?`
+-/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (iconOverride? : Option String := none) (hoverText := "Apply edit")
     (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
   let link ← EditLinkData.new edit editorLabel? notAppliedFallback? reveal confirmCfg
-  link.widget display iconOverride? hoverText
+  link.widget display
 
 end ImportGraph.Widget
