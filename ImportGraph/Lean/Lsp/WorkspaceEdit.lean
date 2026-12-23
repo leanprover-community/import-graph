@@ -89,9 +89,9 @@ unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is.
 
 Clients prefer the more featureful `documentChanges?` to `changes?` when supported (and ignore
 `changes?` in that case). Copying allows us to attempt to use those LSP features (namely,
-annotation, which the lean extension drops from `changes?`) in case the edit was constructed using
-the old `changes?`, even though most editors support `documentChanges?`. We leave `changes?` in
-place for older editors. -/
+annotation, which the lean extension drops from `changes?`, and resource operations) in case the
+edit was constructed using the old `changes?`, even though most editors support `documentChanges?`.
+We leave `changes?` in place for older editors. -/
 def copyChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
   match edit.documentChanges?, edit.changes? with
   | none, some changes =>
