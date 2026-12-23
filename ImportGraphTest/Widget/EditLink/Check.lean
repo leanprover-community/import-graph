@@ -30,7 +30,7 @@ meta def withScratchDir (k : System.FilePath → CommandElabM Unit) : CommandEla
     k dir
 
 /-- `Doc.lean` in `dir`, as the current document with text `text`. -/
-meta def docWith (text : String) (dir : System.FilePath) : DocumentMeta :=
+meta def currentFileWith (text : String) (dir : System.FilePath) : DocumentMeta :=
   docAt (System.Uri.pathToUri (dir / "Doc.lean")) text
 
 /-- An edit replacing the first line of the file at `uri`. -/
