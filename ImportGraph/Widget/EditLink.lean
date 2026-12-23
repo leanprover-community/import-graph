@@ -188,7 +188,12 @@ structure EditLinkDisplay where
   hoverText := "Apply edit"
   /-- Whether to render an additional link alongside the base link which, if clicked, allows the
   user to confirm the diff in an editor preview. By default, `none` (i.e. not shown); `some {}`
-  shows just a codicon similar to `[⋯]` before the link. -/
+  shows just a codicon similar to `[⋯]` before the link.
+
+  Note that this is ignored when the edit itself must be confirmed. (To create a "standalone"
+  confirm-in-editor-preview link, use another ordinary link with `edit.requireConfirmation`) and
+  `confirmInEditorDisplay? := none` (the default). It may be backed by the same `EditLinkData` as
+  another link. -/
   confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
@@ -364,6 +369,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 }
 "#
 
+/-- Create a new backend for an edit link. This manages semipersistent state, like whether the edit
+was applied already, and can be shared among multiple widgets. See `editLink` for details. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
     (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
     CoreM EditLinkData := do
@@ -371,15 +378,24 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
   let progress ← IO.mkRef .idle
   return { edit, editorLabel?, reveal, confirmCfg, applied, progress }
 
+/-- Create a widget backed by a `link : EditLinkData`, which manages semipersistent state. Multiple
+widgets can share one `link`. `display` determines the visual content of the link. See `editLink`
+for more. -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
   let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
   let props : EditLinkProps := {
     link := ← WithRpcRef.mk link, display, defaultIcon
     editAsksEditor := link.edit.needsConfirmation }
+  let mut msg := m!"[apply]{if let some text := display.text? then m!" {text}" else m!""}"
+  if let some { side, content .. } := display.confirmInEditorDisplay? then
+    let confirmMsg := m!"[review]{if let some text := content.text? then m!" {text}" else m!""}"
+    match side with
+    | .before => msg := m!"{confirmMsg} {msg}"
+    | .after  => msg := m!"{msg} {confirmMsg}"
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
-    m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
+    msg
 
 /--
 Creates a clickable widget that applies the `edit : Lsp.WorkspaceEdit` when clicked, or else offers
