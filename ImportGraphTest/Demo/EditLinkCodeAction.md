@@ -54,5 +54,5 @@ Until [lean4#17154](https://github.com/leanprover/lean4/pull/17154) is available
 reject this edit as a quick fix.
 
 16. Choose the quick fix "Insert into other.txt (quick fix)". A notification says that the edit
-    cannot be applied as a code action, and to click its link instead. Nothing is changed.
+    cannot currently be applied as a code action. Nothing is changed.
 17. Click the link. `other.txt` opens, with "inserted" as its first line.
