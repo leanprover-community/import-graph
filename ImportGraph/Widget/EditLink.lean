@@ -11,7 +11,8 @@ public meta import Lean.Widget.UserWidget
 /-!
 # A widget for applying a general `WorkspaceEdit`
 
-This module provides `editLink`, which, given an `edit : WorkspaceEdit`, allows displaying a clickable link in the infoview which applies that edit.
+This module provides `editLink`, which, given an `edit : WorkspaceEdit`, allows displaying a
+clickable link in the infoview which applies that edit.
 
 This includes several features:
 - Semipersistent state while the elaboration snapshot in which the link was produced remains alive:
@@ -225,7 +226,7 @@ structure EditLinkDisplay where
   Note that this is ignored when the edit itself must be confirmed.
 
   To create a standalone link, instead construct an ordinary link via
-  `editLink (edit.requireConfirmation ...)` with`confirmInEditorDisplay? := none` (the default). -/
+  `editLink (edit.requireConfirmation ...)` with `confirmInEditorDisplay? := none` (the default). -/
   confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
@@ -290,9 +291,10 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   }
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
-  // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
-  // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
-  // editor confirm the edit (`confirmWithLabel`), so that applying it anyway does the same.
+  // The link's state: `{ kind }`, where `kind` is a key of `looks`. Mostly an outcome of
+  // `applyEditViaServer` along with its arguments, such as the `reason` for not applying the edit.
+  // Then it also has the `confirmWithLabel` the server was called with, so that applying the edit
+  // anyway does the same.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which declining to confirm returns to.
   const lastApplied = React.useRef(null)
