@@ -29,7 +29,7 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
 -- The outcome when the editor did not apply `edit`, sent from the document at `uri`.
 meta def outcomeOf (edit : WorkspaceEdit) (failureReason? : Option String := none)
     (uri : DocumentUri := "file:///nonexistent/Doc.lean") : IO ApplyEditOutcome :=
-  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "hint"
+  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "fallback"
 
 -- An edit to the text of the current document was out of date.
 meta def insertInDoc : WorkspaceEdit := .insertTextAt "file:///nonexistent/Doc.lean" ⟨0, 0⟩ "x"
@@ -51,8 +51,8 @@ info: ImportGraph.Widget.ApplyEditOutcome.notApplied
 #guard_msgs in #eval
   outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
 
--- With nothing else to go on, the hint.
-/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "hint" -/
+-- With nothing else to go on, the fallback reason.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "fallback" -/
 #guard_msgs in #eval outcomeOf (.createFile "file:///nonexistent/a.txt" "")
 
 -- The user probably declined.

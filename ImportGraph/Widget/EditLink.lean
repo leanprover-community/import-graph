@@ -47,7 +47,7 @@ structure EditLinkData where
   edit : Lsp.WorkspaceEdit
   editorLabel? : Option String
   reveal : RevealLocation
-  notAppliedHint : String
+  notAppliedFallback : String
   confirmCfg : ConfirmConfig
   applied : IO.Ref Bool
   progress : IO.Ref EditProgress
@@ -62,13 +62,13 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-def defaultNotAppliedHint : String :=
+def defaultNotAppliedFallback : String :=
   "The editor did not apply the edit, and did not say why."
 
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
-likeliest reason we can find, or else `hint`. `failureReason?` is the editor's reason. -/
+likeliest reason we can find, or else `fallbackReason`. `failureReason?` is the editor's reason. -/
 def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
-    (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
+    (failureReason? : Option String) (fallbackReason : String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
   if let some reason := failureReason? then return .notApplied reason
@@ -78,13 +78,13 @@ def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   if edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
       s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
-  return .notApplied hint
+  return .notApplied fallbackReason
 
 structure ApplyEditParams where
   /-- A persistent RPC ref backing the link, which stores the status and up-to-date info. -/
   link : WithRpcRef EditLinkData
   /-- Whether to ignore up-to-date checks. -/
-  force : Bool := false
+  ignoreConcerns : Bool := false
   /-- Whether to confirm in the editor preview. -/
   confirmInEditor : Bool := false
 deriving RpcEncodable
@@ -111,13 +111,13 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
-    unless p.force do
+    unless p.ignoreConcerns do
       let toConfirm := found.filter link.confirmCfg
       unless toConfirm.isEmpty do
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Attach the version of the document we just checked, so that the editor
     -- refuses the edits to it if the document changes before the edits are applied.
-    let edit := edit.fillMissingVersion currentFile
+    let edit := edit.fillMissingVersionsFor currentFile
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq currentFile.uri)
     let before ← DiskRecord.record <| others.foldl (init := ∅) (·.insert · #[.whole])
@@ -139,7 +139,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
           link.applied.set true
           let unsaved ← before.filesNotReceivingText
           return .applied <| documentsToShow currentFile edit unsaved link.reveal
-        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedHint
+        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedFallback
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -261,14 +261,14 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
     return () => { mounted = false }
   }, [rs, link])
 
-  const apply = async (force, confirmInEditor) => {
+  const apply = async (ignoreConcerns, confirmInEditor) => {
     // If the editor asks the user to confirm the edit, in its preview, it may leave the edit there
     // for as long as the user takes, so the wait is shown as that.
     setState({ kind: confirmInEditor || editAsksEditor ? 'inEditorPreview' : 'pending' })
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
-        { link, force, confirmInEditor })
+        { link, ignoreConcerns, confirmInEditor })
     } catch (e) {
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
@@ -343,16 +343,16 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 "#
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (notAppliedFallback? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
-  let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  let notAppliedFallback := notAppliedFallback?.getD defaultNotAppliedFallback
   let applied ← IO.mkRef false
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, notAppliedHint, confirmCfg, applied, progress }
+  return { edit, editorLabel?, reveal, notAppliedFallback, confirmCfg, applied, progress }
 
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
-    (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := icon.getD (link.edit.codicon?.getD "edit-sparkle")
+    (iconOverride? : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
+  let icon := iconOverride?.getD (link.edit.codicon?.getD "edit-sparkle")
   let props : EditLinkProps := {
     link := ← WithRpcRef.mk link, display, icon, hoverText
     editAsksEditor := link.edit.needsConfirmation }
@@ -362,11 +362,11 @@ def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
     m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
 
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (icon : Option String := none) (hoverText := "Apply edit")
-    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (iconOverride? : Option String := none) (hoverText := "Apply edit")
+    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg
-  link.widget display icon hoverText
+  let link ← EditLinkData.new edit editorLabel? notAppliedFallback? reveal confirmCfg
+  link.widget display iconOverride? hoverText
 
 end ImportGraph.Widget

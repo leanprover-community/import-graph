@@ -35,7 +35,7 @@ namespace ImportGraph
 /--
 Updates the `TextEdit`s for `doc` in `edit` that don't have a version to the version of `doc`.
 -/
-def Lean.Lsp.WorkspaceEdit.fillMissingVersion (edit : Lean.Lsp.WorkspaceEdit)
+def Lean.Lsp.WorkspaceEdit.fillMissingVersionsFor (edit : Lean.Lsp.WorkspaceEdit)
     (doc : DocumentMeta) : Lean.Lsp.WorkspaceEdit :=
   edit.fillMissingVersions fun uri => if uri.normEq doc.uri then some doc.version else none
 
@@ -48,7 +48,7 @@ def Lean.Lsp.DocumentUri.toDisplayString (uri : Lean.Lsp.DocumentUri) : String :
   (System.Uri.fileUriToPath? uri).elim s!"`{uri}`" (·.toDisplayString)
 
 /-- The name of the document `doc`, in backticks, for use in messages (see
-`ImportGraph.Lsp.DocumentUri.toDisplayString`). -/
+`ImportGraph.Lean.Lsp.DocumentUri.toDisplayString`). -/
 def Lean.Server.DocumentMeta.toDisplayString (doc : DocumentMeta) : String :=
   doc.uri.toDisplayString
 
@@ -125,14 +125,14 @@ def readDisk (path : System.FilePath) (regions : Array FileRegion) : IO (FileSta
   -- Handle line endings the way the server does. Note that this gives us correct Lsp positions.
   return ofText (.ofString text.crlfToLf) regions
 
-/-- Whether a file in state `after` has received text since it was in state `before`. If it was
+/-- Whether a file in state `now` has received text since it was in state `before`. If it was
 created but is still empty, it is not considered to have received text. A file which was deleted
 has not received text. -/
-def receivedTextAfter {regions} (after before : FileStateOf regions) : Bool :=
-  match after, before with
+def receivedTextAfter {regions} (now before : FileStateOf regions) : Bool :=
+  match now, before with
   | .absent, _ => false
-  | _, .absent => after != ofText (FileMap.ofString "") regions
-  | _, _ => after != before
+  | _, .absent => now != ofText (FileMap.ofString "") regions
+  | _, _ => now != before
 
 /-- The array of hashes if `.present` (`none` if `.absent`). -/
 def hashes? {regions} : FileStateOf regions → Option (Array UInt64)
@@ -172,9 +172,9 @@ deriving Inhabited, BEq, Repr
 
 namespace DiskRecord
 
-/-- Capture a `DiskRecord` from the files and dependences referred to in `dependences`. -/
-def record (dependences : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO DiskRecord := do
-  let records ← dependences.foldlM (init := #[]) fun records uri regions => do
+/-- Capture a `DiskRecord` from the files and regions referred to in `regions`. -/
+def record (regions : Std.TreeMap Lsp.DocumentUri (Array FileRegion)) : IO DiskRecord := do
+  let records ← regions.foldlM (init := #[]) fun records uri regions => do
     let some path := System.Uri.fileUriToPath? uri | return records
     return records.push { uri, path, regions, state := ← FileStateOf.readDisk path regions }
   return { records }
