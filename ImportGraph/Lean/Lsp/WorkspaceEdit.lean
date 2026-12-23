@@ -356,7 +356,7 @@ vscode-languageclient then rejects the whole edit. `_toJsonWithNullVersions` wor
 we serialize the edit ourselves, but not where Lean core does, as for the edit of a code action.
 
 TODO: remove along with `_toJsonWithNullVersions`. -/
-def hasUnversionedTextEdits (edit : WorkspaceEdit) : Bool :=
+def _hasUnversionedTextEdits (edit : WorkspaceEdit) : Bool :=
   edit.documentChanges?.any (·.any fun
     | .edit e => e.textDocument.version?.isNone
     | _ => false)

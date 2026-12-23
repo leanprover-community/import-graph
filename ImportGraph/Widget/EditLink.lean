@@ -176,12 +176,13 @@ It gives none while something is under way with the edit from the link (see
 clicked. If it needs confirmation, it is marked with `Lsp.WorkspaceEdit.requireConfirmation`, so
 that the editor asks the user to confirm it, with the reason as its description; an editor which
 cannot ask applies it without asking. It is refused if it changes the text of files other than `doc`
-(see `Lsp.WorkspaceEdit.hasUnversionedTextEdits`).
+(see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`).
 -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
-  if (versioned link.edit).hasUnversionedTextEdits then
+  -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
+  if (versioned link.edit)._hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
