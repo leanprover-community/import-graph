@@ -32,7 +32,7 @@ info: [{"applied": {"toShow": [{"uri": "file:///a.txt"}]}},
 -- The outcome when the editor did not apply `edit`, sent from the document at `uri`.
 meta def outcomeOf (edit : WorkspaceEdit) (failureReason? : Option String := none)
     (uri : DocumentUri := "file:///nonexistent/Doc.lean") : IO ApplyEditOutcome :=
-  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "hint"
+  notAppliedOutcome { (default : DocumentMeta) with uri } edit failureReason? "fallback"
 
 -- An edit to the text of the current document was out of date.
 meta def insertInDoc : WorkspaceEdit := .insertTextAt "file:///nonexistent/Doc.lean" ⟨0, 0⟩ "x"
@@ -54,8 +54,8 @@ info: ImportGraph.Widget.ApplyEditOutcome.notApplied
 #guard_msgs in #eval
   outcomeOf (.insertTextAt "untitled:Untitled-1" ⟨0, 0⟩ "x") (uri := "untitled:Untitled-1")
 
--- With nothing else to go on, the hint.
-/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "hint" -/
+-- With nothing else to go on, the fallback reason.
+/-- info: ImportGraph.Widget.ApplyEditOutcome.notApplied "fallback" -/
 #guard_msgs in #eval outcomeOf (.createFile "file:///nonexistent/a.txt" "")
 
 -- The user probably declined.
@@ -139,7 +139,7 @@ meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := non
   let progress ← IO.mkRef progress
   let cancellation ← CallCancellation.new
   return { source, editorLabel? := none, reveal := .none, baseline?,
-           notAppliedHint := "", confirmCfg := {}, cancellation, priorApplication, progress }
+           notAppliedFallback := "", confirmCfg := {}, cancellation, priorApplication, progress }
 
 /-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
 which `progress` is under way. -/
@@ -148,8 +148,8 @@ meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none
   linkFrom (.eager edit) prior? progress
 
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
-meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
-  match ← codeActionEdit vscodeCaps currentFile link "Title" with
+meta def logCodeActionEdit (link : EditLinkData) (caps := vscodeCaps) : CommandElabM Unit := do
+  match ← codeActionEdit caps currentFile link "Title" with
   -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands
   | .ok edit => logInfo (toString edit._toJsonWithNullVersions)
   | .error reason => logInfo reason
@@ -164,6 +164,21 @@ info: {"documentChanges":
      "newText": "x"}]}]}
 -/
 #guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x"))
+
+-- Unlike clicking the link, a code action does not need the editor to support
+-- `workspace/applyEdit`.
+/--
+info: {"documentChanges":
+ [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]}]}
+-/
+#guard_msgs in run_cmd do
+  logCodeActionEdit (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x"))
+    (caps := { vscodeCaps with
+      workspace? := vscodeCaps.workspace?.map ({ · with applyEdit? := none }) })
 
 -- An edit which needs confirmation asks for it in the editor, with the reason.
 /--

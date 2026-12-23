@@ -499,7 +499,9 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
   let currentFile := currentFileWith currentText dir
   let baseline ← Baseline.record currentFile.uri currentFile.text (edit dir)
   change dir
-  logInfo <| match ← (edit dir).precheck vscodeCaps currentFile baseline prior? with
+  let precheck ←
+    (edit dir).precheck vscodeCaps currentFile baseline prior? (needsApplyEdit := true)
+  logInfo <| match precheck with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>

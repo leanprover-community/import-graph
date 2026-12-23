@@ -47,13 +47,13 @@ structure ShowDocumentParams where
   selection? : Option Range := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-/-- Annotates the given `DocumentChange` (and all of its edits, if applicable) with `id`.
-Overwrites any existing annotations. -/
-def DocumentChange.annotateWith (id : String) : DocumentChange → DocumentChange
-  | .create c => .create { c with annotationId? := id }
-  | .rename r => .rename { r with annotationId? := id }
-  | .delete d => .delete { d with annotationId? := id }
-  | .edit e => .edit { e with edits := e.edits.map ({ · with annotationId? := id }) }
+/-- Annotates the given `DocumentChange` (and all of its edits, if applicable) with
+`annotationId`. Overwrites any existing annotations. -/
+def DocumentChange.annotateWith (annotationId : String) : DocumentChange → DocumentChange
+  | .create c => .create { c with annotationId? := annotationId }
+  | .rename r => .rename { r with annotationId? := annotationId }
+  | .delete d => .delete { d with annotationId? := annotationId }
+  | .edit e => .edit { e with edits := e.edits.map ({ · with annotationId? := annotationId }) }
 
 /-- Whether `e` does not change anything. -/
 def TextEdit.isTrivial (e : TextEdit) : Bool :=
@@ -104,21 +104,21 @@ def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
-/-- Annotates every change in `edit` with the change annotation `id`. (Overwrites any existing
-annotations of the changes and drops all previous `changeAnnotations?`.)
+/-- Annotates every change in `edit` with the change annotation `annotationId`. (Overwrites any
+existing annotations of the changes and drops all previous `changeAnnotations?`.)
 
 Moves `changes?` into `documentChanges?` if necessary first (see
 `migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
-def annotateWith (id : String) (annotation : ChangeAnnotation) (edit : WorkspaceEdit)
+def annotateWith (annotationId : String) (annotation : ChangeAnnotation) (edit : WorkspaceEdit)
     : WorkspaceEdit :=
   let edit := edit.migrateChangesToDocumentChanges
   { edit with
-    documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith id))
+    documentChanges? := edit.documentChanges?.map (·.map (·.annotateWith annotationId))
     changeAnnotations? := Id.run do
       -- Check that there is a change.
       if let some arr := edit.documentChanges? then
         if arr.any (!· matches .edit { edits := #[], .. }) then
-          return some {(id, annotation)}
+          return some {(annotationId, annotation)}
       return none
     }
 
@@ -158,13 +158,13 @@ def needsConfirmation (edit : WorkspaceEdit) : Bool :=
 `none` if it can. Whether it can ask for the confirmation `edit` needs is separate (see
 `confirmationUnsupportedReason?`).
 
-When `inWidget := true` (the default), also checks `workspace.applyEdit?`.
+When `needsApplyEdit := true` (the default), also checks `workspace.applyEdit?`.
 -/
-def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (inWidget := true)
+def unsupportedReason? (caps : ClientCapabilities) (edit : WorkspaceEdit) (needsApplyEdit := true)
     : Option String := do
   let workspace := caps.workspace?.getD {}
   let editCaps := workspace.workspaceEdit?.getD {}
-  unless !inWidget || workspace.applyEdit?.getD false do
+  unless !needsApplyEdit || workspace.applyEdit?.getD false do
     return "The editor does not support edits requested by the Lean server."
   -- Every editor which applies edits supports `changes?`.
   if let some changes := edit.documentChanges? then

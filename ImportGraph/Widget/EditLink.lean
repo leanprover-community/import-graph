@@ -58,7 +58,7 @@ structure EditLinkData where
   reveal : RevealLocation
   /-- The baseline state when the edit was computed, which we use for up-to-date checking. -/
   baseline? : Option Baseline
-  notAppliedHint : String
+  notAppliedFallback : String
   confirmCfg : ConfirmConfig
   cancellation : CallCancellation
   priorApplication : IO.Ref (Option PriorApplication)
@@ -76,13 +76,13 @@ inductive ApplyEditOutcome where
   | cancelled
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-def defaultNotAppliedHint : String :=
+def defaultNotAppliedFallback : String :=
   "The editor did not apply the edit, and did not say why."
 
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
-likeliest reason we can find, or else `hint`. `failureReason?` is the editor's reason. -/
+likeliest reason we can find, or else `fallbackReason`. `failureReason?` is the editor's reason. -/
 def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
-    (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
+    (failureReason? : Option String) (fallbackReason : String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
   if let some reason := failureReason? then return .notApplied reason
@@ -92,7 +92,7 @@ def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   if edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
       s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
-  return .notApplied hint
+  return .notApplied fallbackReason
 
 def unlessCancelled (cancelTk : IO.CancelToken) (k : RequestM (RequestTask ApplyEditOutcome)) :
     RequestM (RequestTask ApplyEditOutcome) := do
@@ -112,8 +112,9 @@ def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
     | .idle => (none, if edit.needsConfirmation then .inEditorPreview else .applying)
     | current => (current.busyReason?, current)
 
-def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline)
-    (force confirmInEditor : Bool) (cancelTk : IO.CancelToken) :
+def checkAndApply (link : EditLinkData) (edit : CheckableWorkspaceEdit)
+    (baseline? : Option Baseline) (ignoreConcerns confirmInEditor : Bool)
+    (cancelTk : IO.CancelToken) :
     RequestM (RequestTask ApplyEditOutcome) := do
   let currentFile := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
@@ -124,12 +125,13 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
     if confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
       { edit with toWorkspaceEdit := marked }
     else edit
-  match ← edit.precheck caps currentFile baseline? (← link.priorApplication.get) with
+  match ← edit.precheck caps currentFile baseline? (← link.priorApplication.get)
+      (needsApplyEdit := true) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
   | .concerns found =>
-    unless force do
+    unless ignoreConcerns do
       let toConfirm := found.filter link.confirmCfg
       -- The editor's own confirmation, if it asks for one, shows the rest.
       let editorAsks := edit.needsConfirmation && (edit.confirmationUnsupportedReason? caps).isNone
@@ -139,7 +141,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
     unlessCancelled cancelTk do
     -- Attach the version of the document we just checked, so that the editor
     -- refuses the edits to it if the document changes before the edits are applied.
-    let edit := edit.fillMissingVersion currentFile
+    let edit := edit.fillMissingVersionsFor currentFile
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq currentFile.uri)
     let before ← DiskRecord.record <| others.foldl (init := ∅) (·.insert · #[.whole])
@@ -161,7 +163,7 @@ def applyChecked (link : EditLinkData) (edit : CheckableWorkspaceEdit) (baseline
           link.priorApplication.set (some .appliedFromLink)
           let unsaved ← before.filesNotReceivingText
           return .applied <| documentsToShow currentFile edit unsaved link.reveal
-        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedHint
+        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedFallback
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -169,49 +171,52 @@ structure ApplyEditParams where
   /-- A persistent RPC ref backing the link, which stores the status and up-to-date info. -/
   link : WithRpcRef EditLinkData
   /-- Whether to ignore up-to-date checks. -/
-  force : Bool := false
+  ignoreConcerns : Bool := false
   /-- Whether to confirm in the editor preview. -/
   confirmInEditor : Bool := false
-  call : String
+  callId : String
 deriving RpcEncodable
 
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
-  let cancelTk ← link.cancellation.token p.call
+  let cancelTk ← link.cancellation.token p.callId
   let outcome ← unlessCancelled cancelTk do
     match link.source with
-    | .eager edit => applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
+    | .eager edit =>
+      checkAndApply link edit link.baseline? p.ignoreConcerns p.confirmInEditor cancelTk
     | .lazy lazy precomputed? =>
       let currentFile := (← RequestM.readDoc).meta
       if let some edit := precomputed? then
         let caps := (← read).initParams.capabilities
-        let prior? ← link.priorApplication.get
-        unless (← edit.precheck caps currentFile link.baseline? prior?).stale do
-          return ← applyChecked link edit link.baseline? p.force p.confirmInEditor cancelTk
+        let checked ← edit.precheck caps currentFile link.baseline? (← link.priorApplication.get)
+          (needsApplyEdit := true)
+        unless checked.stale do
+          return ←
+            checkAndApply link edit link.baseline? p.ignoreConcerns p.confirmInEditor cancelTk
       -- The edit is computed from the files as they are now, the current document included, and
-      -- `applyChecked` attaches the document's version to it, so it needs no baseline.
+      -- `checkAndApply` attaches the document's version to it, so it needs no baseline.
       let computed ← RequestM.asTask (lazy.run cancelTk (some currentFile.text) : IO _)
       RequestM.bindRequestTaskCheap computed fun result => unlessCancelled cancelTk do
         match result with
-        | .ok edit => applyChecked link edit none p.force p.confirmInEditor cancelTk
+        | .ok edit => checkAndApply link edit none p.ignoreConcerns p.confirmInEditor cancelTk
         | .error msg =>
           let msg ← msg.toString
           return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
-    link.cancellation.finish p.call
+    link.cancellation.finish p.callId
     match result with
     | .ok outcome => return outcome
     | .error e => throw e
 
 structure CancelEditParams where
   link : WithRpcRef EditLinkData
-  call : String
+  callId : String
 deriving RpcEncodable
 
 @[server_rpc_method]
 public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bool) := do
-  p.link.val.cancellation.cancel p.call
+  p.link.val.cancellation.cancel p.callId
   return ServerTask.pure <| .ok true
 
 def PriorApplication.hoverText : PriorApplication → String
@@ -219,7 +224,7 @@ def PriorApplication.hoverText : PriorApplication → String
   | .requestedAsCodeAction => "Edit requested as code action"
 
 @[server_rpc_method]
-public def editLinkAppliedViaServer (link : WithRpcRef EditLinkData) :
+public def priorApplicationHoverText (link : WithRpcRef EditLinkData) :
     RequestM (RequestTask (Option String)) := do
   return ServerTask.pure <| .ok ((← link.val.priorApplication.get).map (·.hoverText))
 
@@ -240,25 +245,26 @@ structure EditCodeActionInfo where
   title : String
 deriving TypeName
 
-/-- The edit which the code action of `link`, titled `title`, gives the editor to apply from
-`currentFile` when the user chooses it, or why it gives none.
+/-- The edit which the code action of `link` gives the editor to apply from `currentFile` when the
+user chooses it, or why it gives none.
 
 It gives none while something is under way with the edit from the link (see
 `EditLinkData.progress`). Otherwise, a lazy edit is computed first, without a way to cancel it. The
 edit is then checked with `precheck`, as when the link is clicked. If it needs confirmation, it is
 marked with `Lsp.WorkspaceEdit.requireConfirmation`, so that the editor asks the user to confirm it,
-with the reason as its description; an editor which cannot ask applies it without asking. It is
-refused if it changes the text of files other than `currentFile` (see
-`Lsp.WorkspaceEdit._hasUnversionedTextEdits`). -/
+with `confirmationLabel` as its label and the reason as its description; an editor which cannot ask
+applies it without asking. It is refused if it changes the text of files other than `currentFile`
+(see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`). -/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
-    (link : EditLinkData) (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
+    (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   if let some reason := (← link.progress.get).busyReason? then return .error reason
   match link.source with
   | .eager edit => check edit link.baseline?
   | .lazy lazy precomputed? =>
     if let some edit := precomputed? then
-      let prior? ← link.priorApplication.get
-      unless (← edit.precheck caps currentFile link.baseline? prior?).stale do
+      let checked ← edit.precheck caps currentFile link.baseline? (← link.priorApplication.get)
+        (needsApplyEdit := false)
+      unless checked.stale do
         return ← check edit link.baseline?
     match ← lazy.run (← IO.CancelToken.new) (some currentFile.text) with
     | .ok edit => check edit none
@@ -267,12 +273,13 @@ where
   /-- Checks the edit `edit` of `link` against `baseline?`, as above. -/
   check (edit : CheckableWorkspaceEdit) (baseline? : Option Baseline) :
       IO (Except String Lsp.WorkspaceEdit) := do
-    let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion currentFile
+    let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
     -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
     if (versioned edit.toWorkspaceEdit)._hasUnversionedTextEdits then
       return .error "This edit cannot be applied as a code action, since it changes the text of \
         files other than the current document; click its link instead."
-    match ← edit.precheck caps currentFile baseline? (← link.priorApplication.get) with
+    match ← edit.precheck caps currentFile baseline? (← link.priorApplication.get)
+        (needsApplyEdit := false) with
     | .unsupported reason => return .error reason
     | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
     | .concerns found =>
@@ -280,7 +287,7 @@ where
       if toConfirm.isEmpty then return .ok (versioned edit.toWorkspaceEdit)
       let reason := toConfirm.message
       -- If the editor cannot ask the user to confirm the edit, it applies it without asking.
-      return .ok (versioned (edit.requireConfirmation title reason))
+      return .ok (versioned (edit.requireConfirmation confirmationLabel reason))
 
 /-- Offers the code actions of the edit links whose syntax (see `EditCodeAction.ref`) is on the
 lines of `params.range`.
@@ -426,14 +433,14 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
   const settled = () => lastApplied.current ?? { kind: 'idle' }
   // The ID of the call to `applyEditViaServer` being waited for, if any. The outcomes of other
   // calls, which the user stopped waiting for, are ignored.
-  const call = React.useRef(null)
+  const callId = React.useRef(null)
 
   // When mounted, asks the server whether the edit has been applied already, from this or another
   // widget showing the link, or as a code action, and if so, what to say on hover. Changes nothing
   // if the user has clicked in the meantime.
   React.useEffect(() => {
     let mounted = true
-    rs.call('ImportGraph.Widget.editLinkAppliedViaServer', link)
+    rs.call('ImportGraph.Widget.priorApplicationHoverText', link)
       .then(title => {
         if (!mounted || title == null) return
         const appliedState = { kind: 'applied', title }
@@ -444,9 +451,9 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
     return () => { mounted = false }
   }, [rs, link])
 
-  const apply = async (force, confirmInEditor) => {
+  const apply = async (ignoreConcerns, confirmInEditor) => {
     const id = newCallId()
-    call.current = id
+    callId.current = id
     // If the editor asks the user to confirm the edit, in its preview, it may leave the edit there
     // for as long as the user takes, so the wait is shown as that. A lazy edit is computed first,
     // which can be cancelled, and the widget cannot tell when it is sent, so its wait is shown as
@@ -455,16 +462,16 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
-        { link, force, confirmInEditor, call: id })
+        { link, ignoreConcerns, confirmInEditor, callId: id })
     } catch (e) {
-      if (id !== call.current) return
-      call.current = null
+      if (id !== callId.current) return
+      callId.current = null
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
       return
     }
-    if (id !== call.current) return
-    call.current = null
+    if (id !== callId.current) return
+    callId.current = null
     // The derived JSON of an `ApplyEditOutcome` is its constructor's name if it has no arguments,
     // and otherwise `{ [name]: { ...arguments } }`. The state is `{ kind: name, ...arguments }`.
     const [kind, args] = typeof outcome === 'string' ? [outcome, {}] : Object.entries(outcome)[0]
@@ -482,13 +489,13 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
   // edit had already been sent to the editor, the outcome says what the editor did with it.
   const cancel = () => {
     setState({ kind: 'cancelling' })
-    rs.call('ImportGraph.Widget.cancelEditViaServer', { link, call: call.current })
+    rs.call('ImportGraph.Widget.cancelEditViaServer', { link, callId: callId.current })
       .catch(e => console.warn('Lean widget ImportGraph.Widget.editLink failed to cancel:', e))
   }
 
   // Stops waiting for the call, e.g. if it is computing an edit which cannot be interrupted.
   const stopWaiting = () => {
-    call.current = null
+    callId.current = null
     setState(settled())
   }
 
@@ -558,7 +565,7 @@ export default function ({ link, display, icon, hoverText, editAsksEditor, lazy 
 "#
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
-    (notAppliedHint? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (notAppliedFallback? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
     CoreM EditLinkData := do
@@ -568,19 +575,20 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
   let cancellation ← CallCancellation.new
-  let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  let notAppliedFallback := notAppliedFallback?.getD defaultNotAppliedFallback
   let priorApplication ← IO.mkRef none
   let progress ← IO.mkRef .idle
-  return { source := .eager edit, editorLabel?, reveal, baseline?, notAppliedHint, confirmCfg,
+  return { source := .eager edit, editorLabel?, reveal, baseline?, notAppliedFallback, confirmCfg,
            cancellation, priorApplication, progress }
 
-def EditLinkData.codeAction (link : EditLinkData) (ref : Syntax) (title : String) : CoreM Unit := do
+def EditLinkData.pushCodeAction (link : EditLinkData) (ref : Syntax) (title : String) :
+    CoreM Unit := do
   let info : EditCodeActionInfo := { link, title }
   Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
 
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
-    (icon : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := icon.getD <| match link.source with
+    (iconOverride? : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
+  let icon := iconOverride?.getD <| match link.source with
     | .eager edit | .lazy _ (some edit) => edit.codicon?.getD "edit-sparkle"
     | .lazy _ none => "edit-sparkle"
   let props : EditLinkProps := {
@@ -597,16 +605,16 @@ def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
     m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
 
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (icon : Option String := none) (hoverText := "Apply edit")
-    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (iconOverride? : Option String := none) (hoverText := "Apply edit")
+    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
   let link ←
-    EditLinkData.new edit editorLabel? notAppliedHint? reveal confirmCfg extraDependencies
-  if let some { ref, title } := codeAction? then link.codeAction ref title
-  link.widget display icon hoverText
+    EditLinkData.new edit editorLabel? notAppliedFallback? reveal confirmCfg extraDependencies
+  if let some { ref, title } := codeAction? then link.pushCodeAction ref title
+  link.widget display iconOverride? hoverText
 
 /-- Like `EditLinkData.new`, but for an edit computed by running `mkEdit` when the link is clicked,
 in the context in which `EditLinkData.newLazy` is run (see `Deferred.ofCoreM`). If `mkEdit` throws,
@@ -628,7 +636,7 @@ unless the files have changed since in a way which `Precheck.stale` notices, in 
 is run again. If running it at once fails, the link behaves as without `computeNow`.
 -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
-    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) (computeNow := false) : CoreM EditLinkData := do
   let lazy ← Deferred.ofCoreM mkEdit
@@ -643,23 +651,24 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     Baseline.record currentFileUri (← getFileMap) edit
   let cancellation ← CallCancellation.new
-  let notAppliedHint := notAppliedHint?.getD defaultNotAppliedHint
+  let notAppliedFallback := notAppliedFallback?.getD defaultNotAppliedFallback
   let priorApplication ← IO.mkRef none
   let progress ← IO.mkRef .idle
-  return { source := .lazy lazy precomputed?, editorLabel?, reveal, baseline?, notAppliedHint,
+  return { source := .lazy lazy precomputed?, editorLabel?, reveal, baseline?, notAppliedFallback,
            confirmCfg, cancellation, priorApplication, progress }
 
 /-- Like `editLink`, but computes the edit by running `mkEdit` when the link is clicked:
 `EditLinkData.newLazy` followed by `EditLinkData.widget`, whose arguments it takes. If `codeAction?`
 is given, the edit is also offered as a code action, which computes it when chosen (see
-`EditLinkData.codeAction` and `codeActionEdit`). -/
+`EditLinkData.pushCodeAction` and `codeActionEdit`). -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
-    (icon : Option String := none) (hoverText := "Apply edit")
-    (editorLabel? : Option String := none) (notAppliedHint? : Option String := none)
+    (iconOverride? : Option String := none) (hoverText := "Apply edit")
+    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
     (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {})
     (codeAction? : Option EditCodeAction := none) (computeNow := false) : CoreM MessageData := do
-  let link ← EditLinkData.newLazy mkEdit editorLabel? notAppliedHint? reveal confirmCfg computeNow
-  if let some { ref, title } := codeAction? then link.codeAction ref title
-  link.widget display icon hoverText
+  let link ←
+    EditLinkData.newLazy mkEdit editorLabel? notAppliedFallback? reveal confirmCfg computeNow
+  if let some { ref, title } := codeAction? then link.pushCodeAction ref title
+  link.widget display iconOverride? hoverText
 
 end ImportGraph.Widget
