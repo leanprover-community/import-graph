@@ -9,18 +9,44 @@ public meta import ImportGraph.Widget.EditLink.Check
 public meta import Lean.Server.CodeActions.Basic
 public meta import Lean.Widget.UserWidget
 
+/-!
+# A widget for applying a general `WorkspaceEdit`
+
+This module provides `editLink`, which, given an `edit : WorkspaceEdit`, allows displaying a
+clickable link in the infoview which applies that edit.
+
+This includes several features:
+- Semipersistent state while the elaboration snapshot in which the link was produced remains alive:
+  this allows storing (and visually indicating) information such as whether the edit was
+  successfully applied or not, edit dependencies for up-to-date checking, and more.
+- Interactive confirmation in the infoview when the edit might be stale (e.g. if it was applied
+  already)
+- The ability to request confirmation in the editor diff preview, with an optionally separate button
+- Automatically chosen codicons depending on the nature of the edit
+
+and more. See `editLink` for details.
+-/
+
 open ImportGraph Lean Server
 
 public meta section
 
 namespace ImportGraph.Widget
 
+/-- A location at which to reveal the user's cursor. -/
 inductive RevealLocation where
   | none
+    /-- The topmost location in the first edit. This is computable from the edits themselves before
+    applying them, and is meaningful after applying them too. -/
   | firstEdit
+    /-- A specific location to reveal in a specific file. If a nonempty range, the range is
+    selected. -/
   | location (loc : Lsp.Location)
 deriving Inhabited, BEq
 
+/-- We need to show first the unsaved files to ensure they get opened in the editor at all
+(otherwise the unsaved changes might be invisible; this is an issue in e.g. VS Code). Then we need
+to show the location specified by `reveal`. -/
 def documentsToShow (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     (unsaved : Array Lsp.DocumentUri) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
   let opened := unsaved.map ({ uri := · })
@@ -88,6 +114,8 @@ structure ApplyEditParams where
   confirmWithLabel? : Option String := none
 deriving RpcEncodable
 
+/-- Locks the (shared) state of `link` as appropriate for applying `edit`. If it's busy already and
+can't be claimed, return `some reason`. -/
 def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
     BaseIO (Option String) :=
   link.progress.modifyGet fun
@@ -241,11 +269,13 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
         discard <| EIO.toIO (fun e => .userError e.message) (request.run rc)
         return { title, kind? := "quickfix" } }
 
+/-- Which side of the base link to display on. -/
 inductive EditLinkDisplay.Side where
-  | before
-  | after
+  | /-- Display before the base link. -/ before
+  | /-- Display after the base link. -/ after
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
+-- TODO: merge with `Copy` widget version
 inductive EditLinkDisplay.Content where
   | text (text : String) (hasIcon := true)
   | iconOnly
@@ -290,10 +320,10 @@ structure EditLinkDisplay where
   user to confirm the diff in an editor preview. By default, `none` (i.e. not shown); `some {}`
   shows just a codicon similar to `[⋯]` before the link.
 
-  Note that this is ignored when the edit itself must be confirmed. (To create a "standalone"
-  confirm-in-editor-preview link, use another ordinary link with `edit.requireConfirmation`) and
-  `confirmInEditorDisplay? := none` (the default). It may be backed by the same `EditLinkData` as
-  another link. -/
+  Note that this is ignored when the edit itself must be confirmed.
+
+  To create a standalone link, instead construct an ordinary link via
+  `editLink (edit.requireConfirmation ...)` with `confirmInEditorDisplay? := none` (the default). -/
   confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
@@ -358,9 +388,10 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   }
   const ec = React.useContext(EditorContext)
   const rs = useRpcSession()
-  // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
-  // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
-  // editor confirm the edit (`confirmWithLabel`), so that applying it anyway does the same.
+  // The link's state: `{ kind }`, where `kind` is a key of `looks`. Mostly an outcome of
+  // `applyEditViaServer` along with its arguments, such as the `reason` for not applying the edit.
+  // Then it also has the `confirmWithLabel` the server was called with, so that applying the edit
+  // anyway does the same.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which declining to confirm returns to.
   const lastApplied = React.useRef(null)
@@ -409,11 +440,11 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 
   const { iconName, title, color } = looks[state.kind]
   const codicon = name => 'font-codicon codicon codicon-' + name
-  // The color of a warning or an error, which only codicons and the response's text take.
+  // The color of a warning or an error for the leading codicon or warning/error messages shown.
   const tone = color ? { color } : undefined
   // A part of the link. While the edit is being applied, or handled in the editor preview, no part
   // can be clicked. Otherwise, clicking applies the edit; the link stays clickable once applied,
-  // since the server then asks for confirmation to apply it again.
+  // since the server then (may, depending on the config) ask for confirmation to apply it again.
   const busy = state.kind === 'pending' || state.kind === 'inEditorPreview'
   const part = (confirmWithLabel, partTitle, className, style, ...children) => busy
     ? h('span', { title, className, style }, ...children)
@@ -461,9 +492,9 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
     unsupported: () => ({ severity: 'error', role: 'alert', actions: [] }),
     error: () => ({ severity: 'error', role: 'alert', actions: [] }),
   }[state.kind]?.()
-  // On a line of its own below the link, after a line break. (A block would end its line too, so
+  // Put the response on its own line after the widget. (A block would end its line too, so
   // that a newline after the widget in its message would leave an empty line.)
-  // Its links, if any, follow on a line of their own.
+  // Its links, if any, follow on their own line too.
   const responseLine = response && h('span', { role: response.role },
     h('span', { style: tone }, `${response.severity}: ${state.reason}`),
     ...(response.actions.length > 0
@@ -473,7 +504,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 "#
 
 /-- Create a new backend for an edit link. This manages semipersistent state, like whether the edit
-was applied already, and can be shared among multiple widgets. See `editLink` for details. -/
+was applied already. See `editLink` for details. -/
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
@@ -492,13 +523,12 @@ def EditLinkData.pushCodeAction (link : EditLinkData) (ref : Syntax) (title : St
   let info : EditCodeActionInfo := { link, title }
   Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
 
-/-- Create a widget backed by a `link : EditLinkData`, which manages semipersistent state. Multiple
-widgets can share one `link`. `display` determines the visual content of the link. See `editLink`
-for more. -/
+/-- Create a widget backed by a `link : EditLinkData`, which manages semipersistent state.
+`display` determines the visual content of the link. See `editLink` for more. -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
   let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
   let editAsksEditor := link.edit.needsConfirmation
-  -- Clicking the link itself then asks the editor, so there is no use for a second link which does.
+  -- If the link itself requires confirmation, don't add a separate link.
   let display :=
     if editAsksEditor then { display with confirmInEditorDisplay? := none } else display
   let props : EditLinkProps := {
@@ -518,23 +548,26 @@ def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : Core
 Creates a clickable widget that applies the `edit : Lsp.WorkspaceEdit` when clicked, or else offers
 interactive feedback for why it couldn't be applied.
 
-* `display : EditLinkDisplay`: specifies the visible clickable link text. A `String` may be used
-  directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
-  string plus an icon determined from how the edit modifies file. Using the preset `.confirming s`,
-  where `s` may be given as a `String`, prepends a clickable icon allowing confirmation in the
-  editor diff preview (assuming it's supported). The icons, hover text, and more are configurable;
-  see `EditLinkDisplay` for more configuration options.
-* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
-  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
-  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
-  edit in the editor's diff preview.)
+`display : EditLinkDisplay` specifies the visible clickable link text. A `String` may be used
+directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
+string plus an icon determined from how the edit modifies file.
 
-Optional arguments:
+Using the preset `.confirming s`, where `s` may be given as a `String`, prepends a clickable icon
+allowing confirmation in the editor diff preview (assuming it's supported).
+
+The icons, hover text, and more are configurable; see `EditLinkDisplay` for more configuration
+options.
+
+### Optional arguments:
 
 * `reveal : RevealLocation := .firstEdit`: where to put the cursor once the edit is applied. By
   default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
   `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
   that text will be selected.)
+* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
+  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
+  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
+  edit in the editor's diff preview.)
 -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
