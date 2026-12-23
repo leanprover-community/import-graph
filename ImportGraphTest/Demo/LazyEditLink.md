@@ -43,11 +43,9 @@ This edit takes about five seconds to compute.
 
 This edit also takes about five seconds to compute, but does not notice being cancelled.
 
-8. Click the link, and then `[cancel]`. "Cancelling... [stop waiting]" appears after a moment.
+8. Click the link, and then `[cancel]`. "Cancelling..." appears after a moment.
 9. Wait. Once the five seconds are up, the link looks as it did at first, and `stuck.txt` is not
    created.
-10. Click the link, then `[cancel]`, and then `[stop waiting]`. The link looks as it did at first at
-    once.
 
 ## Also computing the edit when the link is made
 
@@ -56,23 +54,23 @@ These edits say how many times they have been computed. The first time is when t
 
 ### Nothing changed
 
-11. Click the link. `unchanged.txt` opens, with "computation 1" as its first line: the edit was not
+10. Click the link. `unchanged.txt` opens, with "computation 1" as its first line: the edit was not
     computed again.
 
 ### A dependency changed
 
 A file which this edit depends on has changed since the link was made.
 
-12. Click the link. `recomputed.txt` opens, with "computation 2" as its first line: the edit was
+11. Click the link. `recomputed.txt` opens, with "computation 2" as its first line: the edit was
     computed again.
 
 ## As a quick fix
 
 ### Compute the edit when the quick fix is chosen
 
-13. Press `Cmd+.` (`Ctrl+.` on Windows and Linux) and choose "Append a comment (quick fix)". The
+12. Press `Cmd+.` (`Ctrl+.` on Windows and Linux) and choose "Append a comment (quick fix)". The
     comment "computation 1" is added at the end of the file.
-14. Go back to the demo and click the link. It asks "This edit has already been requested as a code
+13. Go back to the demo and click the link. It asks "This edit has already been requested as a code
     action."
-15. Click `[apply anyway]`. A comment with a higher number is added at the end of the file, after the
+14. Click `[apply anyway]`. A comment with a higher number is added at the end of the file, after the
     first.

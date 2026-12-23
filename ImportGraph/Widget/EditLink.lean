@@ -473,8 +473,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   // The latest 'applied' state, which cancelling returns to.
   const lastApplied = React.useRef(null)
   const settled = () => lastApplied.current ?? { kind: 'idle' }
-  // The `AbortController` of the call to `applyEditViaServer` being waited for, if any. The
-  // outcomes of other calls, which the user stopped waiting for, are ignored.
+  // The `AbortController` of the latest call to `applyEditViaServer`. There is only one call at a
+  // time, since the link cannot be clicked until the call finishes.
   const call = React.useRef(null)
 
   // When mounted, asks the server whether the edit has been applied already, from this or another
@@ -513,14 +513,10 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
           return await rs.call('ImportGraph.Widget.lastOutcome', link) ?? 'cancelled'
         })
     } catch (e) {
-      if (controller !== call.current) return
-      call.current = null
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
       return
     }
-    if (controller !== call.current) return
-    call.current = null
     // The derived JSON of an `ApplyEditOutcome` is its constructor's name if it has no arguments,
     // and otherwise `{ [name]: { ...arguments } }`. The state is `{ kind: name, ...arguments }`.
     const [kind, args] = typeof outcome === 'string' ? [outcome, {}] : Object.entries(outcome)[0]
@@ -534,17 +530,11 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     } else setState({ ...outcome, confirmWithLabel })
   }
 
-  // Asks the server to cancel the call being waited for, and keeps waiting for its outcome: if the
-  // edit had already been sent to the editor, the outcome says what the editor did with it.
+  // Asks the server to cancel the call, and keeps waiting for its outcome: if the edit had already
+  // been sent to the editor, the outcome says what the editor did with it.
   const cancel = () => {
     setState({ kind: 'cancelling' })
-    call.current?.abort()
-  }
-
-  // Stops waiting for the call, e.g. if it is computing an edit which cannot be interrupted.
-  const stopWaiting = () => {
-    call.current = null
-    setState(settled())
+    call.current.abort()
   }
 
   // The kind of state, once it has lasted long enough to show its controls. Most edits are applied
@@ -602,8 +592,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   const controls = lingeringKind !== state.kind ? [] : {
     pending: () => [action('[cancel]',
       'Cancel the edit, unless it has already been sent to the editor', cancel)],
-    cancelling: () => ['Cancelling... ', action('[stop waiting]',
-      'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting)],
+    cancelling: () => ['Cancelling...'],
   }[state.kind]?.() ?? []
   // The response shown below the link in some kinds of state: how severe it is, which it begins
   // with, its ARIA role, and links after the reason.
