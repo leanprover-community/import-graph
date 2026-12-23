@@ -310,7 +310,13 @@ def filesNotReceivingText (record : DiskRecord) : IO (Array Lsp.DocumentUri) :=
 
 end DiskRecord
 
+/-- A `WorkspaceEdit` with, potentially, some
+`extraDependencies : Array (Lsp.DocumentUri × FileRegion)` which declare extra file regions which
+the edit depends on. (For example, the result of `#find_home` depends on the range of the
+declaration it inserts below and other dependencies.) -/
 structure CheckableWorkspaceEdit extends Lsp.WorkspaceEdit where
+  /-- Extra file regions considered to be dependencies of the edit (in addition to the targted
+  ranges of the edit itself, which are already taken to be dependencies). -/
   extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]
 deriving Inhabited
 
@@ -325,6 +331,8 @@ private def NormalizedUriMap.addDependence (dependences : NormalizedUriMap (Arra
     NormalizedUriMap (Array FileRegion) :=
   dependences.alter uri.normalize fun d? => some (d?.getD #[] ++ regions)
 
+/-- Exactly the existing targeted file regions themselves from an `edit`, which we consider to be
+dependencies of the edit. These are the regions that would be shown in the editor preview. -/
 def _root_.ImportGraph.Lean.Lsp.WorkspaceEdit.textEditRegions (edit : Lsp.WorkspaceEdit) :
     NormalizedUriMap (Array FileRegion) := Id.run do
   let mut regions : NormalizedUriMap (Array FileRegion) := ∅
@@ -340,7 +348,8 @@ def _root_.ImportGraph.Lean.Lsp.WorkspaceEdit.textEditRegions (edit : Lsp.Worksp
           regions := regions.addDependence e.textDocument.uri textEdit.toFileRegion?.toArray
     | .create c =>
       -- With `ignoreIfExists`, the file may already exist, so later text edits may be to its text.
-      -- This is ignored in the end if it is unnecessary, so it is safe to include it.
+      -- This is ignored in the end by `FileStateOf.change?` if it is unnecessary, so it is safe to
+      -- include it.
       unless c.options?.any (fun o => o.ignoreIfExists && !o.overwrite) do
         created := created.insert c.uri.normalize
     | _ => pure ()
