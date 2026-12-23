@@ -86,7 +86,7 @@ info: [{"content": {"text": {"text": "a", "hasIcon": true}}},
 /-! ## What is shown once an edit is applied -/
 
 /-- A current document. -/
-meta def doc : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
+meta def currentFile : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
 
 /-- An edit inserting at the start of line 2 of `a.txt`. -/
 meta def insertA : WorkspaceEdit := .insertTextAt "file:///d/a.txt" ⟨2, 0⟩ "x"
@@ -98,14 +98,14 @@ info: [{"uri": "file:///d/b.txt"},
   "selection":
   {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}]
 -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .firstEdit
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .firstEdit
 
 /-- info: [] -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #[] .none
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #[] .none
 
 -- The current document again, after the unsaved files.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .none
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .none
 
 /--
 info: [{"uri": "file:///d/c.txt",
@@ -113,13 +113,13 @@ info: [{"uri": "file:///d/c.txt",
   {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}]
 -/
 #guard_msgs in #eval toJson <|
-  documentsToShow doc insertA #[]
+  documentsToShow currentFile insertA #[]
     (.location { uri := "file:///d/c.txt", range := ⟨⟨1, 0⟩, ⟨1, 3⟩⟩ })
 
 -- An edit without a location to show, as with `.none`.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
 #guard_msgs in #eval toJson <|
-  documentsToShow doc { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
+  documentsToShow currentFile { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
     #["file:///d/b.txt"] .firstEdit
 
 /-! ## Manual checks
