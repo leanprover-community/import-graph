@@ -1,5 +1,6 @@
 import ImportGraphTest.AnotherFileWithTransitiveImports
 import ImportGraphTest.Demo.EditLink
+import ImportGraphTest.Demo.EditLinkCodeAction
 import ImportGraphTest.Dot
 import ImportGraphTest.FileWithTransitiveImports
 import ImportGraphTest.FindHome.Viewpoint
