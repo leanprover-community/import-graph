@@ -714,6 +714,9 @@ def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog
   let link ← EditLinkData.new edit (reveal := .none) confirmCfg extraDependencies
   link.pushCodeAction ref title
 
+/-- Creates a backend for an edit link that computes `mkEdit` only when clicked or requested via
+code action (and each time thereafter). If `computeNow := true`, also runs `mkEdit` immediately;
+this can affect e.g. automatic icons in widgets, which depend on the resulting edit. -/
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {}) (computeNow := false) : CoreM EditLinkData := do
@@ -734,6 +737,30 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
   return { source := .lazy lazy precomputed?, reveal, baseline?,
            confirmCfg, priorApplication, progress, lastOutcome }
 
+/--
+Creates a clickable widget that computes
+
+`display : EditLinkDisplay` specifies the visible clickable link text. A `String` may be used
+directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
+string plus an icon determined from how the edit modifies file.
+
+Using the preset `.confirming s`, where `s` may be given as a `String`, prepends a clickable icon
+allowing confirmation in the editor diff preview (assuming it's supported).
+
+The icons, hover text, and more are configurable; see `EditLinkDisplay` for more configuration
+options.
+
+### Optional arguments:
+
+* `reveal : RevealLocation := .firstEdit`: where to put the cursor once the edit is applied. By
+  default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
+  `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
+  that text will be selected.)
+* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
+  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
+  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
+  edit in the editor's diff preview.)
+-/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
@@ -741,5 +768,16 @@ def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisp
   let link ← EditLinkData.newLazy mkEdit reveal confirmCfg computeNow
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
   link.widget display
+
+/-- Offers `edit` exclusively as a code action (without a clickable link).
+
+To retain the link backend created, use `link ← EditLinkData.new ..` followed by
+`link.pushCodeAction ..` instead. -/
+def pushLazyEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
+    [Elab.MonadInfoTree m] (mkEdit : CoreM CheckableWorkspaceEdit) (ref : Syntax) (title : String)
+    (confirmCfg : ConfirmConfig := {})
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m Unit := do
+  let link ← EditLinkData.newLazy edit (reveal := .none) confirmCfg extraDependencies
+  link.pushCodeAction ref title
 
 end ImportGraph.Widget
