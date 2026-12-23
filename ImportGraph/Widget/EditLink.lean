@@ -268,7 +268,8 @@ structure EditCodeActionInfo where
   title : String
 deriving TypeName
 
-/-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot be applied as an error.
+/-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot
+be applied as an error.
 
 If the edit is being applied a second time, or what it depends on has changed, confirms in the editor
 diff preview. -/
@@ -722,9 +723,9 @@ To retain the link backend created, use `link ← EditLinkData.new ..` followed 
 `link.pushCodeAction ..` instead. -/
 def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
     [Elab.MonadInfoTree m] (edit : Lsp.WorkspaceEdit) (ref : Syntax) (title : String)
-    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {})
+    (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m Unit := do
-  let link ← EditLinkData.new edit reveal confirmCfg extraDependencies
+  let link ← EditLinkData.new edit (reveal := .none) confirmCfg extraDependencies
   link.pushCodeAction ref title
 
 def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
