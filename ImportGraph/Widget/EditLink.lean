@@ -734,8 +734,9 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
            confirmCfg, priorApplication, progress, lastOutcome }
 
 /--
-Creates a clickable widget that computes an edit via `mkEdit` when clicked (each time, but without
-persisting any state). If `computeNow := true`, computes immediately as well; this can inform e.g.
+Creates a clickable widget that computes an edit via `mkEdit` when clicked (and again on subsequent
+requests if out of date or if prior attempts failed, but without persisting any state).
+If `computeNow := true`, computes immediately as well; this can inform e.g.
 automatic codicon selection.
 
 See `editLink` for details.
@@ -749,7 +750,8 @@ def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisp
   link.widget display
 
 /-- Offers an edit computed via `mkEdit` exclusively as a code action (without a clickable link).
-Computes the edit only when requested via code action (each time, but without persisting any state).
+Computes the edit only when requested via code action (and again on subsequent requests if out of
+date or if prior attempts failed, but without persisting any state).
 
 To retain the link backend created, use `link ← EditLinkData.newLazy ..` followed by
 `link.pushCodeAction ..` instead. -/
