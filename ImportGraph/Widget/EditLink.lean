@@ -51,7 +51,6 @@ structure EditLinkData where
   reveal : RevealLocation
   /-- The baseline state when the edit was computed, which we use for up-to-date checking. -/
   baseline? : Option Baseline
-  notAppliedFallback : String
   confirmCfg : ConfirmConfig
   priorApplication : IO.Ref (Option PriorApplication)
   progress : IO.Ref EditProgress
@@ -66,13 +65,10 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
-def defaultNotAppliedFallback : String :=
-  "The editor did not apply the edit, and did not say why."
-
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
-likeliest reason we can find, or else `fallbackReason`. `failureReason?` is the editor's reason. -/
+likeliest reason we can find, if any. `failureReason?` is the editor's reason. -/
 def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
-    (failureReason? : Option String) (fallbackReason : String) : IO ApplyEditOutcome := do
+    (failureReason? : Option String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
   if let some reason := failureReason? then return .notApplied reason
@@ -82,7 +78,7 @@ def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   if edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
       s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
-  return .notApplied fallbackReason
+  return .notApplied "The editor did not apply the edit, and did not say why."
 
 structure ApplyEditParams where
   /-- A persistent RPC ref backing the link, which stores the status and up-to-date info. -/
@@ -148,7 +144,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
           link.priorApplication.set (some .appliedFromLink)
           let unsaved ← before.filesNotReceivingText
           return .applied <| documentsToShow currentFile edit unsaved link.reveal
-        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedFallback
+        notAppliedOutcome currentFile edit result.failureReason?
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -265,15 +261,31 @@ def text? : EditLinkDisplay.Content → Option String
 
 end EditLinkDisplay.Content
 
-structure EditLinkDisplay.ConfirmInEditorIcon where
-  side : EditLinkDisplay.Side := .after
+/--
+How to render a clickable button (by default an icon, but possibly text) allowing the user to
+confirm the edit in an editor diff preview.
+-/
+structure EditLinkDisplay.ConfirmInEditorDisplay where
+  /-- Which side of the base link to locate the confirm-in-editor link. -/
+  side : EditLinkDisplay.Side := .before
+  /-- How to display the button. -/
+  content : EditLinkDisplay.Content := .iconOnly
+  /-- The codicon name for the icon. -/
   icon : String := "surround-with"
   hoverText : String := "Review and apply in editor preview"
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
+/-- The visible clickable text and/or icon constituting the link in the infoview. -/
 structure EditLinkDisplay where
   content : EditLinkDisplay.Content
-  confirmInEditorIcon? : Option EditLinkDisplay.ConfirmInEditorIcon := none
+  /-- If `none`, the icon is automatically determined from the nature of the edit. This is ignored
+  if `content := .text _ (hasIcon := false)`. -/
+  iconOverride? : Option String := none
+  hoverText := "Apply edit"
+  /-- Whether to render an additional link alongside the base link which, if clicked, allows the
+  user to confirm the diff in an editor preview. By default, `none` (i.e. not shown); `some {}`
+  shows just a codicon similar to `[⋯]` before the link. -/
+  confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 namespace EditLinkDisplay
@@ -290,6 +302,9 @@ abbrev text (s : String) (hasIcon := true) : EditLinkDisplay :=
 abbrev iconOnly : EditLinkDisplay :=
   { content := .iconOnly }
 
+abbrev confirming (content : Content) : EditLinkDisplay :=
+  { content, confirmInEditorDisplay? := some {} }
+
 def text? (display : EditLinkDisplay) : Option String :=
   display.content.text?
 
@@ -298,8 +313,8 @@ end EditLinkDisplay
 structure EditLinkProps where
   link : WithRpcRef EditLinkData
   display : EditLinkDisplay
-  icon : String
-  hoverText : String
+  /-- The default codicon shown if `display` does not override it. -/
+  defaultIcon : String
   editAsksEditor : Bool
 deriving Server.RpcEncodable
 
@@ -313,10 +328,10 @@ const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
 
-export default function ({ link, display, icon, hoverText, editAsksEditor }) {
+export default function ({ link, display, defaultIcon, editAsksEditor }) {
   // How the link looks in each kind of state.
   const looks = {
-    idle:        { iconName: icon, title: hoverText },
+    idle:        { iconName: display.iconOverride ?? defaultIcon, title: display.hoverText },
     pending:     { iconName: spinner, title: 'Applying edit...' },
     inEditorPreview: { iconName: spinner, title: 'Edit is being handled in the editor preview...' },
     applied:     { iconName: 'check', title: 'Edit applied' },
@@ -396,11 +411,12 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
         className: 'link pointer dim ' + className, style }, ...children)
 
   // A margin of `width` on one side of a codicon, which sets it off from what is next to it: 0.4em
-  // between the status codicon and the text, and 0.2em beside the confirm-in-editor codicon.
+  // between a codicon and its text, and 0.2em beside a confirm-in-editor link which is only a
+  // codicon. (One with text is set off by 0.4em too.)
   const gap = (side, width) => side === 'after' ? { marginRight: width } : { marginLeft: width }
   // Icon-only: the codicon is the content. Otherwise, its text is preceded by the codicon if
   // asked for, or if there is a state to show.
-  const { content, confirmInEditorIcon: confirmIcon } = display
+  const { content, confirmInEditorDisplay: confirmDisplay } = display
   const showIcon = content === 'iconOnly' || content.text.hasIcon || state.kind !== 'idle'
   const contentPart = content === 'iconOnly'
     ? part(false, title, codicon(iconName), tone)
@@ -408,10 +424,16 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
         showIcon &&
           h('span', { className: codicon(iconName), style: { ...tone, ...gap('after', '0.4em') } }),
         content.text.text)
-  const confirmPart = confirmIcon && part(true, confirmIcon.hoverText, codicon(confirmIcon.icon),
-    gap(confirmIcon.side === 'before' ? 'after' : 'before', '0.2em'))
-  const parts = !confirmIcon ? [contentPart]
-    : confirmIcon.side === 'before' ? [confirmPart, contentPart] : [contentPart, confirmPart]
+  // The confirm-in-editor link is laid out like the content, but does not show the state.
+  const confirmGap = width => gap(confirmDisplay.side === 'before' ? 'after' : 'before', width)
+  const confirmPart = confirmDisplay && (confirmDisplay.content === 'iconOnly'
+    ? part(true, confirmDisplay.hoverText, codicon(confirmDisplay.icon), confirmGap('0.2em'))
+    : part(true, confirmDisplay.hoverText, '', confirmGap('0.4em'),
+        confirmDisplay.content.text.hasIcon &&
+          h('span', { className: codicon(confirmDisplay.icon), style: gap('after', '0.4em') }),
+        confirmDisplay.content.text.text))
+  const parts = !confirmDisplay ? [contentPart]
+    : confirmDisplay.side === 'before' ? [confirmPart, contentPart] : [contentPart, confirmPart]
 
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
@@ -440,7 +462,7 @@ export default function ({ link, display, icon, hoverText, editAsksEditor }) {
 "#
 
 def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
-    (notAppliedFallback? : Option String := none) (reveal : RevealLocation := .firstEdit)
+    (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
     CoreM EditLinkData := do
@@ -449,38 +471,55 @@ def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String :=
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
-  let notAppliedFallback := notAppliedFallback?.getD defaultNotAppliedFallback
   let priorApplication ← IO.mkRef none
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, baseline?, notAppliedFallback, confirmCfg, priorApplication,
-           progress }
+  return { edit, editorLabel?, reveal, baseline?, confirmCfg, priorApplication, progress }
 
 def EditLinkData.pushCodeAction (link : EditLinkData) (ref : Syntax) (title : String) :
     CoreM Unit := do
   let info : EditCodeActionInfo := { link, title }
   Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
 
-def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay)
-    (iconOverride? : Option String := none) (hoverText := "Apply edit") : CoreM MessageData := do
-  let icon := iconOverride?.getD (link.edit.codicon?.getD "edit-sparkle")
+def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
+  let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
   let props : EditLinkProps := {
-    link := ← WithRpcRef.mk link, display, icon, hoverText
+    link := ← WithRpcRef.mk link, display, defaultIcon
     editAsksEditor := link.edit.needsConfirmation }
   return .ofWidget
     (← Widget.WidgetInstance.ofHash EditLink.javascriptHash <|
       Server.RpcEncodable.rpcEncode props)
     m!"[click-to-edit]{if let some text := display.text? then m!" {text}" else m!""}"
 
+/--
+Creates a clickable widget that applies the `edit : Lsp.WorkspaceEdit` when clicked, or else offers
+interactive feedback for why it couldn't be applied.
+
+* `display : EditLinkDisplay`: specifies the visible clickable link text. A `String` may be used
+  directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
+  string plus an icon determined from how the edit modifies file. Using the preset `.confirming s`,
+  where `s` may be given as a `String`, prepends a clickable icon allowing confirmation in the
+  editor diff preview (assuming it's supported). The icons, hover text, and more are configurable;
+  see `EditLinkDisplay` for more configuration options.
+* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
+  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
+  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
+  edit in the editor's diff preview.)
+
+Optional arguments:
+
+* `reveal : RevealLocation := .firstEdit`: where to put the cursor once the edit is applied. By
+  default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
+  `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
+  that text will be selected.)
+* (optional) `editorLabel?`
+-/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (iconOverride? : Option String := none) (hoverText := "Apply edit")
-    (editorLabel? : Option String := none) (notAppliedFallback? : Option String := none)
-    (reveal : RevealLocation := .firstEdit)
+    (editorLabel? : Option String := none) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
     (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ←
-    EditLinkData.new edit editorLabel? notAppliedFallback? reveal confirmCfg extraDependencies
+  let link ← EditLinkData.new edit editorLabel? reveal confirmCfg extraDependencies
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
-  link.widget display iconOverride? hoverText
+  link.widget display
 
 end ImportGraph.Widget
