@@ -210,8 +210,8 @@ deriving TypeName
 /-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot
 be applied as an error.
 
-If the edit is being applied a second time, or what it depends on has changed, confirms in the editor
-diff preview. -/
+If the edit is being applied a second time, or what it depends on has changed, confirms in the
+editor diff preview. -/
 def EditLinkData.codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
