@@ -1,4 +1,7 @@
 import ImportGraphTest.AnotherFileWithTransitiveImports
+import ImportGraphTest.Demo.EditLink
+import ImportGraphTest.Demo.EditLinkCheck
+import ImportGraphTest.Demo.EditLinkCodeAction
 import ImportGraphTest.Dot
 import ImportGraphTest.FileWithTransitiveImports
 import ImportGraphTest.FindHome.Viewpoint
@@ -6,6 +9,8 @@ import ImportGraphTest.FromSource
 import ImportGraphTest.Html
 import ImportGraphTest.ImportDiff.Test
 import ImportGraphTest.Imports
+import ImportGraphTest.Lean.Lsp.DocumentUri
+import ImportGraphTest.Lean.Lsp.WorkspaceEdit
 import ImportGraphTest.ImportPretty
 import ImportGraphTest.MinImports.Basic
 import ImportGraphTest.MinImports.Indirect.Attr
@@ -30,5 +35,7 @@ import ImportGraphTest.Used
 import ImportGraphTest.Widget.GoToModule.Msg
 import ImportGraphTest.Widget.Collapsible
 import ImportGraphTest.Widget.Copy
+import ImportGraphTest.Widget.EditLink
+import ImportGraphTest.Widget.EditLink.Check
 import ImportGraphTest.WithSorry.Def
 import ImportGraphTest.WithSorry.Thm
