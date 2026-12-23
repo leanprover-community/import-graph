@@ -741,8 +741,8 @@ Creates a clickable widget that computes an edit via `mkEdit` only when clicked 
 code action (and again on each click or request thereafter, but without persisting state).
 
 If `computeNow := true`, runs `mkEdit` immediately, and only recomputes if its dependencies are out
-of date. Note that computing immediately can affect e.g. automatic icons, which depend on the
-resulting edit itself.
+of date. Note that computing immediately can affect e.g. automatic icon selection, which depends on
+the resulting edit itself.
 
 See `editLink` for details.
 -/
