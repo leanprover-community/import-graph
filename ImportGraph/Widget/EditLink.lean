@@ -74,18 +74,6 @@ def EditProgress.busyReason? : EditProgress → Option String
   | .applying => "This edit is already being applied."
   | .inEditorPreview => "This edit is already being handled in the editor preview."
 
-/-- The data backing an edit link. -/
-structure EditLinkData where
-  source : EditSource
-  reveal : RevealLocation
-  /-- The baseline state when the edit was computed, which we use for up-to-date checking. -/
-  baseline? : Option Baseline
-  confirmCfg : ConfirmConfig
-  cancellation : CallCancellation
-  priorApplication : IO.Ref (Option PriorApplication)
-  progress : IO.Ref EditProgress
-deriving TypeName
-
 inductive ApplyEditOutcome where
   | applied (toShow : Array Lsp.ShowDocumentParams)
   | notApplied (reason : String)
@@ -95,6 +83,20 @@ inductive ApplyEditOutcome where
   | unconfirmed (reason : String)
   | cancelled
 deriving Inhabited, BEq, Repr, ToJson, FromJson
+
+/-- The data backing an edit link. -/
+structure EditLinkData where
+  source : EditSource
+  reveal : RevealLocation
+  /-- The baseline state when the edit was computed, which we use for up-to-date checking. -/
+  baseline? : Option Baseline
+  confirmCfg : ConfirmConfig
+  priorApplication : IO.Ref (Option PriorApplication)
+  progress : IO.Ref EditProgress
+  /-- What the latest finished call of `applyEditViaServer` responded, for a widget which cancelled
+  it (see `lastOutcome`). -/
+  lastOutcome : IO.Ref (Option ApplyEditOutcome)
+deriving TypeName
 
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
 likeliest reason we can find, if any. `failureReason?` is the editor's reason. -/
@@ -194,13 +196,12 @@ structure ApplyEditParams where
   ignoreConcerns : Bool := false
   /-- Whether to confirm in the editor preview, and if so, the label to show there. -/
   confirmWithLabel? : Option String := none
-  callId : String
 deriving RpcEncodable
 
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
-  let cancelTk ← link.cancellation.token p.callId
+  let cancelTk := (← read).cancelTk.cancelledByCancelRequest
   let outcome ← unlessCancelled cancelTk do
     match link.source with
     | .eager edit =>
@@ -224,20 +225,18 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
           let msg ← msg.toString
           return ServerTask.pure <| .ok (.failed s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
-    link.cancellation.finish p.callId
+    link.lastOutcome.set result.toOption
     match result with
     | .ok outcome => return outcome
     | .error e => throw e
 
-structure CancelEditParams where
-  link : WithRpcRef EditLinkData
-  callId : String
-deriving RpcEncodable
-
+-- Lean answers a call which was cancelled with an error, whatever the call returns, but only once
+-- the call has finished. The widget then asks for its outcome here: if the edit had already been
+-- sent to the editor, it may have been applied nonetheless.
 @[server_rpc_method]
-public def cancelEditViaServer (p : CancelEditParams) : RequestM (RequestTask Bool) := do
-  p.link.val.cancellation.cancel p.callId
-  return ServerTask.pure <| .ok true
+public def lastOutcome (link : WithRpcRef EditLinkData) :
+    RequestM (RequestTask (Option ApplyEditOutcome)) := do
+  return ServerTask.pure <| .ok (← link.val.lastOutcome.get)
 
 def PriorApplication.hoverText : PriorApplication → String
   | .appliedFromLink => "Edit applied"
@@ -444,12 +443,6 @@ const warn = 'var(--vscode-editorWarning-foreground)'
 const err = 'var(--vscode-errorForeground)'
 const spinner = 'loading codicon-modifier-spin'
 
-// A random ID for a call to `applyEditViaServer`. It must differ from the IDs of other calls on the
-// same link, which other widgets showing the link may make too, so it cannot merely count.
-const newCallId = () =>
-  Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0'))
-    .join('')
-
 export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   // How the link looks in each kind of state.
   const looks = {
@@ -480,9 +473,9 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   // The latest 'applied' state, which cancelling returns to.
   const lastApplied = React.useRef(null)
   const settled = () => lastApplied.current ?? { kind: 'idle' }
-  // The ID of the call to `applyEditViaServer` being waited for, if any. The outcomes of other
-  // calls, which the user stopped waiting for, are ignored.
-  const callId = React.useRef(null)
+  // The `AbortController` of the call to `applyEditViaServer` being waited for, if any. The
+  // outcomes of other calls, which the user stopped waiting for, are ignored.
+  const call = React.useRef(null)
 
   // When mounted, asks the server whether the edit has been applied already, from this or another
   // widget showing the link, or as a code action, and if so, what to say on hover. Changes nothing
@@ -502,8 +495,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
 
   // `confirmWithLabel` is the label of the edit in the editor's preview, or null not to ask there.
   const apply = async (ignoreConcerns, confirmWithLabel) => {
-    const id = newCallId()
-    callId.current = id
+    const controller = new AbortController()
+    call.current = controller
     // If the editor asks the user to confirm the edit, in its preview, it may leave the edit there
     // for as long as the user takes, so the wait is shown as that. A lazy edit is computed first,
     // which can be cancelled, and the widget cannot tell when it is sent, so its wait is shown as
@@ -513,16 +506,21 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
-        { link, ignoreConcerns, confirmWithLabel, callId: id })
+        { link, ignoreConcerns, confirmWithLabel }, { abortSignal: controller.signal })
+        .catch(async e => {
+          if (!controller.signal.aborted) throw e
+          // A cancelled call fails once it has finished, so ask for its outcome.
+          return await rs.call('ImportGraph.Widget.lastOutcome', link) ?? 'cancelled'
+        })
     } catch (e) {
-      if (id !== callId.current) return
-      callId.current = null
+      if (controller !== call.current) return
+      call.current = null
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
       return
     }
-    if (id !== callId.current) return
-    callId.current = null
+    if (controller !== call.current) return
+    call.current = null
     // The derived JSON of an `ApplyEditOutcome` is its constructor's name if it has no arguments,
     // and otherwise `{ [name]: { ...arguments } }`. The state is `{ kind: name, ...arguments }`.
     const [kind, args] = typeof outcome === 'string' ? [outcome, {}] : Object.entries(outcome)[0]
@@ -540,13 +538,12 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   // edit had already been sent to the editor, the outcome says what the editor did with it.
   const cancel = () => {
     setState({ kind: 'cancelling' })
-    rs.call('ImportGraph.Widget.cancelEditViaServer', { link, callId: callId.current })
-      .catch(e => console.warn('Lean widget ImportGraph.Widget.editLink failed to cancel:', e))
+    call.current?.abort()
   }
 
   // Stops waiting for the call, e.g. if it is computing an edit which cannot be interrupted.
   const stopWaiting = () => {
-    callId.current = null
+    call.current = null
     setState(settled())
   }
 
@@ -644,11 +641,11 @@ def EditLinkData.new {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
-  let cancellation ← (CallCancellation.new : IO _)
   let priorApplication ← (IO.mkRef none : IO _)
   let progress ← (IO.mkRef .idle : IO _)
+  let lastOutcome ← (IO.mkRef none : IO _)
   return { source := .eager edit, reveal, baseline?, confirmCfg,
-           cancellation, priorApplication, progress }
+           priorApplication, progress, lastOutcome }
 
 def EditLinkData.pushCodeAction {m : Type → Type} [Monad m] [Elab.MonadInfoTree m]
     (link : EditLinkData) (ref : Syntax) (title : String) : m Unit := do
@@ -742,11 +739,11 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
   let baseline? ← precomputed?.mapM fun edit => do
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     Baseline.record currentFileUri (← getFileMap) edit
-  let cancellation ← CallCancellation.new
   let priorApplication ← IO.mkRef none
   let progress ← IO.mkRef .idle
+  let lastOutcome ← IO.mkRef none
   return { source := .lazy lazy precomputed?, reveal, baseline?,
-           confirmCfg, cancellation, priorApplication, progress }
+           confirmCfg, priorApplication, progress, lastOutcome }
 
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)

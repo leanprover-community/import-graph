@@ -171,9 +171,9 @@ meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := non
     | .lazy _ none => pure none
   let priorApplication ← IO.mkRef prior?
   let progress ← IO.mkRef progress
-  let cancellation ← CallCancellation.new
+  let lastOutcome ← IO.mkRef none
   return { source, reveal := .none, baseline?,
-           confirmCfg := {}, cancellation, priorApplication, progress }
+           confirmCfg := {}, priorApplication, progress, lastOutcome }
 
 /-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
 which `progress` is under way. -/

@@ -5,36 +5,6 @@ public meta import Lean.Elab.Command
 
 open ImportGraph Lean
 
-/-! ## Cancelling calls -/
-
--- Calls are cancelled by ID, whichever of the call and its cancellation comes first, and the
--- cancellation of one call does not affect another.
-/-- info: [(false, true), (true, true), (false, false)] -/
-#guard_msgs in #eval show IO _ from do
-  let c ← CallCancellation.new
-  -- Call `a` starts, then is cancelled.
-  let tkA ← c.token "a"
-  let before := ← tkA.isSet
-  c.cancel "a"
-  -- Call `b` is cancelled before it starts.
-  c.cancel "b"
-  let tkB ← c.token "b"
-  -- Call `c` runs alongside; cancelling `b` again does not affect it.
-  let tkC ← c.token "c"
-  c.cancel "b"
-  return [(before, ← tkA.isSet), (← tkB.isSet, ← tkB.isSet), (← tkC.isSet, ← tkC.isSet)]
-
--- Once a call has finished, its ID is forgotten: a new call with the same ID starts afresh.
-/-- info: (true, false) -/
-#guard_msgs in #eval show IO _ from do
-  let c ← CallCancellation.new
-  c.cancel "a"
-  let cancelled ← (← c.token "a").isSet
-  c.finish "a"
-  return (cancelled, ← (← c.token "a").isSet)
-
-/-! ## Deferred computations -/
-
 meta def showRun (d : Deferred String) (fileMap? : Option FileMap := none) : IO String := do
   match ← d.run (← IO.CancelToken.new) fileMap? with
   | .ok s => return s!"ok: {s}"

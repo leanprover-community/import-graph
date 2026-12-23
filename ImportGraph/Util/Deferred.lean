@@ -6,7 +6,6 @@ Authors: Thomas R. Murrills
 module
 
 public import Lean.CoreM
-public import Std.Data.HashMap
 
 open Lean
 
@@ -38,27 +37,5 @@ def Deferred.ofCoreM {α : Type} (x : CoreM α) : CoreM (Deferred α) := do
     match ← (run (cancelTk, fileMap?)).toBaseIO with
     | .ok a => return .ok a
     | .error e => return .error e.toMessageData }
-
-structure CallCancellation where
-  tokens : IO.Ref (Std.HashMap String IO.CancelToken)
-
-namespace CallCancellation
-
-def new : BaseIO CallCancellation := do
-  return { tokens := ← IO.mkRef {} }
-
-def token (c : CallCancellation) (id : String) : BaseIO IO.CancelToken := do
-  let fresh ← IO.CancelToken.new
-  c.tokens.modifyGet fun tokens => match tokens[id]? with
-    | some tk => (tk, tokens)
-    | none => (fresh, tokens.insert id fresh)
-
-def cancel (c : CallCancellation) (id : String) : BaseIO Unit := do
-  (← c.token id).set
-
-def finish (c : CallCancellation) (id : String) : BaseIO Unit :=
-  c.tokens.modify (·.erase id)
-
-end CallCancellation
 
 end ImportGraph
