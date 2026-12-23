@@ -84,6 +84,8 @@ structure ApplyEditParams where
   confirmWithLabel? : Option String := none
 deriving RpcEncodable
 
+/-- Locks the (shared) state of `link` as appropriate for applying `edit`. If it's busy already and
+can't be claimed, return `some reason`. -/
 def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
     BaseIO (Option String) :=
   link.progress.modifyGet fun
