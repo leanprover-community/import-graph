@@ -100,7 +100,7 @@ meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
     (prior? : Option PriorApplication := none) (confirmCfg : ConfirmConfig := {}) :
     CommandElabM Unit := withScratchDir fun dir => do
   change dir
-  logInfo <| match ← precheck vscodeCaps (edit dir) prior? with
+  logInfo <| match ← precheck vscodeCaps (edit dir) prior? (needsApplyEdit := true) with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
