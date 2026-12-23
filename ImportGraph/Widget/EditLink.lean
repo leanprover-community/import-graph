@@ -218,7 +218,8 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
   -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
-  if (versioned link.edit.toWorkspaceEdit)._hasUnversionedTextEdits then
+  -- `changes?` is copied since `requireConfirmation` would do so.
+  if (versioned link.edit.toWorkspaceEdit.copyChangesToDocumentChanges)._hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
