@@ -2,6 +2,7 @@ import ImportGraphTest.AnotherFileWithTransitiveImports
 import ImportGraphTest.Demo.EditLink
 import ImportGraphTest.Demo.EditLinkCheck
 import ImportGraphTest.Demo.EditLinkCodeAction
+import ImportGraphTest.Demo.LazyEditLink
 import ImportGraphTest.Dot
 import ImportGraphTest.FileWithTransitiveImports
 import ImportGraphTest.FindHome.Viewpoint
