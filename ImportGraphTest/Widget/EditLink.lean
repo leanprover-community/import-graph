@@ -246,3 +246,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   logInfo m!"{m!"\n".joinSep msgs}"
 
 #edit_link_demo
+
+-- Without a command here, appending to this file would elaborate `#edit_link_demo` again, and so
+-- make new links.
+/-! Comments appended by the links go below. -/
