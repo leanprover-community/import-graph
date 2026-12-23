@@ -7,6 +7,8 @@ open Lean Lsp ImportGraph ImportGraph.Lean.Lsp
 
 /-! ## Serialization -/
 
+-- TODO: remove all uses of `_toJsonWithNullVersions` in this file when lean4#17154 lands
+
 /--
 info: {"documentChanges":
  [{"uri": "file:///a.txt", "kind": "create"},
