@@ -45,7 +45,6 @@ def EditProgress.busyReason? : EditProgress → Option String
 /-- The data backing an edit link. -/
 structure EditLinkData where
   edit : Lsp.WorkspaceEdit
-  editorLabel? : Option String
   reveal : RevealLocation
   confirmCfg : ConfirmConfig
   applied : IO.Ref Bool
@@ -81,8 +80,8 @@ structure ApplyEditParams where
   link : WithRpcRef EditLinkData
   /-- Whether to ignore up-to-date checks. -/
   ignoreConcerns : Bool := false
-  /-- Whether to confirm in the editor preview. -/
-  confirmInEditor : Bool := false
+  /-- Whether to confirm in the editor preview, and if so, the label to show there. -/
+  confirmWithLabel? : Option String := none
 deriving RpcEncodable
 
 def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
@@ -96,12 +95,13 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
   let link := p.link.val
   let currentFile := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
-  let marked := link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
-  -- If the editor cannot ask the user to confirm the edit, it is applied without asking: applying
-  -- it is more useful than holding to the wish to confirm it.
-  let edit := if p.confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
-      marked
-    else link.edit
+  let edit := match p.confirmWithLabel? with
+    | none => link.edit
+    | some label =>
+      let marked := link.edit.requireConfirmation label
+      -- If the editor cannot ask the user to confirm the edit, it is applied without asking:
+      -- applying it is more useful than holding to the wish to confirm it.
+      if (marked.confirmationUnsupportedReason? caps).isNone then marked else link.edit
   match ← precheck caps edit (← link.applied.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
@@ -117,7 +117,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     -- Determine which files are left unsaved
     let others := edit.textEditedFiles.filter (!·.normEq currentFile.uri)
     let before ← DiskRecord.record <| others.foldl (init := ∅) (·.insert · #[.whole])
-    let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
+    let params : Lsp.ApplyWorkspaceEditParams := { edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
     if let some reason ← link.claimFor edit then
       return ServerTask.pure <| .ok (.notApplied reason)
@@ -177,6 +177,9 @@ structure EditLinkDisplay.ConfirmInEditorDisplay where
   /-- The codicon name for the icon. -/
   icon : String := "surround-with"
   hoverText : String := "Review and apply in editor preview"
+  -- The label of the edit in the editor preview. If `none`, the text of the base link, or else its
+  -- hover text.
+  editorLabel? : Option String := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
 
 /-- The visible clickable text and/or icon constituting the link in the infoview. -/
@@ -260,7 +263,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   const rs = useRpcSession()
   // The link's state: `{ kind }`, with `reason` if `kind` is 'unconfirmed', 'notApplied' or
   // 'error'. Mostly an outcome of `applyEditViaServer`, with whether it was asked to have the
-  // editor confirm the edit (`confirmInEditor`), so that applying it anyway does the same.
+  // editor confirm the edit (`confirmWithLabel`), so that applying it anyway does the same.
   const [state, setState] = React.useState({ kind: 'idle' })
   // The latest 'applied' state, which declining to confirm returns to.
   const lastApplied = React.useRef(null)
@@ -281,14 +284,15 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
     return () => { mounted = false }
   }, [rs, link])
 
-  const apply = async (ignoreConcerns, confirmInEditor) => {
+  // `confirmWithLabel` is the label of the edit in the editor's preview, or null not to ask there.
+  const apply = async (ignoreConcerns, confirmWithLabel) => {
     // If the editor asks the user to confirm the edit, in its preview, it may leave the edit there
     // for as long as the user takes, so the wait is shown as that.
-    setState({ kind: confirmInEditor || editAsksEditor ? 'inEditorPreview' : 'pending' })
+    setState({ kind: confirmWithLabel != null || editAsksEditor ? 'inEditorPreview' : 'pending' })
     let outcome
     try {
       outcome = await rs.call('ImportGraph.Widget.applyEditViaServer',
-        { link, ignoreConcerns, confirmInEditor })
+        { link, ignoreConcerns, confirmWithLabel })
     } catch (e) {
       console.warn('Lean widget ImportGraph.Widget.editLink failed:', e)
       setState({ kind: 'error', reason: 'Could not apply the edit; see the developer console.' })
@@ -302,7 +306,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
       lastApplied.current = { kind: 'applied' }
       setState(lastApplied.current)
       for (const show of outcome.toShow) await ec.api.showDocument(show)
-    } else setState({ ...outcome, confirmInEditor })
+    } else setState({ ...outcome, confirmWithLabel })
   }
 
   const { iconName, title, color } = looks[state.kind]
@@ -313,9 +317,9 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   // can be clicked. Otherwise, clicking applies the edit; the link stays clickable once applied,
   // since the server then asks for confirmation to apply it again.
   const busy = state.kind === 'pending' || state.kind === 'inEditorPreview'
-  const part = (confirmInEditor, partTitle, className, style, ...children) => busy
+  const part = (confirmWithLabel, partTitle, className, style, ...children) => busy
     ? h('span', { title, className, style }, ...children)
-    : h('a', { onClick: () => void apply(false, confirmInEditor), title: partTitle,
+    : h('a', { onClick: () => void apply(false, confirmWithLabel), title: partTitle,
         className: 'link pointer dim ' + className, style }, ...children)
 
   // A margin of `width` on one side of a codicon, which sets it off from what is next to it: 0.4em
@@ -327,16 +331,17 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   const { content, confirmInEditorDisplay: confirmDisplay } = display
   const showIcon = content === 'iconOnly' || content.text.hasIcon || state.kind !== 'idle'
   const contentPart = content === 'iconOnly'
-    ? part(false, title, codicon(iconName), tone)
-    : part(false, title, '', undefined,
+    ? part(null, title, codicon(iconName), tone)
+    : part(null, title, '', undefined,
         showIcon &&
           h('span', { className: codicon(iconName), style: { ...tone, ...gap('after', '0.4em') } }),
         content.text.text)
   // The confirm-in-editor link is laid out like the content, but does not show the state.
   const confirmGap = width => gap(confirmDisplay.side === 'before' ? 'after' : 'before', width)
+  const editorLabel = confirmDisplay?.editorLabel ?? content.text?.text ?? display.hoverText
   const confirmPart = confirmDisplay && (confirmDisplay.content === 'iconOnly'
-    ? part(true, confirmDisplay.hoverText, codicon(confirmDisplay.icon), confirmGap('0.2em'))
-    : part(true, confirmDisplay.hoverText, '', confirmGap('0.4em'),
+    ? part(editorLabel, confirmDisplay.hoverText, codicon(confirmDisplay.icon), confirmGap('0.2em'))
+    : part(editorLabel, confirmDisplay.hoverText, '', confirmGap('0.4em'),
         confirmDisplay.content.text.hasIcon &&
           h('span', { className: codicon(confirmDisplay.icon), style: gap('after', '0.4em') }),
         confirmDisplay.content.text.text))
@@ -350,7 +355,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
   const response = {
     unconfirmed: () => ({ severity: 'warning', role: 'status', actions: [
       action('[apply anyway]', 'Apply the edit anyway',
-        () => void apply(true, state.confirmInEditor)),
+        () => void apply(true, state.confirmWithLabel)),
       action('[cancel]', 'Do not apply the edit', () => setState(settled()))] }),
     notApplied: () => ({ severity: 'warning', role: 'status', actions: [] }),
     filesAlreadyExist: () => ({ severity: 'warning', role: 'status', actions: [] }),
@@ -371,21 +376,23 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 
 /-- Create a new backend for an edit link. This manages semipersistent state, like whether the edit
 was applied already, and can be shared among multiple widgets. See `editLink` for details. -/
-def EditLinkData.new (edit : Lsp.WorkspaceEdit) (editorLabel? : Option String := none)
-    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
-    CoreM EditLinkData := do
+def EditLinkData.new (edit : Lsp.WorkspaceEdit) (reveal : RevealLocation := .firstEdit)
+    (confirmCfg : ConfirmConfig := {}) : CoreM EditLinkData := do
   let applied ← IO.mkRef false
   let progress ← IO.mkRef .idle
-  return { edit, editorLabel?, reveal, confirmCfg, applied, progress }
+  return { edit, reveal, confirmCfg, applied, progress }
 
 /-- Create a widget backed by a `link : EditLinkData`, which manages semipersistent state. Multiple
 widgets can share one `link`. `display` determines the visual content of the link. See `editLink`
 for more. -/
 def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : CoreM MessageData := do
   let defaultIcon := link.edit.codicon?.getD "edit-sparkle"
+  let editAsksEditor := link.edit.needsConfirmation
+  -- Clicking the link itself then asks the editor, so there is no use for a second link which does.
+  let display :=
+    if editAsksEditor then { display with confirmInEditorDisplay? := none } else display
   let props : EditLinkProps := {
-    link := ← WithRpcRef.mk link, display, defaultIcon
-    editAsksEditor := link.edit.needsConfirmation }
+    link := ← WithRpcRef.mk link, display, defaultIcon, editAsksEditor }
   let mut msg := m!"[apply]{if let some text := display.text? then m!" {text}" else m!""}"
   if let some { side, content .. } := display.confirmInEditorDisplay? then
     let confirmMsg := m!"[review]{if let some text := content.text? then m!" {text}" else m!""}"
@@ -418,12 +425,11 @@ Optional arguments:
   default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
   `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
   that text will be selected.)
-* (optional) `editorLabel?`
 -/
 def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
-    (editorLabel? : Option String := none) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {}) : CoreM MessageData := do
-  let link ← EditLinkData.new edit editorLabel? reveal confirmCfg
+    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
+    CoreM MessageData := do
+  let link ← EditLinkData.new edit reveal confirmCfg
   link.widget display
 
 end ImportGraph.Widget
