@@ -84,30 +84,31 @@ def insertTextAt (uri : DocumentUri) (pos : Lsp.Position) (text : String) : Work
       textDocument := { uri }
       edits := #[{ range := ⟨pos, pos⟩, newText := text }] }]
 
-/-- Moves the text edits in `edit.changes?` into `edit.documentChanges?` as unversioned
-`TextDocumentEdit`s following the existing `DocumentChanges`.
+/-- If `edit` has no `documentChanges?`, moves the text edits in `edit.changes?` there as
+unversioned `TextDocumentEdit`s. Otherwise, `edit` is left as it is.
 
-Clients which support `documentChanges` may ignore `changes` when both are present
-(vscode-languageclient does), and vscode-languageclient drops the annotations of edits in
-`changes`. -/
+Clients which support `documentChanges` prefer it to `changes` when both are present
+(vscode-languageclient ignores `changes`), and vscode-languageclient drops the annotations of edits
+in `changes`. -/
 def migrateChangesToDocumentChanges (edit : WorkspaceEdit) : WorkspaceEdit :=
-  match edit.changes? with
-  | none => edit
-  | some changes =>
-    let documentChanges := changes.foldl (init := edit.documentChanges?.getD #[])
+  match edit.documentChanges?, edit.changes? with
+  | none, some changes =>
+    let documentChanges := changes.foldl (init := #[])
       fun acc uri edits => acc.push <| .edit { textDocument := { uri }, edits }
     { edit with
       changes? := none
       documentChanges? := some documentChanges }
+  | _, _ => edit
 
-/-- All the changes of `edit` as `DocumentChange`s (migrating `changes?` first). -/
+/-- All the changes of `edit` as `DocumentChange`s: those in `documentChanges?` if it is present,
+and otherwise those in `changes?`. -/
 def allDocumentChanges (edit : WorkspaceEdit) : Array DocumentChange :=
   edit.migrateChangesToDocumentChanges.documentChanges?.getD #[]
 
 /-- Annotates every change in `edit` with the change annotation `annotationId`. (Overwrites any
 existing annotations of the changes and drops all previous `changeAnnotations?`.)
 
-Moves `changes?` into `documentChanges?` if necessary first (see
+If there are no `documentChanges?`, moves `changes?` there first (see
 `migrateChangesToDocumentChanges`), since annotations of edits in `changes?` may be ignored. -/
 def annotateWith (annotationId : String) (annotation : ChangeAnnotation) (edit : WorkspaceEdit)
     : WorkspaceEdit :=
@@ -189,11 +190,12 @@ def confirmationUnsupportedReason? (caps : ClientCapabilities) (edit : Workspace
   let editCaps := (caps.workspace?.bind (·.workspaceEdit?)).getD {}
   if editCaps.changeAnnotationSupport?.isNone then
     return "The editor cannot ask for confirmation before applying this edit."
-  -- vscode-languageclient drops the annotations of edits in `changes?` (see
-  -- `migrateChangesToDocumentChanges`).
+  -- `changes?` is only used without `documentChanges?`, and vscode-languageclient drops the
+  -- annotations of the edits in it (see `migrateChangesToDocumentChanges`).
   let needsConfirmation (textEdit : TextEdit) := textEdit.annotationId?.any fun id =>
     edit.changeAnnotations?.any (·[id]?.any (·.needsConfirmation))
-  if edit.changes?.any (·.any fun _ edits => edits.any needsConfirmation) then
+  if edit.documentChanges?.isNone &&
+      edit.changes?.any (·.any fun _ edits => edits.any needsConfirmation) then
     return "The editor may not ask for confirmation of the edits in `changes`."
   none
 
@@ -330,15 +332,14 @@ def codicon? (edit : WorkspaceEdit) : Option String := Id.run do
   return if files.size == 1 then "diff-single" else "diff-multiple"
 
 /-- For every `TextEdit` in `documentChanges?`, sets the version to `newVersionOf?` its targeted
-document's URI, unless it already has one. (Migrates from `changes?` to `documentChanges?` first to
-ensure that this can be done.)
+document's URI, unless it already has one. (Edits in `changes?` cannot have a version, and are left
+as they are.)
 
 Note that vscode-languageclient does not apply an edit if one of its versions differs from the
 version of the document open in the editor. This therefore allows updating the versions once
 they're known to encourage failing if out-of-date. -/
 def fillMissingVersions (edit : WorkspaceEdit) (newVersionOf? : DocumentUri → Option Nat)
     : WorkspaceEdit :=
-  let edit := edit.migrateChangesToDocumentChanges
   { edit with
     documentChanges? := edit.documentChanges?.map (·.map fun
       | .edit e =>
