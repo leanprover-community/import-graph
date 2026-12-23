@@ -92,11 +92,24 @@ info: [{"hoverText": "Apply edit",
   {"side": "after",
    "icon": "surround-with",
    "hoverText": "Review and apply in editor preview",
+   "editorLabel": "label",
    "content": {"text": {"text": "review", "hasIcon": true}}}}]
 -/
 #guard_msgs in #eval toJson [("a" : EditLinkDisplay), .iconOnly, .confirming "b",
   { content := .text "c" (hasIcon := false), iconOverride? := "beaker", hoverText := "hover",
-    confirmInEditorDisplay? := some { side := .after, content := "review" } }]
+    confirmInEditorDisplay? :=
+      some { side := .after, content := "review", editorLabel? := "label" } }]
+
+/-- An edit inserting at the start of a file, which needs no confirmation. -/
+meta def insertAtStart : WorkspaceEdit := .insertTextAt "file:///nonexistent/a.txt" ⟨0, 0⟩ "x"
+
+/-- info: [review] [apply] b -/
+#guard_msgs in run_cmd liftCoreM do logInfo (← editLink insertAtStart (.confirming "b"))
+
+-- There is no second link to ask for confirmation in the editor if the edit itself does.
+/-- info: [apply] b -/
+#guard_msgs in run_cmd liftCoreM do
+  logInfo (← editLink (insertAtStart.requireConfirmation "label") (.confirming "b"))
 
 /-! ## What is shown once an edit is applied -/
 
@@ -145,7 +158,7 @@ meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let priorApplication ← IO.mkRef prior?
   let progress ← IO.mkRef progress
-  return { edit, editorLabel? := none, reveal := .none, confirmCfg := {},
+  return { edit, reveal := .none, confirmCfg := {},
            priorApplication, progress }
 
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
@@ -287,7 +300,7 @@ elab "#edit_link_demo" : command => liftCoreM do
   let thisFile ← DocumentUri.approxOfFileName (← getFileName)
   let endOfThisFile := fileMap.utf8PosToLspPos fileMap.source.rawEndPos
   -- Two widgets for the same link (see 12 below).
-  let link12 ← EditLinkData.new (insert newTxt) (editorLabel? := "Insert into new.txt")
+  let link12 ← EditLinkData.new (insert newTxt)
   let msgs := [
     ← editLink (.createFile newTxt "created\n") "Create new.txt",
     ← editLink (.createFile newTxt "overwritten!\n") "Create new.txt again",
