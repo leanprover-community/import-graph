@@ -188,7 +188,7 @@ cannot ask applies it without asking. It is refused if it changes the text of fi
 def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
     (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
-  if (versioned link.edit.toWorkspaceEdit).hasUnversionedTextEdits then
+  if (versioned link.edit.toWorkspaceEdit)._hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
