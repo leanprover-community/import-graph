@@ -224,7 +224,7 @@ structure EditLinkDisplay where
 
   Note that this is ignored when the edit itself must be confirmed.
 
-  To create a standalone link, instead use construct an ordinary link via
+  To create a standalone link, instead construct an ordinary link via
   `editLink (edit.requireConfirmation ...)` with`confirmInEditorDisplay? := none` (the default). -/
   confirmInEditorDisplay? : Option EditLinkDisplay.ConfirmInEditorDisplay := none
 deriving Inhabited, BEq, Repr, ToJson, FromJson
