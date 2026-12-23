@@ -228,7 +228,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
         | .ok edit => checkAndApply link edit none p.ignoreConcerns p.confirmWithLabel? cancelTk
         | .error msg =>
           let msg ← msg.toString
-          return ServerTask.pure <| .ok (.notApplied s!"Could not compute the edit: {msg}")
+          return ServerTask.pure <| .ok (.failed s!"Could not compute the edit: {msg}")
   RequestM.mapTaskCheap outcome fun result => do
     link.cancellation.finish p.callId
     match result with
@@ -472,7 +472,7 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     filesAlreadyExist: { iconName: 'warning',
       title: 'Edit not applied: it would create files which already exist', color: warn },
     failed:      { iconName: 'error',
-      title: 'Edit not applied: the editor reported an error', color: err },
+      title: 'Edit not applied: an error occurred', color: err },
     unsupported: { iconName: 'error',
       title: 'Edit not applied: the editor does not support it', color: err },
     error:       { iconName: 'error',
@@ -558,6 +558,15 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     setState(settled())
   }
 
+  // Whether the edit has been pending for long enough to offer to cancel it. Most edits are applied
+  // at once, and the control would only flash.
+  const [offerCancel, setOfferCancel] = React.useState(false)
+  React.useEffect(() => {
+    if (state.kind !== 'pending') return
+    const timer = setTimeout(() => setOfferCancel(true), 400)
+    return () => { clearTimeout(timer); setOfferCancel(false) }
+  }, [state.kind])
+
   const { iconName, title, color } = looks[state.kind]
   const codicon = name => 'font-codicon codicon codicon-' + name
   // The color of a warning or an error for the leading codicon or warning/error messages shown.
@@ -602,8 +611,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     h('a', { onClick, title, className: 'link pointer dim' }, text)
   // Controls shown right after the link while the edit is being applied.
   const controls = {
-    pending: () => [action('[cancel]',
-      'Cancel the edit, unless it has already been sent to the editor', cancel)],
+    pending: () => offerCancel ? [action('[cancel]',
+      'Cancel the edit, unless it has already been sent to the editor', cancel)] : [],
     cancelling: () => ['Cancelling... ', action('[stop waiting]',
       'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting)],
   }[state.kind]?.() ?? []
