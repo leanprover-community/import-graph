@@ -97,7 +97,6 @@ def slice (r : FileRegion) (text : FileMap) : String.Slice :=
 def hashesAt (regions : Array FileRegion) (text : FileMap) : Vector UInt64 regions.size :=
   regions.toVector.map fun region => hash (region.slice text)
 
-/-- The parts of `r` outside `cut`: none, one or two regions, which do not overlap `cut`. -/
 def minus (r cut : FileRegion) : Array FileRegion := Id.run do
   -- Whether `p` comes before the stop `stop?`, which is the end of the file if `none`.
   let before (p : Lsp.Position) (stop? : Option Lsp.Position) := stop?.all (compare p · |>.isLT)
@@ -326,9 +325,6 @@ private def NormalizedUriMap.addDependence (dependences : NormalizedUriMap (Arra
     NormalizedUriMap (Array FileRegion) :=
   dependences.alter uri.normalize fun d? => some (d?.getD #[] ++ regions)
 
-/-- The regions of the existing text of each file which the text edits of `edit` replace, or the
-lines they insert into (see `Lean.Lsp.TextEdit.toFileRegion?`). Text edits to a file which `edit`
-has created by then, without `ignoreIfExists` (or with `overwrite`), are left out. -/
 def _root_.ImportGraph.Lean.Lsp.WorkspaceEdit.textEditRegions (edit : Lsp.WorkspaceEdit) :
     NormalizedUriMap (Array FileRegion) := Id.run do
   let mut regions : NormalizedUriMap (Array FileRegion) := ∅
