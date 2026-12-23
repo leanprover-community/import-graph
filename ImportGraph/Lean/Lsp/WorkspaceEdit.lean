@@ -356,13 +356,7 @@ def fillMissingVersions (edit : WorkspaceEdit) (newVersionOf? : DocumentUri → 
         else .edit e
       | change => change) }
 
-/-- Whether `edit.documentChanges?` has a text edit to a document without a version.
-
-Lean core's `ToJson` omits the version of such an edit, where LSP requires `"version": null`, and
-vscode-languageclient then rejects the whole edit. `_toJsonWithNullVersions` works around this where
-we serialize the edit ourselves, but not where Lean core does, as for the edit of a code action.
-
-TODO: remove along with `_toJsonWithNullVersions`. -/
+-- TODO: remove along with `_toJsonWithNullVersions`.
 def _hasUnversionedTextEdits (edit : WorkspaceEdit) : Bool :=
   edit.documentChanges?.any (·.any fun
     | .edit e => e.textDocument.version?.isNone

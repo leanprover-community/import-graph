@@ -161,8 +161,6 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
-/-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
-which `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline ← Baseline.record currentFile.uri currentFile.text edit
@@ -171,7 +169,6 @@ meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none
   return { edit, reveal := .none, baseline? := some baseline,
            confirmCfg := {}, priorApplication, progress }
 
-/-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) (caps := vscodeCaps) : CommandElabM Unit := do
   match ← codeActionEdit caps currentFile link "Title" with
   -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands

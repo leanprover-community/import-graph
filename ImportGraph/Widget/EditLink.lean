@@ -187,37 +187,20 @@ public def priorApplicationHoverText (link : WithRpcRef EditLinkData) :
     RequestM (RequestTask (Option String)) := do
   return ServerTask.pure <| .ok ((← link.val.priorApplication.get).map (·.hoverText))
 
-/-- A code action which offers an edit link's edit, besides the link itself (see `editLink`). -/
 structure EditCodeAction where
-  /-- The syntax at which the code action is offered: whenever the cursor or selection is on one of
-  its lines. -/
   ref : Syntax
-  /-- The title of the code action. -/
   title : String
 deriving Inhabited, BEq, Repr
 
-/-- The info tree entry for an `EditCodeAction`, which `editLinkCodeActions` looks for. -/
 structure EditCodeActionInfo where
-  /-- The link whose edit the code action offers. -/
   link : EditLinkData
-  /-- The title of the code action. -/
   title : String
 deriving TypeName
 
-/-- The edit which the code action of `link` gives the editor to apply from `currentFile` when the
-user chooses it, or why it gives none.
-
-It gives none while something is under way with the edit from the link (see
-`EditLinkData.progress`). Otherwise, the edit is checked with `precheck`, as when the link is
-clicked. If it needs confirmation, it is marked with `Lsp.WorkspaceEdit.requireConfirmation`, so
-that the editor asks the user to confirm it, with `confirmationLabel` as its label and the reason as
-its description; an editor which cannot ask applies it without asking. It is refused if it changes
-the text of files other than `currentFile` (see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`).
--/
 def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
-  -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
+  -- TODO: remove this refusal when lean4#17154 lands
   -- `changes?` is copied since `requireConfirmation` would do so.
   if (versioned
       link.edit.toWorkspaceEdit.copyChangesToDocumentChanges)._hasUnversionedTextEdits then
@@ -235,14 +218,6 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     -- If the editor cannot ask the user to confirm the edit, it applies it without asking.
     return .ok (versioned (link.edit.requireConfirmation confirmationLabel reason))
 
-/-- Offers the code actions of the edit links whose syntax (see `EditCodeAction.ref`) is on the
-lines of `params.range`.
-
-When one is chosen, `codeActionEdit` gives its edit, and the link records that its code action was
-chosen (see `PriorApplication.requestedAsCodeAction`). If it gives none, the editor is asked to show
-why, with a `window/showMessageRequest` request whose response is not awaited. Lean computes the
-code actions again when one is chosen (see `Lean.Server.handleCodeActionResolve`), so the document
-is then as it is at that moment. -/
 @[code_action_provider]
 def editLinkCodeActions : CodeActionProvider := fun params snap => do
   let rc ← read
