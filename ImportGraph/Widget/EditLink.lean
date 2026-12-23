@@ -432,7 +432,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
     } else setState({ ...outcome, confirmWithLabel })
   }
 
-  const { iconName, title, color } = looks[state.kind]
+  const { iconName, color } = looks[state.kind]
+  const title = state.title ?? looks[state.kind].title
   const codicon = name => 'font-codicon codicon codicon-' + name
   // The color of a warning or an error for the leading codicon or warning/error messages shown.
   const tone = color ? { color } : undefined
