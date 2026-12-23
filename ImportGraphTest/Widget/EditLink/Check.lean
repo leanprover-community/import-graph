@@ -111,7 +111,7 @@ meta def withScratchDir (k : System.FilePath → CommandElabM Unit) : CommandEla
     k dir
 
 /-- `Doc.lean` in `dir`, as the current document with text `text`. -/
-meta def docWith (text : String) (dir : System.FilePath) : DocumentMeta :=
+meta def currentFileWith (text : String) (dir : System.FilePath) : DocumentMeta :=
   docAt (System.Uri.pathToUri (dir / "Doc.lean")) text
 
 /-- In a scratch directory `dir` (see `withScratchDir`), runs `setup dir`, takes a baseline for
@@ -128,10 +128,10 @@ meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
   setup dir
   let edit : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (docWith before dir).uri (FileMap.ofString before) edit
+  let baseline ← Baseline.record (currentFileWith before dir).uri (FileMap.ofString before) edit
   change dir
-  let doc := docWith after dir
-  let concerns : Concerns := { dependencyChanges := ← baseline.changes doc }
+  let currentFile := currentFileWith after dir
+  let concerns : Concerns := { dependencyChanges := ← baseline.changes currentFile }
   let concerns := if editorConfirms then concerns.notShownInPreview edit else concerns
   logInfo (repr (concerns.dependencyChanges.map (·.message)))
 
@@ -484,21 +484,22 @@ run_cmd notReceivingTextAfter fun dir => IO.FS.writeFile (dir / "new.txt") "crea
 /-! ## Deciding whether to send an edit -/
 
 /-- In a scratch directory `dir` (see `withScratchDir`), takes a baseline for `edit dir`, with
-`Doc.lean` as the current document with text `doc`, runs `change dir`, prechecks the edit, and logs
-whether it is refused, and otherwise what the user would be asked to confirm, as `confirmCfg`
+`Doc.lean` as the current file with text `currentText`, runs `change dir`, prechecks the edit, and
+logs whether it is refused, and otherwise what the user would be asked to confirm, as `confirmCfg`
 selects, and, if `editorConfirms`, as the editor's preview of the edit does not show (see
 `Concerns.notShownInPreview`). -/
 meta def precheckAfter (edit : System.FilePath → WorkspaceEdit)
-    (change : System.FilePath → IO Unit := fun _ => pure ()) (doc := "")
+    (change : System.FilePath → IO Unit := fun _ => pure ()) (currentText := "")
     (prior? : Option PriorApplication := none) (confirmCfg : ConfirmConfig := {})
     (editorConfirms := false)
     (extra : System.FilePath → Array (DocumentUri × FileRegion) := fun _ => #[]) :
     CommandElabM Unit := withScratchDir fun dir => do
   let edit (dir : System.FilePath) : CheckableWorkspaceEdit :=
     { toWorkspaceEdit := edit dir, extraDependencies := extra dir }
-  let baseline ← Baseline.record (docWith doc dir).uri (FileMap.ofString doc) (edit dir)
+  let currentFile := currentFileWith currentText dir
+  let baseline ← Baseline.record currentFile.uri currentFile.text (edit dir)
   change dir
-  logInfo <| match ← (edit dir).precheck vscodeCaps (docWith doc dir) baseline prior? with
+  logInfo <| match ← (edit dir).precheck vscodeCaps currentFile baseline prior? with
     | .unsupported reason => s!"unsupported: {reason}"
     | .filesAlreadyExist files => s!"files already exist: {alreadyExistingFilesMessage files}"
     | .concerns found =>
@@ -578,7 +579,7 @@ info: asks: This edit has already been applied. `old.txt` has changed in line 1 
 
 -- Edits to the current document need no confirmation, unless it has changed.
 /-- info: nothing to ask -/
-#guard_msgs in run_cmd precheckAfter (replaceFirstLine "Doc.lean") (doc := "a\n")
+#guard_msgs in run_cmd precheckAfter (replaceFirstLine "Doc.lean") (currentText := "a\n")
 
 -- As LSP numbers them: `Created` is 1, `Changed` 2 and `Deleted` 3.
 /-- info: #[1, 3, 2] -/

@@ -89,7 +89,7 @@ info: [{"content": {"text": {"text": "a", "hasIcon": true}}},
 /-! ## What is shown once an edit is applied -/
 
 /-- A current document. -/
-meta def doc : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
+meta def currentFile : DocumentMeta := { (default : DocumentMeta) with uri := "file:///d/Doc.lean" }
 
 /-- An edit inserting at the start of line 2 of `a.txt`. -/
 meta def insertA : WorkspaceEdit := .insertTextAt "file:///d/a.txt" ⟨2, 0⟩ "x"
@@ -101,14 +101,14 @@ info: [{"uri": "file:///d/b.txt"},
   "selection":
   {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}}}]
 -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .firstEdit
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .firstEdit
 
 /-- info: [] -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #[] .none
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #[] .none
 
 -- The current document again, after the unsaved files.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
-#guard_msgs in #eval toJson <| documentsToShow doc insertA #["file:///d/b.txt"] .none
+#guard_msgs in #eval toJson <| documentsToShow currentFile insertA #["file:///d/b.txt"] .none
 
 /--
 info: [{"uri": "file:///d/c.txt",
@@ -116,23 +116,24 @@ info: [{"uri": "file:///d/c.txt",
   {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}}}]
 -/
 #guard_msgs in #eval toJson <|
-  documentsToShow doc insertA #[]
+  documentsToShow currentFile insertA #[]
     (.location { uri := "file:///d/c.txt", range := ⟨⟨1, 0⟩, ⟨1, 3⟩⟩ })
 
 -- An edit without a location to show, as with `.none`.
 /-- info: [{"uri": "file:///d/b.txt"}, {"uri": "file:///d/Doc.lean"}] -/
 #guard_msgs in #eval toJson <|
-  documentsToShow doc { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
+  documentsToShow currentFile { documentChanges? := some #[.delete { uri := "file:///d/a.txt" }] }
     #["file:///d/b.txt"] .firstEdit
 
 /-! ## Code actions -/
 
-/-- A link to the edit from `source`, made from `doc`, whose edit was applied before as `prior?`
-says, and with which `progress` is under way. -/
+/-- A link to the edit from `source`, made from `currentFile`, whose edit was applied before as
+`prior?` says, and with which `progress` is under way. -/
 meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline? ← match source with
-    | .eager edit | .lazy _ (some edit) => some <$> Baseline.record doc.uri doc.text edit
+    | .eager edit | .lazy _ (some edit) =>
+      some <$> Baseline.record currentFile.uri currentFile.text edit
     | .lazy _ none => pure none
   let priorApplication ← IO.mkRef prior?
   let progress ← IO.mkRef progress
@@ -140,15 +141,15 @@ meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := non
   return { source, editorLabel? := none, reveal := .none, baseline?,
            notAppliedHint := "", confirmCfg := {}, cancellation, priorApplication, progress }
 
-/-- A link to `edit` from `doc`, whose edit was applied before as `prior?` says, and with which
-`progress` is under way. -/
+/-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
+which `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData :=
   linkFrom (.eager edit) prior? progress
 
 /-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) : CommandElabM Unit := do
-  match ← codeActionEdit vscodeCaps doc link "Title" with
+  match ← codeActionEdit vscodeCaps currentFile link "Title" with
   -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands
   | .ok edit => logInfo (toString edit._toJsonWithNullVersions)
   | .error reason => logInfo reason
@@ -162,7 +163,7 @@ info: {"documentChanges":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
      "newText": "x"}]}]}
 -/
-#guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x"))
+#guard_msgs in run_cmd do logCodeActionEdit (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x"))
 
 -- An edit which needs confirmation asks for it in the editor, with the reason.
 /--
@@ -180,17 +181,18 @@ info: {"documentChanges":
    "description": "This edit has already been applied."}}}
 -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (prior? := some .appliedFromLink))
+  logCodeActionEdit
+    (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") (prior? := some .appliedFromLink))
 
 -- An edit with which something is under way from its link gives no code action edit.
 /-- info: This edit is already being applied. -/
 #guard_msgs in run_cmd do
-  logCodeActionEdit (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (progress := .applying))
+  logCodeActionEdit (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") (progress := .applying))
 
 /-- info: This edit is already being handled in the editor preview. -/
 #guard_msgs in run_cmd do
   logCodeActionEdit
-    (← linkTo (.insertTextAt doc.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
+    (← linkTo (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") (progress := .inEditorPreview))
 
 -- An edit to the text of another file cannot be a code action yet.
 -- TODO: remove this refusal when lean4#17154 lands
@@ -210,27 +212,27 @@ info: {"documentChanges":
      "newText": "x"}]}]}
 -/
 #guard_msgs in run_cmd do
-  let edit : WorkspaceEdit := .insertTextAt doc.uri ⟨0, 0⟩ "x"
+  let edit : WorkspaceEdit := .insertTextAt currentFile.uri ⟨0, 0⟩ "x"
   logCodeActionEdit (← linkFrom (.lazy { run := fun _ _ => pure (.ok edit) } none))
 
 /-- info: Could not compute the edit: boom -/
 #guard_msgs in run_cmd do
   logCodeActionEdit (← linkFrom (.lazy { run := fun _ _ => pure (.error "boom") } none))
 
-/-- A lazy link from `doc` whose edit, computed when the link was made, inserts `made` within its
-first line, and which, computed again, inserts `again from ` and the text it is computed from (with
-its line breaks removed) there. -/
+/-- A lazy link from `currentFile` whose edit, computed when the link was made, inserts `made`
+within its first line, and which, computed again, inserts `again from ` and the text it is computed
+from (with its line breaks removed) there. -/
 meta def precomputedLink : IO EditLinkData :=
   let insert (text : String) : CheckableWorkspaceEdit :=
-    WorkspaceEdit.insertTextAt doc.uri ⟨0, 1⟩ text
+    WorkspaceEdit.insertTextAt currentFile.uri ⟨0, 1⟩ text
   let again (fileMap? : Option FileMap) :=
     insert s!"again from {(fileMap?.map (·.source.replace "\n" "")).getD "nothing"}"
   linkFrom (.lazy { run := fun _ fileMap? => pure (.ok (again fileMap?)) } (some (insert "made")))
 
-/-- Logs the text which the code action edit of `link`, chosen from `fromDoc`, inserts. -/
-meta def logInserted (link : EditLinkData) (fromDoc : DocumentMeta := doc) :
+/-- Logs the text which the code action edit of `link`, chosen from `currentFile`, inserts. -/
+meta def logInserted (link : EditLinkData) (currentFile : DocumentMeta := currentFile) :
     CommandElabM Unit := do
-  match ← codeActionEdit vscodeCaps fromDoc link "Title" with
+  match ← codeActionEdit vscodeCaps currentFile link "Title" with
   | .ok edit => logInfo m!"{edit.textEdits.map (·.2.newText)}"
   | .error reason => logInfo reason
 
@@ -242,7 +244,7 @@ meta def logInserted (link : EditLinkData) (fromDoc : DocumentMeta := doc) :
 -- has changed.
 /-- info: [again from changed] -/
 #guard_msgs in run_cmd do
-  logInserted (← precomputedLink) { doc with text := .ofString "changed\n" }
+  logInserted (← precomputedLink) { currentFile with text := .ofString "changed\n" }
 
 /-! ## Manual checks
 

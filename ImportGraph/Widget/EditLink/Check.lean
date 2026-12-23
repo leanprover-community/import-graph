@@ -44,7 +44,7 @@ def Lean.Lsp.WorkspaceEdit.fillMissingVersion (edit : Lean.Lsp.WorkspaceEdit)
 def System.FilePath.toDisplayString (path : System.FilePath) : String :=
   s!"`{path.fileName.getD path.toString}`"
 
-/-- The name of the document `doc` as a filename if possible, in backticks, for use in messages. -/
+/-- The name of the document `uri` as a filename if possible, in backticks, for use in messages. -/
 def Lean.Lsp.DocumentUri.toDisplayString (uri : Lean.Lsp.DocumentUri) : String :=
   (System.Uri.fileUriToPath? uri).elim s!"`{uri}`" (·.toDisplayString)
 
