@@ -30,8 +30,7 @@ meta def replaceSecondLine (file : DocumentUri) : WorkspaceEdit :=
 #demo in
 run_cmd liftCoreM do
   let file ← demoFile "edit-link-check/changed.txt" "one\ntwo\nthree\n"
-  logInfo (← editLink (replaceSecondLine file) "Replace the second line of changed.txt"
-    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }))
+  logInfo (← editLink (replaceSecondLine file) "Replace the second line of changed.txt")
   discard <| demoFile "edit-link-check/changed.txt" "one\nnot two\nthree\n"
 
 /-! ### Another line changed -/
@@ -40,8 +39,7 @@ run_cmd liftCoreM do
 #demo in
 run_cmd liftCoreM do
   let file ← demoFile "edit-link-check/elsewhere.txt" "one\ntwo\nthree\n"
-  logInfo (← editLink (replaceSecondLine file) "Replace the second line of elsewhere.txt"
-    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }))
+  logInfo (← editLink (replaceSecondLine file) "Replace the second line of elsewhere.txt")
   discard <| demoFile "edit-link-check/elsewhere.txt" "one\ntwo\nnot three\n"
 
 /-! ### The file was created -/
@@ -81,7 +79,8 @@ run_cmd liftCoreM do
 #demo in
 run_cmd liftCoreM do
   let file ← demoFile "edit-link-check/unsaved.txt" "one\ntwo\nthree\n"
-  logInfo (← editLink (replaceSecondLine file) "Replace the second line of unsaved.txt")
+  logInfo (← editLink (replaceSecondLine file) "Replace the second line of unsaved.txt"
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true }))
 
 /-! ## Files which the edit only relies on -/
 
@@ -109,8 +108,7 @@ run_cmd liftCoreM do
   logInfo (← editLink (replaceSecondLine file) "Replace the second line of unchecked.txt"
     (confirmCfg := {
       ifAlreadyApplied := false
-      ifDependenciesChanged := false
-      ifDependsOnPossiblyUnsavedFiles := false }))
+      ifDependenciesChanged := false }))
   discard <| demoFile "edit-link-check/unchecked.txt" "one\nnot two\nthree\n"
 
 /-! ### Leave it to the editor preview -/

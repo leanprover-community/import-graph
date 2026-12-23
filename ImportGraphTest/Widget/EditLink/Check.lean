@@ -506,46 +506,53 @@ meta def createIn (file : String) (dir : System.FilePath) : WorkspaceEdit :=
 /--
 info: asks: This edit ignores any unsaved changes to `old.txt`.
 -/
-#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt")
-
-/-- info: nothing to ask -/
 #guard_msgs in run_cmd
   precheckAfter (replaceFirstLine "old.txt")
-    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false })
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true })
+
+-- By default, this is not asked about.
+/-- info: nothing to ask -/
+#guard_msgs in run_cmd precheckAfter (replaceFirstLine "old.txt")
 
 -- An insertion at the start of a file lands there, whatever unsaved changes the file has.
 /-- info: nothing to ask -/
-#guard_msgs in run_cmd precheckAfter (insertInto "old.txt")
+#guard_msgs in run_cmd
+  precheckAfter (insertInto "old.txt")
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true })
 
 /--
 info: asks: `old.txt` has changed in line 1 since this link was made. This edit ignores any unsaved changes to `old.txt`.
 -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") fun dir =>
-    IO.FS.writeFile (dir / "old.txt") "new\n"
+  precheckAfter (replaceFirstLine "old.txt")
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true }) fun dir =>
+      IO.FS.writeFile (dir / "old.txt") "new\n"
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
   precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
-    (confirmCfg := { ifDependenciesChanged := false, ifDependsOnPossiblyUnsavedFiles := false })
+    (confirmCfg := { ifDependenciesChanged := false })
     fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- If the editor asks for confirmation, its preview shows how the files are, so only having been
 -- applied is asked about.
 /-- info: nothing to ask -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (editorConfirms := true) fun dir =>
-    IO.FS.writeFile (dir / "old.txt") "new\n"
+  precheckAfter (replaceFirstLine "old.txt") (editorConfirms := true)
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true }) fun dir =>
+      IO.FS.writeFile (dir / "old.txt") "new\n"
 
 /-- info: asks: This edit has already been applied. -/
 #guard_msgs in run_cmd
   precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
-    (editorConfirms := true) fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
+    (editorConfirms := true) (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true })
+    fun dir => IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- But not a file which the edit only relies on, so its unsaved changes are asked about.
 /-- info: asks: This edit ignores any unsaved changes to `other.txt`. -/
 #guard_msgs in run_cmd
   precheckAfter (replaceFirstLine "old.txt") (editorConfirms := true)
+    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := true })
     (extra := fun dir => #[(System.Uri.pathToUri (dir / "other.txt"), .whole)])
 
 -- An edit applied before needs confirmation to be applied again, first of all.
@@ -553,9 +560,8 @@ info: asks: `old.txt` has changed in line 1 since this link was made. This edit 
 info: asks: This edit has already been applied. `old.txt` has changed in line 1 since this link was made.
 -/
 #guard_msgs in run_cmd
-  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink)
-    (confirmCfg := { ifDependsOnPossiblyUnsavedFiles := false }) fun dir =>
-      IO.FS.writeFile (dir / "old.txt") "new\n"
+  precheckAfter (replaceFirstLine "old.txt") (prior? := some .appliedFromLink) fun dir =>
+    IO.FS.writeFile (dir / "old.txt") "new\n"
 
 -- The server is not told whether the editor applied an edit chosen as a code action.
 /-- info: asks: This edit has already been requested as a code action. -/

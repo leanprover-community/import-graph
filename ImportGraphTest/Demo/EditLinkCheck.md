@@ -1,8 +1,8 @@
 # Trying out the checks of edit links
 
 These steps check by hand, in VS Code, that a link made with `editLink` asks before applying its
-edit if the files the edit depends on have changed since the link was made, or may have unsaved
-changes. Each heading below names a demo in [`EditLinkCheck.lean`](EditLinkCheck.lean).
+edit if the files the edit depends on have changed since the link was made, or, if told to, may have
+unsaved changes. Each heading below names a demo in [`EditLinkCheck.lean`](EditLinkCheck.lean).
 
 ## Setup
 
@@ -55,6 +55,7 @@ Both links append to the end of the file as it was when they were made.
 ### The edited file
 
 Lean only sees the files on disk, and so cannot tell whether an editor has unsaved changes to them.
+By default a link does not ask about this, but this one is told to (`confirmCfg`).
 
 11. Click the link. It asks "This edit ignores any unsaved changes to `unsaved.txt`."
 12. Click `[apply anyway]`. `unsaved.txt` opens, with "replaced" as its second line.
@@ -66,8 +67,7 @@ Lean only sees the files on disk, and so cannot tell whether an editor has unsav
 The edit inserts into `target.txt` a line which was copied from `source.txt`, and says that it
 depends on all of `source.txt` (`extraDependencies`).
 
-13. Click the link. It asks "`source.txt` has changed since this link was made. This edit ignores any
-    unsaved changes to `source.txt`."
+13. Click the link. It asks "`source.txt` has changed since this link was made."
 
 ## Choosing when to ask
 
@@ -83,7 +83,7 @@ The second line of `unchecked.txt` changed, but the link is told not to ask abou
 The second line of `previewed.txt` changed.
 
 15. Click the text of the link. It asks "`previewed.txt` has changed in line 2 since this link was
-    made. This edit ignores any unsaved changes to `previewed.txt`."
+    made."
 16. Click `[cancel]`.
 17. Click the icon to the left of the link. VS Code previews the edit at once, since the preview
     shows the changed line.
