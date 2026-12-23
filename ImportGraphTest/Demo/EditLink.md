@@ -9,7 +9,7 @@ what happened. Each heading below names a demo in [`EditLink.lean`](EditLink.lea
 2. Comment out the line `set_option demo.noisy false`. The demos now show their links, instead of
    only being tested.
 
-To see a demo's link, put the cursor on the command below its heading. Clicking a link often opens
+To see a demo's link, put the cursor on the `run_cmd` below its heading. Clicking a link often opens
 another file; go back to `EditLink.lean` afterwards.
 
 The demos only change files in `.lake/demo/`, except for one which appends to `EditLink.lean`
