@@ -558,13 +558,12 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
     setState(settled())
   }
 
-  // Whether the edit has been pending for long enough to offer to cancel it. Most edits are applied
-  // at once, and the control would only flash.
-  const [offerCancel, setOfferCancel] = React.useState(false)
+  // The kind of state, once it has lasted long enough to show its controls. Most edits are applied
+  // or cancelled at once, and the controls would only flash.
+  const [lingeringKind, setLingeringKind] = React.useState(null)
   React.useEffect(() => {
-    if (state.kind !== 'pending') return
-    const timer = setTimeout(() => setOfferCancel(true), 400)
-    return () => { clearTimeout(timer); setOfferCancel(false) }
+    const timer = setTimeout(() => setLingeringKind(state.kind), 400)
+    return () => { clearTimeout(timer); setLingeringKind(null) }
   }, [state.kind])
 
   const { iconName, title, color } = looks[state.kind]
@@ -610,9 +609,9 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   const action = (text, title, onClick) =>
     h('a', { onClick, title, className: 'link pointer dim' }, text)
   // Controls shown right after the link while the edit is being applied.
-  const controls = {
-    pending: () => offerCancel ? [action('[cancel]',
-      'Cancel the edit, unless it has already been sent to the editor', cancel)] : [],
+  const controls = lingeringKind !== state.kind ? [] : {
+    pending: () => [action('[cancel]',
+      'Cancel the edit, unless it has already been sent to the editor', cancel)],
     cancelling: () => ['Cancelling... ', action('[stop waiting]',
       'Stop waiting to learn whether the edit was applied; it may still be applied', stopWaiting)],
   }[state.kind]?.() ?? []
