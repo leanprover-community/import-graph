@@ -77,25 +77,34 @@ info: {"documentChanges":
 #guard_msgs in
 #eval (changesOnly.requireConfirmation "Insert y")._toJsonWithNullVersions
 
--- `changes?` is moved after existing `documentChanges?` when both are present.
+-- An edit which has both `documentChanges?` and `changes?`.
+public meta def bothFields : WorkspaceEdit := { changesOnly with
+  documentChanges? := (WorkspaceEdit.insertTextAt "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
+
+-- Only `documentChanges?` is annotated when both are present, and `changes?` is kept.
 /--
 info: {"documentChanges":
- [{"uri": "file:///a.txt", "kind": "create"},
-  {"textDocument": {"version": null, "uri": "file:///a.txt"},
+ [{"textDocument": {"version": null, "uri": "file:///a.txt"},
    "edits":
    [{"range":
      {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-     "newText": "x"}]},
-  {"textDocument": {"version": null, "uri": "file:///b.txt"},
-   "edits":
-   [{"range":
-     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
-     "newText": "y"}]}]}
+     "newText": "x",
+     "annotationId": "ImportGraph.needsConfirmation"}]}],
+ "changes":
+ {"file:///b.txt":
+  [{"range":
+    {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+    "newText": "y"}]},
+ "changeAnnotations":
+ {"ImportGraph.needsConfirmation":
+  {"needsConfirmation": true, "label": "Insert x"}}}
 -/
 #guard_msgs in
-#eval ({ changesOnly with
-    documentChanges? := (WorkspaceEdit.createFile "file:///a.txt" "x").documentChanges? }
-  : WorkspaceEdit).migrateChangesToDocumentChanges._toJsonWithNullVersions
+#eval (bothFields.requireConfirmation "Insert x")._toJsonWithNullVersions
+
+-- `changes?` counts only without `documentChanges?`.
+/-- info: (Std.TreeSet.ofList ["file:///b.txt"], Std.TreeSet.ofList ["file:///a.txt"]) -/
+#guard_msgs in #eval (changesOnly.touchedFiles, bothFields.touchedFiles)
 
 /-! ## Client capabilities -/
 
@@ -169,6 +178,12 @@ public meta def confirmedChange : WorkspaceEdit where
   let edit : WorkspaceEdit := { confirmedChange with changeAnnotations? := annotations }
   edit.confirmationUnsupportedReason? vscodeCaps
 
+-- `changes?` does not matter if there are `documentChanges?`.
+/-- info: none -/
+#guard_msgs in #eval
+  { confirmedChange with documentChanges? := confirmedCreate.documentChanges? }
+    |> (WorkspaceEdit.confirmationUnsupportedReason? vscodeCaps)
+
 -- Moved into `documentChanges?`, it is kept.
 /-- info: none -/
 #guard_msgs in #eval
@@ -178,7 +193,7 @@ public meta def confirmedChange : WorkspaceEdit where
 
 /-- info: Std.TreeSet.ofList ["file:///a.txt", "file:///b.txt", "file:///c.txt", "file:///d.txt"] -/
 #guard_msgs in #eval
-  ({ changesOnly with documentChanges? := some #[
+  ({ documentChanges? := some #[
       .create { uri := "file:///a.txt" },
       .rename { oldUri := "file:///b.txt", newUri := "file:///c.txt" },
       .delete { uri := "file:///d.txt" },
@@ -325,12 +340,20 @@ info: {"documentChanges":
      "newText": "y"}]}]}
 -/
 #guard_msgs in #eval
-  ({ changesOnly with
-      documentChanges? :=
-        (WorkspaceEdit.insertTextAt "file:///a.txt" ⟨0, 0⟩ "x").documentChanges? }
-    : WorkspaceEdit).fillMissingVersions
-      (fun uri => if uri == "file:///a.txt" then some 7 else none)
+  (WorkspaceEdit.insertTextAt "file:///a.txt" ⟨0, 0⟩ "x" ++
+      .insertTextAt "file:///b.txt" ⟨0, 0⟩ "y")
+    |>.fillMissingVersions (fun uri => if uri == "file:///a.txt" then some 7 else none)
     |>._toJsonWithNullVersions
+
+-- Edits in `changes?` are left as they are.
+/--
+info: {"changes":
+ {"file:///b.txt":
+  [{"range":
+    {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+    "newText": "y"}]}}
+-/
+#guard_msgs in #eval (changesOnly.fillMissingVersions fun _ => some 7)._toJsonWithNullVersions
 
 /-! ## Codicons -/
 
