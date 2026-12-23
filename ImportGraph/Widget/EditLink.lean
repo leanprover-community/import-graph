@@ -562,8 +562,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor, lazy }) {
   const tone = color ? { color } : undefined
   // A part of the link. While the edit is being applied, or handled in the editor preview, or the
   // call is being cancelled, no part can be clicked. Otherwise, clicking applies the edit; the link
-  // stays clickable once applied, since the server then (may, depending on the config) ask for
-  // confirmation to apply it again.
+  // stays clickable once applied, since the server may then ask for confirmation to apply it again,
+  // depending on the config.
   const busy = ['pending', 'inEditorPreview', 'cancelling'].includes(state.kind)
   const part = (confirmWithLabel, partTitle, className, style, ...children) => busy
     ? h('span', { title, className, style }, ...children)
