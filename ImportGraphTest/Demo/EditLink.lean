@@ -86,7 +86,8 @@ run_cmd liftCoreM do
 run_cmd liftCoreM do
   let one ← demoFile "edit-link/one.txt" "original\n"
   let two ← demoFile "edit-link/two.txt" "original\n"
-  let edit := .insertTextAt one ⟨0, 0⟩ "inserted\n" ++ .insertTextAt two ⟨0, 0⟩ "inserted\n"
+  let edit : WorkspaceEdit :=
+    .insertTextAt one ⟨0, 0⟩ "inserted\n" ++ .insertTextAt two ⟨0, 0⟩ "inserted\n"
   logInfo (← editLink edit "Insert into two files and stay here" (reveal := .none))
 
 /-! ## How the link looks -/
