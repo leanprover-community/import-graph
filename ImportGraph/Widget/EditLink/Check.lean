@@ -480,7 +480,7 @@ structure ConfirmConfig where
   /-- Confirm if the edits depend on text that could be modified in an editor buffer by the user
   (which we cannot determine). This includes normal text edits to "body" regions of a file, but
   excludes cases such as insertions at the top of the file and creations of a new file. -/
-  ifDependsOnPossiblyUnsavedFiles : Bool := true
+  ifDependsOnPossiblyUnsavedFiles : Bool := false
 deriving Inhabited, BEq, Repr
 
 namespace Concerns
