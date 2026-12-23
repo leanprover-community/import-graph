@@ -21,7 +21,7 @@ inductive RevealLocation where
   | location (loc : Lsp.Location)
 deriving Inhabited, BEq
 
-def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+def documentsToShow (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     (unsaved : Array Lsp.DocumentUri) (reveal : RevealLocation) : Array Lsp.ShowDocumentParams :=
   let opened := unsaved.map ({ uri := · })
   let location? := match reveal with
@@ -30,7 +30,7 @@ def documentsToShow (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     | .location loc => some loc
   match location? with
   | some loc => opened.push { uri := loc.uri, selection? := loc.range }
-  | none => if opened.isEmpty then #[] else opened.push { uri := doc.uri }
+  | none => if opened.isEmpty then #[] else opened.push { uri := currentFile.uri }
 
 inductive EditProgress where
   | idle
@@ -71,7 +71,7 @@ def defaultNotAppliedHint : String :=
 
 /-- What to report when the editor replied that it did not apply `edit`. Choose the
 likeliest reason we can find, or else `hint`. `failureReason?` is the editor's reason. -/
-def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
+def notAppliedOutcome (currentFile : DocumentMeta) (edit : Lsp.WorkspaceEdit)
     (failureReason? : Option String) (hint : String) : IO ApplyEditOutcome := do
   let existing ← alreadyExistingCreatedFiles edit
   unless existing.isEmpty do return .filesAlreadyExist (alreadyExistingFilesMessage existing)
@@ -79,9 +79,9 @@ def notAppliedOutcome (doc : DocumentMeta) (edit : Lsp.WorkspaceEdit)
   -- The user probably declined in the editor's preview, so there is nothing to explain.
   if edit.needsConfirmation then return .notApplied "The edit was not applied."
   -- These edits carry the document's version, so the editor refuses them if it has changed.
-  if edit.textEditedFiles.any (·.normEq doc.uri) then
+  if edit.textEditedFiles.any (·.normEq currentFile.uri) then
     return .notApplied
-      s!"{doc.toDisplayString} changed in the editor while the edit was being applied."
+      s!"{currentFile.toDisplayString} changed in the editor while the edit was being applied."
   return .notApplied hint
 
 structure ApplyEditParams where
@@ -102,7 +102,7 @@ def EditLinkData.claimFor (link : EditLinkData) (edit : Lsp.WorkspaceEdit) :
 @[server_rpc_method]
 public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask ApplyEditOutcome) := do
   let link := p.link.val
-  let doc := (← RequestM.readDoc).meta
+  let currentFile := (← RequestM.readDoc).meta
   let caps := (← read).initParams.capabilities
   let marked := link.edit.requireConfirmation (link.editorLabel?.getD "Apply edit")
   -- If the editor cannot ask the user to confirm the edit, it is applied without asking: applying
@@ -111,7 +111,7 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
     if p.confirmInEditor && (marked.confirmationUnsupportedReason? caps).isNone then
       { link.edit with toWorkspaceEdit := marked }
     else link.edit
-  match ← edit.precheck caps doc link.baseline? (← link.priorApplication.get) with
+  match ← edit.precheck caps currentFile link.baseline? (← link.priorApplication.get) with
   | .unsupported reason => return ServerTask.pure <| .ok (.unsupported reason)
   | .filesAlreadyExist files =>
     return ServerTask.pure <| .ok (.filesAlreadyExist (alreadyExistingFilesMessage files))
@@ -125,9 +125,9 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
         return ServerTask.pure <| .ok (.unconfirmed toConfirm.message)
     -- Attach the version of the document we just checked, so that the editor
     -- refuses the edits to it if the document changes before the edits are applied.
-    let edit := edit.fillMissingVersion doc
+    let edit := edit.fillMissingVersion currentFile
     -- Determine which files are left unsaved
-    let others := edit.textEditedFiles.filter (!·.normEq doc.uri)
+    let others := edit.textEditedFiles.filter (!·.normEq currentFile.uri)
     let before ← DiskRecord.record <| others.foldl (init := ∅) (·.insert · #[.whole])
     let params : Lsp.ApplyWorkspaceEditParams := { label? := link.editorLabel?, edit }
     -- Claim the link until the editor replies, so that the edit is not sent twice at once.
@@ -145,8 +145,9 @@ public def applyEditViaServer (p : ApplyEditParams) : RequestM (RequestTask Appl
       | .success result =>
         if result.applied then
           link.priorApplication.set (some .appliedFromLink)
-          return .applied <| documentsToShow doc edit (← before.filesNotReceivingText) link.reveal
-        notAppliedOutcome doc edit result.failureReason? link.notAppliedHint
+          let unsaved ← before.filesNotReceivingText
+          return .applied <| documentsToShow currentFile edit unsaved link.reveal
+        notAppliedOutcome currentFile edit result.failureReason? link.notAppliedHint
       | .failure .parseError msg => return .failed s!"The editor's reply could not be read: {msg}"
       | .failure _ msg => return .failed s!"The editor reported an error: {msg}"
 
@@ -176,25 +177,25 @@ structure EditCodeActionInfo where
   title : String
 deriving TypeName
 
-/-- The edit which the code action of `link`, titled `title`, gives the editor to apply from the
-document `doc` when the user chooses it, or why it gives none.
+/-- The edit which the code action of `link`, titled `title`, gives the editor to apply from
+`currentFile` when the user chooses it, or why it gives none.
 
 It gives none while something is under way with the edit from the link (see
 `EditLinkData.progress`). Otherwise, the edit is checked with `precheck`, as when the link is
 clicked. If it needs confirmation, it is marked with `Lsp.WorkspaceEdit.requireConfirmation`, so
 that the editor asks the user to confirm it, with the reason as its description; an editor which
-cannot ask applies it without asking. It is refused if it changes the text of files other than `doc`
-(see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`).
+cannot ask applies it without asking. It is refused if it changes the text of files other than
+`currentFile` (see `Lsp.WorkspaceEdit._hasUnversionedTextEdits`).
 -/
-def codeActionEdit (caps : Lsp.ClientCapabilities) (doc : DocumentMeta) (link : EditLinkData)
-    (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
-  let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion doc
+def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
+    (link : EditLinkData) (title : String) : IO (Except String Lsp.WorkspaceEdit) := do
+  let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersion currentFile
   -- TODO: remove this refusal (and its mention in the docstring) when lean4#17154 lands
   if (versioned link.edit.toWorkspaceEdit)._hasUnversionedTextEdits then
     return .error "This edit cannot be applied as a code action, since it changes the text of \
       files other than the current document; click its link instead."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
-  match ← link.edit.precheck caps doc link.baseline? (← link.priorApplication.get) with
+  match ← link.edit.precheck caps currentFile link.baseline? (← link.priorApplication.get) with
   | .unsupported reason => return .error reason
   | .filesAlreadyExist files => return .error (alreadyExistingFilesMessage files)
   | .concerns found =>
@@ -215,13 +216,13 @@ is then as it is at that moment. -/
 @[code_action_provider]
 def editLinkCodeActions : CodeActionProvider := fun params snap => do
   let rc ← read
-  let doc := rc.doc.meta
+  let currentFile := rc.doc.meta
   let caps := rc.initParams.capabilities
   let infos := snap.infoTree.foldInfo (init := #[]) fun _ info infos => Id.run do
     let .ofCustomInfo { stx, value } := info | infos
     let some codeAction := value.get? EditCodeActionInfo | infos
     let some range := stx.getRange? | infos
-    let range := doc.text.utf8RangeToLspRange range
+    let range := currentFile.text.utf8RangeToLspRange range
     let overlaps :=
       range.start.line ≤ params.range.end.line && params.range.start.line ≤ range.end.line
     unless overlaps do return infos
@@ -229,7 +230,7 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
   return infos.map fun { link, title } => {
     eager := { title, kind? := "quickfix" }
     lazy? := some do
-      match ← codeActionEdit caps doc link title with
+      match ← codeActionEdit caps currentFile link title with
       | .ok edit =>
         link.priorApplication.set (some .requestedAsCodeAction)
         return { title, kind? := "quickfix", edit? := edit }
