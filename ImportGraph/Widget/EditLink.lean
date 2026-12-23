@@ -734,28 +734,11 @@ def EditLinkData.newLazy (mkEdit : CoreM CheckableWorkspaceEdit)
            confirmCfg, priorApplication, progress, lastOutcome }
 
 /--
-Creates a clickable widget that computes
+Creates a clickable widget that computes an edit via `mkEdit` when clicked (each time, but without
+persisting any state). If `computeNow := true`, computes immediately as well; this can inform e.g.
+automatic codicon selection.
 
-`display : EditLinkDisplay` specifies the visible clickable link text. A `String` may be used
-directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
-string plus an icon determined from how the edit modifies file.
-
-Using the preset `.confirming s`, where `s` may be given as a `String`, prepends a clickable icon
-allowing confirmation in the editor diff preview (assuming it's supported).
-
-The icons, hover text, and more are configurable; see `EditLinkDisplay` for more configuration
-options.
-
-### Optional arguments:
-
-* `reveal : RevealLocation := .firstEdit`: where to put the cursor once the edit is applied. By
-  default, it is put at the top of the first edit in `edit`. It may instead be `.none` or a
-  `.location loc`, where `loc` is an arbitrary `Lsp.Location`. (If it specifies a nonempty range,
-  that text will be selected.)
-* `confirmCfg : ConfirmConfig := {}`: determines under what circumstances the widget interactively
-  confirms *in the infoview* when the edit may be out-of-date, e.g. if it was already applied. By
-  default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
-  edit in the editor's diff preview.)
+See `editLink` for details.
 -/
 def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
