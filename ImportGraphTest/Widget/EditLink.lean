@@ -249,7 +249,7 @@ info: This edit cannot currently be applied as a code action, since it changes t
     (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] : Array TextEdit)
   logCodeActionEdit (← linkTo { changes? := changes } (prior? := some .appliedFromLink))
 
--- A code action can be offered without showing its link. The link returned shares its state.
+-- A code action can be offered without a link, or with the state of a link which is kept.
 /--
 info: Insert x, offered at "ref": {"documentChanges":
  [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
@@ -262,8 +262,9 @@ info: Insert y, offered at "ref": This edit is already being applied.
 -/
 #guard_msgs in run_cmd withEnableInfoTree true do
   let ref := Syntax.mkStrLit "ref"
-  pushEditCodeAction' (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") ref "Insert x"
-  let link ← pushEditCodeAction (.insertTextAt currentFile.uri ⟨0, 0⟩ "y") ref "Insert y"
+  pushEditCodeAction (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") ref "Insert x"
+  let link ← EditLinkData.new (.insertTextAt currentFile.uri ⟨0, 0⟩ "y")
+  link.pushCodeAction ref "Insert y"
   link.progress.set .applying
   for tree in ← getInfoTrees do
     let .node (.ofCustomInfo { stx, value }) _ := tree | continue
