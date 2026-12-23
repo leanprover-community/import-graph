@@ -765,15 +765,14 @@ def lazyEditLink (mkEdit : CoreM CheckableWorkspaceEdit) (display : EditLinkDisp
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
   link.widget display
 
-/-- Offers `edit` exclusively as a code action (without a clickable link).
+/-- Offers an edit computed via `mkEdit` exclusively as a code action (without a clickable link).
+Computes the edit only when requested via code action (each time, but without persisting any state).
 
-To retain the link backend created, use `link ← EditLinkData.new ..` followed by
+To retain the link backend created, use `link ← EditLinkData.newLazy ..` followed by
 `link.pushCodeAction ..` instead. -/
-def pushLazyEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
-    [Elab.MonadInfoTree m] (mkEdit : CoreM CheckableWorkspaceEdit) (ref : Syntax) (title : String)
-    (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m Unit := do
-  let link ← EditLinkData.newLazy edit (reveal := .none) confirmCfg extraDependencies
+def pushLazyEditCodeAction (mkEdit : CoreM CheckableWorkspaceEdit) (ref : Syntax) (title : String)
+    (confirmCfg : ConfirmConfig := {}) : CoreM Unit := do
+  let link ← EditLinkData.newLazy mkEdit (reveal := .none) confirmCfg
   link.pushCodeAction ref title
 
 end ImportGraph.Widget
