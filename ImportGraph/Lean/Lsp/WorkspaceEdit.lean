@@ -126,7 +126,7 @@ def annotateWith (annotationId : String) (annotation : ChangeAnnotation) (edit :
 def confirmationAnnotationId : String := "ImportGraph.needsConfirmation"
 
 /-- Marks every change in `edit` as needing editor preview confirmation by the user before it is
-applied. See `annotateWith`.
+applied. `label` is shown in hovers and when grouping edits. See `annotateWith`.
 
 An editor which does not support change annotations might still apply the edit without asking. See
 `confirmationUnsupportedReason?`. -/
