@@ -566,10 +566,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
 To retain the link backend created, use `link ← EditLinkData.new ..` followed by
 `link.pushCodeAction ..` instead. -/
 def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [Elab.MonadInfoTree m]
-    (edit : Lsp.WorkspaceEdit) (ref : Syntax) (title : String)
-    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {}) :
+    (edit : Lsp.WorkspaceEdit) (ref : Syntax) (title : String) (confirmCfg : ConfirmConfig := {}) :
     m Unit := do
-  let link ← EditLinkData.new edit reveal confirmCfg
+  let link ← EditLinkData.new edit (reveal := .none) confirmCfg
   link.pushCodeAction ref title
 
 end ImportGraph.Widget
