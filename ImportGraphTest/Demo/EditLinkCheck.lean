@@ -92,8 +92,10 @@ run_cmd liftCoreM do
 run_cmd liftCoreM do
   let source ← demoFile "edit-link-check/source.txt" "source\n"
   let target ← demoFile "edit-link-check/target.txt" "target\n"
-  logInfo (← editLink (.insertTextAt target ⟨0, 0⟩ "source\n") "Copy source.txt to target.txt"
-    (extraDependencies := #[(source, .whole)]))
+  let edit : CheckableWorkspaceEdit := {
+    toWorkspaceEdit := .insertTextAt target ⟨0, 0⟩ "source\n"
+    extraDependencies := #[(source, .whole)] }
+  logInfo (← editLink edit "Copy source.txt to target.txt")
   discard <| demoFile "edit-link-check/source.txt" "new source\n"
 
 /-! ## Choosing when to ask -/

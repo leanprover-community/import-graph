@@ -508,10 +508,8 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 /-- Create a new backend for an edit link. This manages semipersistent state, like whether the edit
 was applied already. See `editLink` for details. -/
 def EditLinkData.new {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
-    (edit : Lsp.WorkspaceEdit) (reveal : RevealLocation := .firstEdit)
-    (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m EditLinkData := do
-  let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
+    (edit : CheckableWorkspaceEdit) (reveal : RevealLocation := .firstEdit)
+    (confirmCfg : ConfirmConfig := {}) : m EditLinkData := do
   let baseline? ← if confirmCfg.ifDependenciesChanged then
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     some <$> Baseline.record currentFileUri (← getFileMap) edit
@@ -547,8 +545,8 @@ def EditLinkData.widget (link : EditLinkData) (display : EditLinkDisplay) : Core
     msg
 
 /--
-Creates a clickable widget that applies the `edit : Lsp.WorkspaceEdit` when clicked, or else offers
-interactive feedback for why it couldn't be applied.
+Creates a clickable widget that applies the `edit : CheckableWorkspaceEdit` when clicked, or else
+offers interactive feedback for why it couldn't be applied.
 
 `display : EditLinkDisplay` specifies the visible clickable link text. A `String` may be used
 directly here (and will be coerced to an `EditLinkDisplay`), in which case the link text is that
@@ -571,12 +569,11 @@ options.
   default, it asks for confirmation when it detects staleness. (This is unrelated to confirming the
   edit in the editor's diff preview.)
 -/
-def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
+def editLink (edit : CheckableWorkspaceEdit) (display : EditLinkDisplay)
     (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[])
     (codeAction? : Option EditCodeAction := none) : CoreM MessageData := do
-  let link ← EditLinkData.new edit reveal confirmCfg extraDependencies
+  let link ← EditLinkData.new edit reveal confirmCfg
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
   link.widget display
 
@@ -585,10 +582,9 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
 To retain the link backend created, use `link ← EditLinkData.new ..` followed by
 `link.pushCodeAction ..` instead. -/
 def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
-    [Elab.MonadInfoTree m] (edit : Lsp.WorkspaceEdit) (ref : Syntax) (title : String)
-    (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m Unit := do
-  let link ← EditLinkData.new edit (reveal := .none) confirmCfg extraDependencies
+    [Elab.MonadInfoTree m] (edit : CheckableWorkspaceEdit) (ref : Syntax) (title : String)
+    (confirmCfg : ConfirmConfig := {}) : m Unit := do
+  let link ← EditLinkData.new edit (reveal := .none) confirmCfg
   link.pushCodeAction ref title
 
 end ImportGraph.Widget

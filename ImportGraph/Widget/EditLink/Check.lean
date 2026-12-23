@@ -322,6 +322,12 @@ deriving Inhabited
 
 instance : Coe Lsp.WorkspaceEdit CheckableWorkspaceEdit := ⟨({ toWorkspaceEdit := · })⟩
 
+-- Lets e.g. `.insertTextAt ..` be used where a `CheckableWorkspaceEdit` is expected. (Its name is
+-- looked up in this namespace, and only then is the result coerced.)
+namespace CheckableWorkspaceEdit
+export ImportGraph.Lean.Lsp.WorkspaceEdit (createFile insertTextAt)
+end CheckableWorkspaceEdit
+
 /-- A `Std.TreeMap Lsp.DocumentUri α` where the keys are assumed to be `normalize`d (this is not
 enforced). Note that this means accessors should use e.g. `map[uri.normalize]?`. -/
 abbrev NormalizedUriMap (α) := Std.TreeMap Lsp.DocumentUri α
