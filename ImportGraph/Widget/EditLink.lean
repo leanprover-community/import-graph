@@ -187,25 +187,39 @@ public def priorApplicationHoverText (link : WithRpcRef EditLinkData) :
     RequestM (RequestTask (Option String)) := do
   return ServerTask.pure <| .ok ((← link.val.priorApplication.get).map (·.hoverText))
 
+/-- A code action which offers the edit provided by an edit link (see `editLink`). -/
 structure EditCodeAction where
+  /-- The syntax at which the code action is offered. Like the try-this code action, we only look
+  at the line(s) of `ref` when deciding whether to offer the code action and offer them on the
+  whole line, ignoring the character information. -/
   ref : Syntax
+  /-- The title of the code action that appears in the dropdown menu. (If the edit is being
+  confirmed in the editor preview, it also acts as the `label` there.) -/
   title : String
 deriving Inhabited, BEq, Repr
 
+/-- The infotree entry for an `EditCodeAction` searched for by the code action handler. -/
 structure EditCodeActionInfo where
+  /-- The backend of the link whose edit is offered by this code action. This enables the code
+  action to communicate back to the link that it has been applied. -/
   link : EditLinkData
+  /-- The title of the code action that appears in the dropdown menu. See `EditCodeAction.title`. -/
   title : String
 deriving TypeName
 
-def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
+/-- The edit from the backend of an edit link as a code action edit. May return a reason it cannot be applied as an error.
+
+If the edit is being applied a second time, or what it depends on has changed, confirms in the editor
+diff preview. -/
+def EditLinkData.codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     (link : EditLinkData) (confirmationLabel : String) : IO (Except String Lsp.WorkspaceEdit) := do
   let versioned (edit : Lsp.WorkspaceEdit) := edit.fillMissingVersionsFor currentFile
   -- TODO: remove this refusal when lean4#17154 lands
   -- `changes?` is copied since `requireConfirmation` would do so.
   if (versioned
       link.edit.toWorkspaceEdit.copyChangesToDocumentChanges)._hasUnversionedTextEdits then
-    return .error "This edit cannot be applied as a code action, since it changes the text of \
-      files other than the current document; click its link instead."
+    return .error "This edit cannot currently be applied as a code action, since it changes the \
+      text of files other than the current document. This limitation will be lifted soon."
   if let some reason := (← link.progress.get).busyReason? then return .error reason
   match ← link.edit.precheck caps currentFile link.baseline? (← link.priorApplication.get)
       (needsApplyEdit := false) with
@@ -215,9 +229,17 @@ def codeActionEdit (caps : Lsp.ClientCapabilities) (currentFile : DocumentMeta)
     let toConfirm := found.filter link.confirmCfg
     if toConfirm.isEmpty then return .ok (versioned link.edit.toWorkspaceEdit)
     let reason := toConfirm.message
-    -- If the editor cannot ask the user to confirm the edit, it applies it without asking.
+    -- Confirm in the editor preview if there is a reason to be concerned.
+    -- Note: this may just apply the edit without asking if an editor does not support confirming,
+    -- but we take that to be more useful than erroring.
     return .ok (versioned (link.edit.requireConfirmation confirmationLabel reason))
 
+/-- Offers a code action recorded in the infotrees from (the backend of) an edit link.
+
+When one is chosen, the associated link records that its code action was chosen (see
+`PriorApplication.requestedAsCodeAction`). If it fails or is refused by the precheck, the editor is
+asked to show why, with a `window/showMessageRequest` request. (We don't wait for a response, so
+this does not block anything.) -/
 @[code_action_provider]
 def editLinkCodeActions : CodeActionProvider := fun params snap => do
   let rc ← read
@@ -235,7 +257,7 @@ def editLinkCodeActions : CodeActionProvider := fun params snap => do
   return infos.map fun { link, title } => {
     eager := { title, kind? := "quickfix" }
     lazy? := some do
-      match ← codeActionEdit caps currentFile link title with
+      match ← link.codeActionEdit caps currentFile title with
       | .ok edit =>
         link.priorApplication.set (some .requestedAsCodeAction)
         return { title, kind? := "quickfix", edit? := edit }
@@ -484,21 +506,21 @@ export default function ({ link, display, defaultIcon, editAsksEditor }) {
 
 /-- Create a new backend for an edit link. This manages semipersistent state, like whether the edit
 was applied already. See `editLink` for details. -/
-def EditLinkData.new (edit : Lsp.WorkspaceEdit) (reveal : RevealLocation := .firstEdit)
+def EditLinkData.new {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
+    (edit : Lsp.WorkspaceEdit) (reveal : RevealLocation := .firstEdit)
     (confirmCfg : ConfirmConfig := {})
-    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) :
-    CoreM EditLinkData := do
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m EditLinkData := do
   let edit : CheckableWorkspaceEdit := { toWorkspaceEdit := edit, extraDependencies }
   let baseline? ← if confirmCfg.ifDependenciesChanged then
     let currentFileUri ← Lsp.DocumentUri.approxOfFileName (← getFileName)
     some <$> Baseline.record currentFileUri (← getFileMap) edit
   else pure none
-  let priorApplication ← IO.mkRef none
-  let progress ← IO.mkRef .idle
+  let priorApplication ← (IO.mkRef none : IO _)
+  let progress ← (IO.mkRef .idle : IO _)
   return { edit, reveal, baseline?, confirmCfg, priorApplication, progress }
 
-def EditLinkData.pushCodeAction (link : EditLinkData) (ref : Syntax) (title : String) :
-    CoreM Unit := do
+def EditLinkData.pushCodeAction {m : Type → Type} [Monad m] [Elab.MonadInfoTree m]
+    (link : EditLinkData) (ref : Syntax) (title : String) : m Unit := do
   let info : EditCodeActionInfo := { link, title }
   Elab.pushInfoLeaf <| .ofCustomInfo { stx := ref, value := .mk info }
 
@@ -556,5 +578,16 @@ def editLink (edit : Lsp.WorkspaceEdit) (display : EditLinkDisplay)
   let link ← EditLinkData.new edit reveal confirmCfg extraDependencies
   if let some { ref, title } := codeAction? then link.pushCodeAction ref title
   link.widget display
+
+/-- Offers `edit` exclusively as a code action (without a clickable link).
+
+To retain the link backend created, use `link ← EditLinkData.new ..` followed by
+`link.pushCodeAction ..` instead. -/
+def pushEditCodeAction {m : Type → Type} [Monad m] [MonadLiftT IO m] [MonadLog m]
+    [Elab.MonadInfoTree m] (edit : Lsp.WorkspaceEdit) (ref : Syntax) (title : String)
+    (reveal : RevealLocation := .firstEdit) (confirmCfg : ConfirmConfig := {})
+    (extraDependencies : Array (Lsp.DocumentUri × FileRegion) := #[]) : m Unit := do
+  let link ← EditLinkData.new edit reveal confirmCfg extraDependencies
+  link.pushCodeAction ref title
 
 end ImportGraph.Widget

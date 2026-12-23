@@ -161,6 +161,8 @@ info: [{"uri": "file:///d/c.txt",
 
 /-! ## Code actions -/
 
+/-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
+which `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData := do
   let baseline ← Baseline.record currentFile.uri currentFile.text edit
@@ -169,8 +171,9 @@ meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none
   return { edit, reveal := .none, baseline? := some baseline,
            confirmCfg := {}, priorApplication, progress }
 
+/-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) (caps := vscodeCaps) : CommandElabM Unit := do
-  match ← codeActionEdit caps currentFile link "Title" with
+  match ← link.codeActionEdit caps currentFile "Title" with
   -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands
   | .ok edit => logInfo (toString edit._toJsonWithNullVersions)
   | .error reason => logInfo reason
@@ -233,16 +236,45 @@ info: {"documentChanges":
 -- An edit to the text of another file cannot be a code action yet.
 -- TODO: remove this refusal when lean4#17154 lands
 /--
-info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
+info: This edit cannot currently be applied as a code action, since it changes the text of files other than the current document. This limitation will be lifted soon.
 -/
 #guard_msgs in run_cmd do
   logCodeActionEdit (← linkTo (.insertTextAt "file:///d/a.txt" ⟨0, 0⟩ "x"))
 
 -- The same goes for one in `changes?`, which would be copied to `documentChanges?` to be confirmed.
 /--
-info: This edit cannot be applied as a code action, since it changes the text of files other than the current document; click its link instead.
+info: This edit cannot currently be applied as a code action, since it changes the text of files other than the current document. This limitation will be lifted soon.
 -/
 #guard_msgs in run_cmd do
   let changes := (∅ : Std.TreeMap DocumentUri TextEditBatch).insert "file:///d/a.txt"
     (#[{ range := ⟨⟨0, 0⟩, ⟨0, 0⟩⟩, newText := "x" }] : Array TextEdit)
   logCodeActionEdit (← linkTo { changes? := changes } (prior? := some .appliedFromLink))
+
+-- A code action can be offered without a link, or with the state of a link which is kept.
+/--
+info: Insert x, offered at "ref": {"documentChanges":
+ [{"textDocument": {"version": 0, "uri": "file:///d/Doc.lean"},
+   "edits":
+   [{"range":
+     {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+     "newText": "x"}]}]}
+---
+info: Insert y, offered at "ref": This edit is already being applied.
+-/
+#guard_msgs in run_cmd withEnableInfoTree true do
+  let ref := Syntax.mkStrLit "ref"
+  -- Record no baseline, since it would be of this file rather than of `currentFile`.
+  let confirmCfg : ConfirmConfig := { ifDependenciesChanged := false }
+  pushEditCodeAction (.insertTextAt currentFile.uri ⟨0, 0⟩ "x") ref "Insert x"
+    (confirmCfg := confirmCfg)
+  let link ← EditLinkData.new (.insertTextAt currentFile.uri ⟨0, 0⟩ "y")
+    (confirmCfg := confirmCfg)
+  link.pushCodeAction ref "Insert y"
+  link.progress.set .applying
+  for tree in ← getInfoTrees do
+    let .node (.ofCustomInfo { stx, value }) _ := tree | continue
+    let some { link, title } := value.get? EditCodeActionInfo | continue
+    let result ← match ← link.codeActionEdit vscodeCaps currentFile title with
+      | .ok edit => pure (toString (toJson edit))
+      | .error reason => pure reason
+    logInfo m!"{title}, offered at {stx}: {result}"
