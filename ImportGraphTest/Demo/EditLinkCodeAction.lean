@@ -17,12 +17,16 @@ open ImportGraph Widget Lean Elab Command Lsp ImportGraphTest.Demo
 
 /-! ## Applying an edit as a quick fix -/
 
+-- These demos all change the end of this file, which is not what they are about.
+meta def confirmCfg : ConfirmConfig := { ifDependenciesChanged := false }
+
 /-! ### Choose the quick fix -/
 
 /-- info: [apply] Append a comment -/
 #demo in
 run_cmd liftCoreM do
   logInfo (← editLink (← appendToThisFile "\n-- appended by a quick fix\n") "Append a comment"
+    (confirmCfg := confirmCfg)
     (codeAction? := some { ref := ← getRef, title := "Append a comment (quick fix)" }))
 
 /-! ### Choose the quick fix, then click the link -/
@@ -31,6 +35,7 @@ run_cmd liftCoreM do
 #demo in
 run_cmd liftCoreM do
   logInfo (← editLink (← appendToThisFile "\n-- another comment\n") "Append another comment"
+    (confirmCfg := confirmCfg)
     (codeAction? := some { ref := ← getRef, title := "Append another comment (quick fix)" }))
 
 /-! ### Click the link, then choose the quick fix -/
@@ -39,6 +44,7 @@ run_cmd liftCoreM do
 #demo in
 run_cmd liftCoreM do
   logInfo (← editLink (← appendToThisFile "\n-- one more comment\n") "Append one more comment"
+    (confirmCfg := confirmCfg)
     (codeAction? := some { ref := ← getRef, title := "Append one more comment (quick fix)" }))
 
 /-! ## Edits which cannot be quick fixes yet -/
