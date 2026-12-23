@@ -17,7 +17,6 @@ set_option demo.noisy false
 
 open ImportGraph Widget Lean Elab Command Lsp ImportGraphTest.Demo
 
-/-- Replaces the second line of `file`. -/
 meta def replaceSecondLine (file : DocumentUri) : WorkspaceEdit :=
   .ofTextDocumentEdit {
     textDocument := { uri := file, version? := none }

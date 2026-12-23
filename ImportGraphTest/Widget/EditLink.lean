@@ -175,13 +175,10 @@ meta def linkFrom (source : EditSource) (prior? : Option PriorApplication := non
   return { source, reveal := .none, baseline?,
            confirmCfg := {}, cancellation, priorApplication, progress }
 
-/-- A link to `edit` from `currentFile`, whose edit was applied before as `prior?` says, and with
-which `progress` is under way. -/
 meta def linkTo (edit : WorkspaceEdit) (prior? : Option PriorApplication := none)
     (progress : EditProgress := .idle) : IO EditLinkData :=
   linkFrom (.eager edit) prior? progress
 
-/-- Logs the edit which the code action of `link` gives, or why it gives none. -/
 meta def logCodeActionEdit (link : EditLinkData) (caps := vscodeCaps) : CommandElabM Unit := do
   match ← codeActionEdit caps currentFile link "Title" with
   -- TODO: remove `_toJsonWithNullVersions` when lean4#17154 lands

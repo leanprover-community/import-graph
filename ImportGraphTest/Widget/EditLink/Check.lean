@@ -23,14 +23,11 @@ The tests which read or write files do so with `run_cmd`, in a temporary directo
 
 One case for each case of `possiblyUnsavedFiles`'s documentation, in order. -/
 
-/-- The URI of a current file which none of the edits below touch. -/
 meta def untouchedCurrentFile : DocumentUri := "file:///nonexistent/Current.lean"
 
-/-- An edit inserting a line at line `line` of the file at `uri`. -/
 meta def insertLineAt (uri : DocumentUri) (line : Nat) : WorkspaceEdit :=
   .insertTextAt uri ⟨line, 0⟩ "inserted\n"
 
-/-- An edit creating the file at `uri` with options `options`. -/
 meta def createWith (uri : DocumentUri) (options : CreateFile.Options) : WorkspaceEdit :=
   { documentChanges? := some #[.create { uri, options? := options }] }
 
@@ -114,12 +111,6 @@ meta def withScratchDir (k : System.FilePath → CommandElabM Unit) : CommandEla
 meta def currentFileWith (text : String) (dir : System.FilePath) : DocumentMeta :=
   docAt (System.Uri.pathToUri (dir / "Doc.lean")) text
 
-/-- In a scratch directory `dir` (see `withScratchDir`), runs `setup dir`, takes a baseline for
-`edit dir`, depending
-also on `extra dir`, with `before` as the text of the current document `Doc.lean`, runs
-`change dir`, and logs how what the edit depends on has changed, with `after` as the text of the
-current document, as messages: all of them, or, if `editorConfirms`, those which the editor's
-preview of the edit does not show. -/
 meta def changeReasons (edit : System.FilePath → WorkspaceEdit)
     (change : System.FilePath → IO Unit := fun _ => pure ()) (before after : String := "")
     (extra : System.FilePath → Array (DocumentUri × FileRegion) := fun _ => #[])
@@ -145,13 +136,11 @@ meta def replaceFirstLineAt (uri : DocumentUri) : WorkspaceEdit where
 meta def replaceFirstLine (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   replaceFirstLineAt (System.Uri.pathToUri (dir / file))
 
-/-- An edit replacing the second line of `file` in `dir`. -/
 meta def replaceSecondLine (file : String) (dir : System.FilePath) : WorkspaceEdit where
   documentChanges? := some #[.edit {
     textDocument := { uri := System.Uri.pathToUri (dir / file), version? := none }
     edits := #[{ range := ⟨⟨1, 0⟩, ⟨2, 0⟩⟩, newText := "replaced\n" }] }]
 
-/-- An edit inserting a line at the start of `file` in `dir`. -/
 meta def insertInto (file : String) (dir : System.FilePath) : WorkspaceEdit :=
   .insertTextAt (System.Uri.pathToUri (dir / file)) ⟨0, 0⟩ "inserted\n"
 
@@ -382,7 +371,6 @@ info: #["`a.txt` has changed", "`a.txt` has changed in lines 3–5", "`a.txt` ha
 
 /-! ## What an edit depends on -/
 
-/-- An edit replacing the character at `line` and `character` with nothing. -/
 meta def deleteAt (line character : Nat) : TextEdit :=
   { range := ⟨⟨line, character⟩, ⟨line, character + 1⟩⟩, newText := "" }
 
