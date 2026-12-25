@@ -57,7 +57,9 @@ private def CommandComponent.canJoin (c d : CommandComponent) : Bool :=
   match c, d with
   | .universe _, .universe _ | .open _, .open _ | .openScoped _, .openScoped _
   | .variable _, .variable _ | .changeBinder _, .changeBinder _
-  | .include _, .include _ | .omit _, .omit _ => true
+  | .include _, .include _ | .omit _, .omit _
+  -- As they are adjacent, nothing is done in the outer namespace before entering the inner one.
+  | .enter (.namespace _), .enter (.namespace _) => true
   | .openOnly ns _, .openOnly ns' _ | .openRenaming ns .., .openRenaming ns' .. =>
     ns.getId == ns'.getId
   | _, _ => false
@@ -76,9 +78,13 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
     | .open ns | .openScoped ns => some ns
     | _ => none
   match first with
-  | .enter (.namespace part) => `(command| namespace $(mkIdent part))
+  | .enter (.namespace _) =>
+    let name := components.foldl (init := Name.anonymous) fun
+      | name, .enter (.namespace part) => .str name part
+      | name, _ => name
+    `(command| namespace $(mkIdent name))
   | .enter (.section name? modifiers) =>
-    let name? := name?.map mkIdent
+    let name? := name?.map (mkIdent <| .mkSimple ·)
     match ← modifiers.toSyntax? with
     | some header => `(command| $header:sectionHeader section $[$name?]?)
     | none => `(command| section $[$name?]?)

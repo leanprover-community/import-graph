@@ -69,10 +69,10 @@ def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : To
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :
     StackCapsule × Array Divergence := Id.run do
   let (extended, divergences) := ancestor.extendTo target
-  let part := extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous
   -- > "We can also decide if we want section modifiers first or the namespace first, for example."
-  let mut headers : List ScopeHeader := []
-  unless part.isAnonymous do headers := [.namespace part]
+  let mut headers : List ScopeHeader :=
+    extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous |>.components.filterMap
+      fun | .str _ part => some (.namespace part) | _ => none
   let modifiers := extended.toSection \ ancestor.toSection
   if modifiers.isModified then
     headers := if modifiersFirst then .section none modifiers :: headers

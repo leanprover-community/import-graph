@@ -35,19 +35,25 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
--- How a scope is entered.
+/-
+> "I'm not sure if scope capsules in the stack capsule should be 1-to-1 with scopes in the actual
+> lean scope stack, or if we can already coalesce a `namespace Foo.Bar.Baz ...` (which will have
+> produced multiple scopes) into a single stack capsule element."
+
+They are 1-to-1, so that there is only one way to represent a stack. Commands are coalesced when
+they are written: see `CommandComponent.render` and `StackCapsule.toEnds`.
+-/
+-- How a scope is entered. `namespace A.B` enters two, and so does `section A.B`.
 inductive ScopeHeader where
-  -- `namespace part`, where `part` is not anonymous, but may have several components.
-  | namespace (part : Name)
+  | namespace (part : String)
   -- `modifiers` are those which the section adds to the scope it is entered from.
-  | section (name? : Option Name) (modifiers : ScopeCapsule.Section)
+  | section (name? : Option String) (modifiers : ScopeCapsule.Section)
 deriving BEq, Inhabited, Repr
 
 -- The scope in effect after `namespace part` in `scope`.
-def ScopeCapsule.enterNamespace (scope : ScopeCapsule) (part : Name) : ScopeCapsule :=
-  part.components.foldl (init := scope) fun scope component =>
-    let currNamespace := scope.currNamespace ++ component
-    { scope with currNamespace, activeScopes := scope.activeScopes.insert currNamespace }
+def ScopeCapsule.enterNamespace (scope : ScopeCapsule) (part : String) : ScopeCapsule :=
+  let currNamespace := .str scope.currNamespace part
+  { scope with currNamespace, activeScopes := scope.activeScopes.insert currNamespace }
 
 structure StackCapsule.Element where
   header : ScopeHeader
@@ -61,25 +67,6 @@ structure StackCapsule where
 deriving BEq, Inhabited
 
 /-
-> "I'm not sure if scope capsules in the stack capsule should be 1-to-1 with scopes in the actual
-> lean scope stack, or if we can already coalesce"
-
-They can be coalesced when capturing, if no information is lost: that is, if the scope left out is
-just what `namespace` makes of the scope outside of it. This does not hide an ancestor we might
-want to stop at either, as `captureStackUntil` looks at each scope before it is added here.
--/
--- `stack` with `outer` around it, where `outer` was entered from the scope `parent`. If it was
--- entered by `namespace A` and nothing was done before `namespace B`, they become `namespace A.B`.
-def StackCapsule.pushOuter (stack : StackCapsule) (outer : StackCapsule.Element)
-    (parent : ScopeCapsule) : StackCapsule :=
-  match outer.header, stack.elements with
-  | .namespace part, { header := .namespace part', scope } :: rest =>
-    if outer.scope == parent.enterNamespace part then
-      { elements := { header := .namespace (part ++ part'), scope } :: rest }
-    else { elements := outer :: stack.elements }
-  | _, elements => { elements := outer :: elements }
-
-/-
 > "Capturing a stack capsule iteratively. In our case, until some condition is met about the current
 > scope that makes it a tolerable ancestor for our targeted scope capsule."
 -/
@@ -89,20 +76,20 @@ def captureStackUntil (stop : (scope root : ScopeCapsule) → Bool) :
     CommandElabM (StackCapsule × ScopeCapsule) := do
   let scopes := (← getScopes).zipWith (ys := (← getEnv).activeScopesStack) fun scope activeScopes =>
     (scope.header, scope.capture activeScopes)
-  return go ((scopes.getLast?.map (·.2)).getD {}) {} scopes
+  return go ((scopes.getLast?.map (·.2)).getD {}) [] scopes
 where
-  go (root : ScopeCapsule) (stack : StackCapsule) :
+  go (root : ScopeCapsule) (elements : List StackCapsule.Element) :
       List (String × ScopeCapsule) → StackCapsule × ScopeCapsule
-    | [] => (stack, {})
-    | [_] => (stack, root)
+    | [] => ({ elements }, {})
+    | [_] => ({ elements }, root)
     | (header, scope) :: outer@(_, parent) :: rest =>
-      if stop scope root then (stack, scope) else
+      if stop scope root then ({ elements }, scope) else
         -- Only `namespace` changes the namespace.
         let header : ScopeHeader := if scope.currNamespace == parent.currNamespace then
-            .section (if header.isEmpty then none else some (.mkSimple header))
+            .section (if header.isEmpty then none else some header)
               (scope.toSection \ parent.toSection)
-          else .namespace (.mkSimple header)
-        go root (stack.pushOuter { header, scope } parent) (outer :: rest)
+          else .namespace header
+        go root ({ header, scope } :: elements) (outer :: rest)
 
 -- The whole scope stack above the root scope, and the root scope.
 def captureStack : CommandElabM (StackCapsule × ScopeCapsule) := captureStackUntil fun _ _ => false
@@ -114,12 +101,14 @@ def captureStack : CommandElabM (StackCapsule × ScopeCapsule) := captureStackUn
 -- The commands ending the scopes of `stack`, in the order in which they are to be elaborated.
 def StackCapsule.toEnds (stack : StackCapsule) : Array Command := Unhygienic.run do
   -- One `end` ends namespaces which are directly in one another, whatever was done in them.
-  let headers : List ScopeHeader := stack.elements.foldr (init := []) fun { header, .. } headers =>
-    match header, headers with
-    | .namespace part, .namespace part' :: rest => .namespace (part ++ part') :: rest
-    | _, _ => header :: headers
-  headers.reverse.toArray.mapM fun
-    | .namespace name | .section (some name) _ => `(command| end $(mkIdent name))
-    | .section none _ => `(command| end)
+  let joined := (stack.elements.map (·.header)).splitBy fun
+    | .namespace _, .namespace _ => true
+    | _, _ => false
+  joined.reverse.toArray.mapM fun headers => do
+    let parts := headers.filterMap fun
+      | .namespace part => some part
+      | .section name? _ => name?
+    if parts.isEmpty then `(command| end) else
+      `(command| end $(mkIdent (parts.foldl .str .anonymous)))
 
 end ImportGraph.Splice

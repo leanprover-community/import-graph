@@ -111,6 +111,22 @@ restored: true
 #test_scope namespace Z in #check 1
 end M.N
 
+-- Namespaces are entered together only if nothing is done in between, but ended together anyway.
+namespace M
+namespace N
+universe u
+namespace O
+/--
+info: 1 : Nat
+---
+info: entering: [end M.N.O, namespace Z]
+restoring: [end Z, namespace M.N, universe u, namespace O]
+restored: true
+-/
+#guard_msgs in
+#test_scope namespace Z in #check 1
+end M.N.O
+
 -- Section modifiers are turned on first, in a section of their own.
 /--
 info: x : Nat
