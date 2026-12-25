@@ -138,10 +138,11 @@ def ScopeCapsule.divergencesFrom (reached target : ScopeCapsule)
 /-! ## Messages -/
 
 def ScopeCapsule.Var.toMessageData (v : ScopeCapsule.Var) : MessageData :=
-  -- Without the whitespace and comments after it in the source.
+  -- `Unhygienic` is fine here since we don't need macro scopes.
   match Unhygienic.run (ScopeCapsule.Var.toVariableSyntax? #[v]) with
   | some stx => m!"{stx}"
-  | none => m!"variable {v.srcDecl}"
+  -- The above should always return `some _`.
+  | none => m!"<variable {v.srcDecl}>"
 
 instance : ToMessageData ScopeChange where
   toMessageData
@@ -153,7 +154,7 @@ instance : ToMessageData ScopeChange where
     | .changeVariable v .included => m!"include {v.ref}"
     | .changeVariable v .omitted => m!"omit {v.ref}"
 
-private def modifiersToMessageData (s : SectionModifiers) : MessageData :=
+def SectionModifiers.toMessageData (s : SectionModifiers) : MessageData :=
   match Unhygienic.run s.toSyntax? with
   | some stx => m!"{stx} section"
   | none => m!"section"
@@ -176,9 +177,9 @@ def Divergence.toMessages : Divergence → Array (MessageSeverity × MessageData
   | .extra change =>
     #[(.warning, m!"[DRAFT] The scope also has{indentD (toMessageData change)}")]
   | .missingModifiers modifiers =>
-    #[(.warning, m!"[DRAFT] The scope is not in a `{modifiersToMessageData modifiers}`")]
+    #[(.warning, m!"[DRAFT] The scope is not in a `{modifiers.toMessageData}`")]
   | .extraModifiers modifiers =>
-    #[(.warning, m!"[DRAFT] The scope is in a `{modifiersToMessageData modifiers}`")]
+    #[(.warning, m!"[DRAFT] The scope is in a `{modifiers.toMessageData}`")]
   | .namespaceDiffers reached target =>
     #[(.warning, m!"[DRAFT] The namespace is `{reached}`, not `{target}`")]
   | .universeOrder reached target =>
