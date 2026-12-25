@@ -133,8 +133,12 @@ elab_rules : command
       logSpecificationErrors scopeStx specErrors
       result.logEntering scopeStx .default
       result.logRestoring
+    -- There is no part of the specification to put these on, so they are only in the message below.
+    let ((), unspecified) ← withNewMessages (keep := .nothing) <|
+      result.logUnspecified scopeStx .default
     -- What is only informative comes last.
-    let (informative, important) := log.toArray.partition (·.severity matches .information)
+    let (informative, important) :=
+      (log ++ unspecified).toArray.partition (·.severity matches .information)
     let msgs := important ++ informative
     let initialTexts ← result.entering.commands.mapM format
     let finalTexts ← result.restoring.commands.mapM format
@@ -144,7 +148,9 @@ elab_rules : command
       (codeActionPrefix? := none) (forceList := false)
     let mut msg := m!"Integrate this scope into the surrounding source:{suggs}"
     unless msgs.isEmpty do
-      let body := m!"\n".joinSep <| msgs.toList.map fun msg => m!"{msg.severity}: {msg.data}"
+      let body := m!"\n".joinSep <| msgs.toList.map fun msg =>
+        let severity := if msg.severity matches .information then "info" else toString msg.severity
+        m!"{severity}: {msg.data}"
       let collapsed ← liftCoreM <| Widget.collapsible (initiallyOpen := msgs.size ≤ 3)
         m!"Messages produced while attempting integration ({msgs.size})" body
       msg := msg ++ m!"\n\n{collapsed}"

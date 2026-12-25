@@ -18,8 +18,10 @@ import ImportGraph.Splice.Scope.Capsule.Syntax
 These log what the stages of `runInScope` found (see `ImportGraph.Splice.Scope.Divergence`).
 
 When entering a scope, each message is placed on the part of the scope specification it concerns.
-When restoring the scopes there were, there is nothing to point to, so the messages are placed on
-the current ref, and say which scope they are about.
+Those which do not concern any part, such as about what the scope has beyond the specification, are
+logged separately, so that they can be shown elsewhere. When restoring the scopes there were, there
+is nothing to point to, so the messages are placed on the current ref, and say which scope they are
+about.
 -/
 
 public section
@@ -104,8 +106,9 @@ private def stackChange? (locations : Locations) : StackChange → Option Syntax
 
 private def divergence? (locations : Locations) : Divergence → Option Syntax
   | .missing change => locations.change? change
-  | .extra _ => none
-  | .missingModifiers _ | .extraModifiers _ => locations.modifiers?
+  -- What is extra is not in the specification.
+  | .extra _ | .extraModifiers _ => none
+  | .missingModifiers _ => locations.modifiers?
   | .namespaceDiffers .. => locations.namespace?
   | .universeOrder .. => locations.universes?
   | .variableOrder .. => locations.variables?
@@ -144,17 +147,7 @@ private def logFailure (ref : Syntax) (failure : Steps.Failure) (spec : Syntax :
       indentD (m!"\n".joinSep (effect.toList.map toMessageData))
     logErrorAt ref m!"[DRAFT] Could not get{indentD change}\nas `{command}` does{effect}{note}"
   | .cannotBeWritten =>
-    let what := match failure.change with
-      | .modify (.setOption _ value) => m!"Value `{value}` cannot be written as `set_option`"
-      | .modify (.open _) | .modify (.activate _) => m!"Cannot be written as `open`"
-      | .modify (.declareUniverse _) => m!"[DRAFT] Cannot be written as `universe`"
-      | .modify (.changeVariable _ .included) => m!"[DRAFT] Cannot be written as `include`"
-      | .modify (.changeVariable _ .omitted) => m!"[DRAFT] Cannot be written as `omit`"
-      | .modify (.declareVariable _) | .modify (.changeVariable _ .binder) =>
-        m!"Cannot be written as `variable`"
-      | .enter (.namespace _) => m!"[DRAFT] Cannot be written as `namespace`"
-      | .enter (.section ..) => m!"[DRAFT] Cannot be written as `section`"
-    logErrorAt ref m!"{what} syntax:{indentD change}{note}"
+    logErrorAt ref m!"There is no valid way to write `{change}` in source code.{note}"
 
 /-! ## Reporting -/
 
@@ -163,14 +156,14 @@ def logSpecificationErrors (spec : TSyntax ``scopeStx) (errors : Array Specifica
   for error in errors do
     logErrorAt ((locationsIn spec).error? error |>.getD spec) error.toMessageData
 
--- Logs how entering the scope that `spec` specifies went. What `tolerance` allows is only
--- informative: it says what the commands may do, not what is of interest.
+-- Logs how entering the scope that `spec` specifies went, on the parts of `spec` concerned. (For
+-- what does not concern any, see `logUnspecified`.) What `tolerance` allows is only informative: it
+-- says what the commands may do, not what is of interest.
 def InScopeResult.logEntering {α} (result : InScopeResult α) (spec : TSyntax ``scopeStx)
     (tolerance : Tolerance) : CommandElabM Unit := do
   let fileMap ← getFileMap
   let locations := locationsIn spec
-  let { failedEnds, steps, .. } := result.entering
-  for failure in failedEnds do logWarningAt spec failure.toMessageData
+  let { steps, .. } := result.entering
   for (command, joined) in steps.coalesce do
     for step in joined do
       let ref := step.effect.findSome? locations.stackChange? |>.getD spec
@@ -185,19 +178,26 @@ def InScopeResult.logEntering {α} (result : InScopeResult α) (spec : TSyntax `
           (if tolerance.addedOpens then .information else .warning)
   for failure in steps.failures.reverse do
     logFailure (locations.stackChange? failure.change |>.getD spec) failure spec
-  let (tolerated, others) := result.divergences.filter (!steps.explains ·)
+  for divergence in result.divergences.filter (!steps.explains ·) do
+    if let some ref := locations.divergence? divergence then
+      logAt ref divergence.toMessageData
+        (if tolerance.allows divergence then .information else .warning)
+
+-- Logs what is not as specified in the scope entered, but does not concern any part of `spec`, on
+-- the current ref: mostly, what is there although `spec` does not specify it.
+def InScopeResult.logUnspecified {α} (result : InScopeResult α) (spec : TSyntax ``scopeStx)
+    (tolerance : Tolerance) : CommandElabM Unit := do
+  let ref ← getRef
+  let locations := locationsIn spec
+  let { failedEnds, steps, .. } := result.entering
+  for failure in failedEnds do logWarning failure.toMessageData
+  let (tolerated, others) := result.divergences.filter (fun divergence =>
+    !steps.explains divergence && (locations.divergence? divergence).isNone)
     |>.partition tolerance.allows
-  for divergence in others do
-    unless divergence.isExtra do
-      logWarningAt (locations.divergence? divergence |>.getD spec) divergence.toMessageData
-  logExtra spec .warning m!"The scope entered also has the following, which the scope \
-    specification lacks, and which cannot be removed by ending scopes:" others
-  for divergence in tolerated do
-    unless divergence.isExtra do
-      logInfoAt (locations.divergence? divergence |>.getD spec) divergence.toMessageData
-  -- We may not have tried to remove this.
-  logExtra spec .information m!"[DRAFT] The scope entered also has the following, which the scope \
-    specification lacks:" tolerated
+  for (divergences, severity) in [(others, .warning), (tolerated, .information)] do
+    for divergence in divergences do
+      unless divergence.isExtra do logAt ref divergence.toMessageData severity
+    logExtra ref severity m!"The entered scope has the following unintended parts:" divergences
 
 -- Logs how restoring the scopes there were went, on the current ref.
 def InScopeResult.logRestoring {α} (result : InScopeResult α) : CommandElabM Unit := do

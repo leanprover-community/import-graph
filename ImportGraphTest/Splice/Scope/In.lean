@@ -135,6 +135,27 @@ end
 
 end Foo
 
+-- What the scope has beyond the specification does not concern any part of the latter, so it is only
+-- in the message with the suggestion.
+section
+variable (m : Nat)
+/--
+info: Integrate this scope into the surrounding source:
+  [apply] ⏎
+    section
+    variable (n : Nat)
+    theorem withExtra : ...
+    end
+
+▼ Messages produced while attempting integration (1)
+  info: The entered scope has the following unintended parts:
+    variable (m : Nat)
+-/
+#guard_msgs in
+#scope variable (n : Nat) in
+theorem withExtra : n = n := rfl
+end
+
 -- There is no variable `1`.
 /-- error: Malformed scope specification -/
 #guard_msgs in

@@ -35,7 +35,9 @@ elab "#test_scope "
     m!"[{m!", ".joinSep (switch.commands.toList.map (m!"{·}"))}]"
   let ((), log) ← withNewMessages (keep := .nothing) do
     logSpecificationErrors ⟨stx.raw⟩ errors
-    result.logEntering ⟨stx.raw⟩ (if name? == some "reportAll" then .exact else tolerance)
+    let reported := if name? == some "reportAll" then .exact else tolerance
+    result.logEntering ⟨stx.raw⟩ reported
+    result.logUnspecified ⟨stx.raw⟩ reported
     result.logRestoring
   let msgs := log.toArray.map fun msg => m!"\n{msg.severity}: {msg.data}"
   logInfo m!"entering: {commands result.entering}\nrestoring: {commands result.restoring}\n\
@@ -251,7 +253,7 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   open Nat
 -/
 #guard_msgs in
@@ -279,7 +281,7 @@ info: entering: [end]
 restoring: [section, variable (n : Nat)]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   open Nat
 -/
 #guard_msgs in
@@ -332,7 +334,7 @@ info: entering: [end, end A, namespace B]
 restoring: [end B, namespace A, open Nat, variable (x : Nat) (h : x = 1), section, open Nat]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (x : Nat)
 -/
 #guard_msgs in
@@ -390,7 +392,7 @@ restoring: [end]
 restored: true
 messages:
 warning: `open Lean Nat` also opens: [Lean.Nat]
-warning: The scope entered also has the following, which the scope specification lacks, and which cannot be removed by ending scopes:
+warning: The entered scope has the following unintended parts:
   open Std
 -/
 #guard_msgs in
@@ -492,7 +494,7 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, variable {x y} (α inst)]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (x : Nat)
   variable (y : Nat)
   variable {α : Type}
@@ -507,7 +509,7 @@ info: entering: [section, variable (x), variable (n : Nat)]
 restoring: [end]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (α : Type)
   variable (inst : Inhabited α)
 -/
@@ -529,7 +531,7 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, variable {x y} (α inst), variable (x : Bool)]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (x : Nat)
   variable (y : Nat)
   variable {α : Type}
@@ -542,7 +544,7 @@ info: entering: [end A, namespace A]
 restoring: [end A, namespace A, variable {x y} (α inst), variable (x : Bool)]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (y : Nat)
   variable {α : Type}
   variable [inst : Inhabited α]
@@ -565,7 +567,7 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, variable ⦃x⦄, include x]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable {x : Nat}
   variable (x : Nat)
 -/
@@ -663,7 +665,7 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   variable (x : Nat)
 -/
 #guard_msgs in
@@ -752,8 +754,7 @@ info: entering: [end WithName, namespace Other]
 restoring: [end Other, namespace WithName]
 restored: false
 messages:
-error: Value ``some.name` cannot be written as `set_option` syntax:
-  set_option pp.proofs `some.name
+error: There is no valid way to write `set_option pp.proofs `some.name` in source code.
 
 Note: [DRAFT] This is from restoring `namespace WithName`
 -/
@@ -826,7 +827,7 @@ warning: [DRAFT] The variables are
 instead of
   variable (h : x = 0)
   variable (x : Nat)
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   set_option autoImplicit false
 -/
 #guard_msgs in
@@ -849,7 +850,7 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, open Lean]
 restored: false
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   open Nat
 warning: The scope stack is restored but for the following, which cannot be removed by ending scopes:
   open Nat
@@ -873,13 +874,13 @@ info: entering: [section, universe u, variable (x : Nat)]
 restoring: [end]
 restored: true
 messages:
+information: [DRAFT] The universes are in the order `v u`, not `u v`. This matters only where they are given explicitly.
 warning: [DRAFT] The variables are
   variable (y : Nat)
   variable (x : Nat)
 instead of
   variable (x : Nat)
   variable (y : Nat)
-information: [DRAFT] The universes are in the order `v u`, not `u v`. This matters only where they are given explicitly.
 -/
 #guard_msgs in
 #test_scope universe u v variable (x : Nat) (y : Nat) in #check 1
@@ -893,7 +894,7 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-warning: The scope entered also has the following, which the scope specification lacks, and which cannot be removed by ending scopes:
+warning: The entered scope has the following unintended parts:
   variable (y : Nat)
 -/
 #guard_msgs in
@@ -913,7 +914,7 @@ warning: [DRAFT] The name of
   variable (y : Nat)
 refers to another variable instead, declared later:
   variable (y : Bool)
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   universe v
   variable (y : Bool)
 -/
@@ -930,7 +931,7 @@ info: entering: [namespace B, @[expose] public section, universe w]
 restoring: [end, end B]
 restored: true
 messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+information: The entered scope has the following unintended parts:
   universe v
   variable (y : Nat)
   variable (y : Bool)
