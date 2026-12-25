@@ -1,0 +1,80 @@
+/-
+Copyright (c) 2026 Thomas R. Murrills. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Thomas R. Murrills
+-/
+module
+
+public import ImportGraph.Splice.Scope.Divergence
+
+/-!
+# From an ancestor to the scope targeted
+
+Everything here is pure: it only says where to go (`StackCapsule`), and what will not be as wanted
+there (`Divergence`). How to get there is worked out in Lean, by `StackCapsule.toSteps`.
+-/
+
+public section
+
+open Lean
+
+namespace ImportGraph.Splice
+
+open ImportGraph.Splice
+
+/-- Adds to `scope` in an attempt to contain target, and reports any divergences. -/
+def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array Divergence :=
+  Id.run do
+  -- Variables are declared after those of `scope`.
+  let { inScope, skipped, new, .. } := alignVars scope.vars target.vars
+  let vars := inScope.map fun
+    | (v, none) => v
+    | (v, some w) => { w with
+      isIncluded := w.isIncluded || (v.isIncluded && !w.isOmitted)
+      isOmitted := w.isOmitted || (v.isOmitted && !w.isIncluded) }
+  let extended : ScopeCapsule := {
+    toSectionModifiers := scope.toSectionModifiers ∪ target.toSectionModifiers
+    levelNames := target.levelNames.removeAll scope.levelNames ++ scope.levelNames
+    userOpts := scope.userOpts.mergeBy (fun _ _ targeted => targeted) target.userOpts
+    currNamespace := if scope.currNamespace.isPrefixOf target.currNamespace then
+      target.currNamespace else scope.currNamespace
+    openDecls :=
+      (target.openDecls.removeAll scope.openDecls).reverse.eraseDups.reverse
+        ++ scope.openDecls
+    activeScopes := scope.activeScopes ∪ target.activeScopes
+    vars := vars ++ skipped ++ new }
+  return (extended, extended.divergencesFrom target)
+
+-- Whether `scope` can be extended to `target` with only such divergences as `tolerance` allows, or
+-- as remain even if every scope up to `root` is ended, as there is no use in ending any for those.
+def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : Tolerance) : Bool :=
+  scope.currNamespace.isPrefixOf target.currNamespace &&
+    let rootDivergences := (root.extendTo target).2
+    (scope.extendTo target).2.all fun d => tolerance.allows d || rootDivergences.any (·.covers d)
+
+
+-- The scopes to enter from `ancestor` to get to `target`, extended as by `ScopeCapsule.extendTo`.
+def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :
+    StackCapsule := Id.run do
+  let (extended, _) := ancestor.extendTo target
+  -- decide if we want section modifiers first or the namespace first
+  let mut headers : List ScopeHeader :=
+    extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous |>.components.filterMap
+      fun | .str _ part => some (.namespace part) | _ => none
+  let modifiers := extended.toSectionModifiers \ ancestor.toSectionModifiers
+  if modifiers.isModified then
+    headers := if modifiersFirst then .section none modifiers :: headers
+      else headers ++ [.section none modifiers]
+  -- determine if we need an extra `section` element in our stack capsule in order to make
+  -- a modification to a scope endable.
+  if headers.isEmpty && ancestor != extended then headers := [.section none {}]
+  let mut elements := []
+  let mut scope := ancestor
+  for header in headers do
+    scope := scope.enter header
+    elements := { header, scope } :: elements
+  -- All the rest is done in the last scope entered.
+  if let last :: outer := elements then elements := { last with scope := extended } :: outer
+  return { elements := elements.reverse }
+
+end ImportGraph.Splice

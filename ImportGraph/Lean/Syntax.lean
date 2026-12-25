@@ -7,6 +7,9 @@ module
 
 public import Lean.Syntax
 
+import Lean.Parser.Extra
+import Lean.Parser.Command
+
 import all Lean.Syntax -- We use `all` to access `updateLeadingAux`.
 
 public section
@@ -51,6 +54,14 @@ def Syntax.unsetLeading (stx : Syntax) : Syntax :=
     | .original _ pos trailing endPos => .original "".toRawSubstring pos trailing endPos
     | info => info
 
+/-- Clear the `leading` whitespace of the given syntax if the head `SourceInfo` is `.original`, and
+otherwise leave it unchanged. See `TSyntax.unsetTrailing` for removing trailing whitespace. -/
+@[inline] def TSyntax.unsetLeading {k} (stx : TSyntax k) : TSyntax k :=
+  ⟨stx.raw.unsetLeading⟩
+
+@[inline] def TSyntax.unsetTrailing {k} (stx : TSyntax k) : TSyntax k :=
+  ⟨stx.raw.unsetTrailing⟩
+
 /-- Get the start position of the leading whitespace of `.original` `SourceInfo`, or `none` if it
 is not `.original`. -/
 def SourceInfo.getOriginalLeadingPos? : SourceInfo → Option String.Pos.Raw
@@ -79,5 +90,72 @@ If `canonicalOnly := false` (the default), also returns `none` on non-canonical 
 @[inline] def Syntax.getLeadingPos? (stx : Syntax) (canonicalOnly := false) :
     Option String.Pos.Raw :=
   stx.getHeadInfo.getLeadingPos? canonicalOnly
+
+-- Whether the source of `stx`, without the whitespace around it, contains `pos`.
+def Syntax.containsPos (stx : Syntax) (pos : String.Pos.Raw) : Bool :=
+  stx.getRange?.any (·.contains pos)
+
+section option
+
+/--
+Converts a `DataValue` that may appear as the value of some `set_option` to appropriate `Syntax`.
+This only returns `some _` on user-writable `set_option` `DataValue`s (`.ofBool`, `.ofNat`,
+`.ofString`) and `none` on the rest.
+
+Note that the parser responsible for the option values is
+```
+def Parser.Command.optionValue :=
+  nonReservedSymbol "true" <|> nonReservedSymbol "false" <|> strLit <|> numLit
+```
+but this is not a `leading_parser`, and creates no corresponding syntax node. Instead, syntax
+quotations constructing a `set_option` expect a ``TSyntax [`str, `num]``.
+-/
+def DataValue.toOptionValueSyntaxFrom? (ref : Syntax) (val : DataValue) (canonical := false)
+    : Option (TSyntax ``Parser.Command.optionValue) :=
+  match val with
+  | .ofNat n      => some ⟨Syntax.mkNumLit (toString n) (info := .fromRef ref canonical)⟩
+  | .ofBool b     => some ⟨mkAtomFrom ref (toString b) canonical⟩
+  | .ofString str => some ⟨Syntax.mkStrLit str (info := .fromRef ref canonical)⟩
+  | _ => none
+
+@[inherit_doc DataValue.toOptionValueSyntaxFrom?]
+def DataValue.toOptionValueSyntax? (val : DataValue)
+    : Option (TSyntax ``Parser.Command.optionValue) :=
+  val.toOptionValueSyntaxFrom? .missing
+
+/-- Converts the syntax of a value from a `set_option` to a `DataValue`. -/
+def DataValue.ofOptionValueSyntax? (val : TSyntax ``Parser.Command.optionValue)
+    : Option DataValue :=
+  if let some s := val.raw.isStrLit? then some (.ofString s)
+  else if let some n := val.raw.isNatLit? then some (.ofNat n)
+  else if let .atom _ "true" := val.raw then some (.ofBool true)
+  else if let .atom _ "false" := val.raw then some (.ofBool false)
+  else none
+
+instance : Coe (TSyntax [`str, `num]) (TSyntax ``Parser.Command.optionValue) := ⟨(⟨·.raw⟩)⟩
+
+-- For splicing into quotations only. Antiquotations in `optionValue` position accept only
+-- ``TSyntax [`str, `num]``, so a `true` or `false` value can only be spliced in by mistyping it. The
+-- result may not be a string or numeric literal, so it should not be used for anything else.
+def TSyntax.toAntiquotable (val : TSyntax ``Parser.Command.optionValue) : TSyntax [`str, `num] :=
+  ⟨val.raw⟩
+
+end option
+
+section command
+
+/-! Every node of each of these kinds is a command, so these coercions are sound. -/
+
+instance : Coe (TSyntax ``Parser.Command.«section») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«namespace») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«end») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«universe») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«open») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«set_option») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«variable») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«include») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+instance : Coe (TSyntax ``Parser.Command.«omit») (TSyntax `command) := ⟨(⟨·.raw⟩)⟩
+
+end command
 
 end Lean
