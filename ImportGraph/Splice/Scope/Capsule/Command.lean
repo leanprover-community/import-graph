@@ -13,7 +13,7 @@ public import ImportGraph.Splice.Scope.Capsule.Parser
 public import ImportGraph.Lean.Scope
 public import ImportGraph.Splice.Scope.Capsule.Capture
 public import ImportGraph.Splice.Scope.Capsule.Syntax
-public import ImportGraph.Splice.Scope.Modify
+public import ImportGraph.Splice.Scope.ActiveScopes
 
 /-! # Scope capsules and the command state -/
 

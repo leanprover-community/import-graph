@@ -10,7 +10,7 @@ public import ImportGraph.Splice.Scope.Capsule.Parser
 public import ImportGraph.Splice.Scope.Divergence
 
 import ImportGraph.Splice.Scope.Capsule.Syntax
-import ImportGraph.Splice.Scope.Modify
+import ImportGraph.Splice.Scope.ActiveScopes
 
 /-!
 # Translating scope specifications

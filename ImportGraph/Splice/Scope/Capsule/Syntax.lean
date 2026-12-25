@@ -7,7 +7,7 @@ public import ImportGraph.Splice.Scope.Capsule.Syntax.Section
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Var
 
 import ImportGraph.Splice.Scope.Capsule.Parser
-import ImportGraph.Splice.Scope.Modify
+import ImportGraph.Splice.Scope.ActiveScopes
 
 open Lean Parser Elab Command
 

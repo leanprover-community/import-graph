@@ -9,7 +9,7 @@ public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Basic
 
 import ImportGraph.Splice.Scope.Capsule.Capture
-import ImportGraph.Splice.Scope.Modify
+import ImportGraph.Splice.Scope.ActiveScopes
 
 /-!
 # `StackCapsule`
