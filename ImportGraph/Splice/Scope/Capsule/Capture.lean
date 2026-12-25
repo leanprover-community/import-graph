@@ -1,7 +1,7 @@
 module
 
 public import ImportGraph.Splice.Scope.Capsule.Basic
-public import ImportGraph.Splice.Scope.Capsule.Capture.Section
+public import ImportGraph.Splice.Scope.Capsule.Capture.SectionModifiers
 public import ImportGraph.Splice.Scope.Capsule.Capture.Var
 
 open Lean Elab Command
@@ -34,7 +34,7 @@ def Lean.Options.toUserOptions (opts : Options) : Options :=
 come from the `Environment`. -/
 def Lean.Elab.Command.Scope.capture (s : Scope) (activeScopes : NameSet) : ScopeCapsule :=
   { s with
-    toSection := s.captureSections
+    toSectionModifiers := s.captureSectionModifiers
     activeScopes
     userOpts := s.opts.toUserOptions
     vars := s.toVars }

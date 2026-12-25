@@ -47,7 +47,7 @@ they are written: see `CommandComponent.render` and `StackCapsule.toEnds`.
 inductive ScopeHeader where
   | namespace (part : String)
   -- `modifiers` are those which the section adds to the scope it is entered from.
-  | section (name? : Option String) (modifiers : ScopeCapsule.Section)
+  | section (name? : Option String) (modifiers : SectionModifiers)
 deriving BEq, Inhabited, Repr
 
 /-- Whether the current scope is a section or not (and is therefore a namespace). Returns `none`
@@ -62,7 +62,7 @@ def captureScopeHeader? (scopes : List Scope) : Option ScopeHeader := do
   let scope :: parent :: _ := scopes | none
   return if isSection then
     .section (if scope.header.isEmpty then none else some scope.header)
-      (scope.captureSections \ parent.captureSections)
+      (scope.captureSectionModifiers \ parent.captureSectionModifiers)
   else .namespace scope.header
 
 -- The scope in effect after entering one with `header` from `scope`.
@@ -71,7 +71,8 @@ def ScopeCapsule.enter (scope : ScopeCapsule) (header : ScopeHeader) : ScopeCaps
   | .namespace part =>
     let currNamespace := .str scope.currNamespace part
     { scope with currNamespace, activeScopes := scope.activeScopes.insert currNamespace }
-  | .section _ modifiers => { scope with toSection := scope.toSection ∪ modifiers }
+  | .section _ modifiers =>
+    { scope with toSectionModifiers := scope.toSectionModifiers ∪ modifiers }
 
 structure StackCapsule.Element where
   header : ScopeHeader

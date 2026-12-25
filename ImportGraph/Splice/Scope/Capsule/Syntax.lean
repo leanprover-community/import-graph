@@ -3,7 +3,7 @@ module
 public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Open
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Options
-public import ImportGraph.Splice.Scope.Capsule.Syntax.Section
+public import ImportGraph.Splice.Scope.Capsule.Syntax.SectionModifiers
 public import ImportGraph.Splice.Scope.Capsule.Syntax.Var
 
 import ImportGraph.Splice.Scope.Capsule.Parser
@@ -56,7 +56,7 @@ def extraActiveScopes (s : ScopeCapsule) : NameSet :=
 
 /-- Reifies a `ScopeCapsule` into a `scopeStx` scope specification. See `scopeStx`. -/
 def toSyntax {m} [Monad m] [MonadQuotation m] (s : ScopeCapsule) : m (TSyntax ``scopeStx) := do
-  let sectionHeader ← s.toSection.toSyntax?
+  let sectionHeader ← s.toSectionModifiers.toSyntax?
   let universes ← levelNamesToSyntax? s.levelNames
   let namespaceStx ← namespaceToSyntax? s.currNamespace
   let opens ← OpenDecl.listToCmdSyntax? s.openDecls
@@ -86,7 +86,7 @@ def ofSyntax? : TSyntax ``scopeStx → Option ScopeCapsule
       $[$setOptions]?
       $[$vars]?) => do
     -- The following `←`'s cause the entire `ofSyntax?` to fail if we encounter malformed syntax.
-    let toSection := (← sectionHeader.mapM Section.ofSyntax?).getD {}
+    let toSectionModifiers := (← sectionHeader.mapM SectionModifiers.ofSyntax?).getD {}
     let levelNames := (← universes.mapM levelNamesOfSyntax?).getD []
     let currNamespace := (← namespaceStx.mapM namespaceOfSyntax?).getD .anonymous
     let openDecls := (← opens.mapM Lean.OpenDecl.ofCmdSyntax?).getD []
@@ -97,5 +97,6 @@ def ofSyntax? : TSyntax ``scopeStx → Option ScopeCapsule
       (init := Scope.impliedActiveScopes currNamespace openDecls)
     let userOpts := (← setOptions.mapM Options.ofSyntax?).getD {}
     let vars := (← vars.mapM Var.ofSyntax?).getD #[]
-    return { toSection, levelNames, currNamespace, openDecls, activeScopes, userOpts, vars }
+    return {
+      toSectionModifiers, levelNames, currNamespace, openDecls, activeScopes, userOpts, vars }
   | _ => none

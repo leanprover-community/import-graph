@@ -7,7 +7,7 @@ module
 
 public import ImportGraph.Lean.Name
 public import Lean.Elab.Declaration
-public import ImportGraph.Splice.Scope.Capsule.Basic.Section
+public import ImportGraph.Splice.Scope.Capsule.Basic.SectionModifiers
 public import ImportGraph.Splice.Scope.Capsule.Basic.Var
 
 /-!
@@ -24,7 +24,7 @@ public section
 namespace ImportGraph.Splice
 
 /-- An intermediate representation of a scope that may be more easily operated on than syntax. -/
-structure ScopeCapsule extends ScopeCapsule.Section where
+structure ScopeCapsule extends SectionModifiers where
   /-- `universe`s. Inherited from `Scope`. -/
   levelNames : List Name := []
   /-- Current `namespace`. Inherited from `Scope`. -/
@@ -49,7 +49,7 @@ structure ScopeCapsule extends ScopeCapsule.Section where
 -- Lean uses it for universe parameters and arguments.
 instance : BEq ScopeCapsule where
   beq s t :=
-    s.toSection == t.toSection && s.levelNames == t.levelNames
+    s.toSectionModifiers == t.toSectionModifiers && s.levelNames == t.levelNames
       && s.currNamespace == t.currNamespace && s.openDecls == t.openDecls
       && Std.TreeSet.beq s.activeScopes t.activeScopes && s.userOpts == t.userOpts
       && s.vars == t.vars

@@ -1,6 +1,6 @@
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Basic.Section
+public import ImportGraph.Splice.Scope.Capsule.Basic.SectionModifiers
 public import Lean.Data.OpenDecl
 public import Lean.Data.NameMap.Basic
 

@@ -49,8 +49,8 @@ inductive Divergence where
   | missing (change : ScopeChange) (reason : Divergence.Reason)
   -- The scope is as if this change had been made as well.
   | extra (change : ScopeChange)
-  | missingModifiers (modifiers : ScopeCapsule.Section)
-  | extraModifiers (modifiers : ScopeCapsule.Section)
+  | missingModifiers (modifiers : SectionModifiers)
+  | extraModifiers (modifiers : SectionModifiers)
   | namespaceDiffers (reached target : Name)
   -- These universes are in another order. (The newest is first, as in `ScopeCapsule.levelNames`.)
   | universeOrder (reached target : List Name)
@@ -121,9 +121,9 @@ def ScopeCapsule.divergencesFrom (reached target : ScopeCapsule)
   unless reached.currNamespace == target.currNamespace do
     divergences := divergences.push <|
       .namespaceDiffers reached.currNamespace target.currNamespace
-  let missing := target.toSection \ reached.toSection
+  let missing := target.toSectionModifiers \ reached.toSectionModifiers
   if missing.isModified then divergences := divergences.push (.missingModifiers missing)
-  let extra := reached.toSection \ target.toSection
+  let extra := reached.toSectionModifiers \ target.toSectionModifiers
   if extra.isModified then divergences := divergences.push (.extraModifiers extra)
   for change in reached.changesTo target do
     divergences := divergences.push (.missing change ((reason? change).getD .cannotBeWritten))
@@ -153,7 +153,7 @@ instance : ToMessageData ScopeChange where
     | .changeVariable v .included => m!"include {v.ref}"
     | .changeVariable v .omitted => m!"omit {v.ref}"
 
-private def modifiersToMessageData (s : ScopeCapsule.Section) : MessageData :=
+private def modifiersToMessageData (s : SectionModifiers) : MessageData :=
   match Unhygienic.run s.toSyntax? with
   | some stx => m!"{stx} section"
   | none => m!"section"

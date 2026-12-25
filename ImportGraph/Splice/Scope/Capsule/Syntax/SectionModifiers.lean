@@ -1,6 +1,6 @@
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Basic.Section
+public import ImportGraph.Splice.Scope.Capsule.Basic.SectionModifiers
 
 import ImportGraph.Splice.Scope.Capsule.Parser
 
@@ -11,7 +11,7 @@ public section
 namespace ImportGraph.Splice
 
 /-- Reifies a captured section header as surface syntax (excluding the `section` token). -/
-def ScopeCapsule.Section.toSyntax? {m} [Monad m] [MonadQuotation m] (s : ScopeCapsule.Section) :
+def SectionModifiers.toSyntax? {m} [Monad m] [MonadQuotation m] (s : SectionModifiers) :
     m (Option (TSyntax ``sectionHeader)) := do
   if s.isUnmodified then return none
   -- This is a hack to exploit antiquotations. `$[$foo%$tk]?` yields `foo` iff `tk.isSome`.
@@ -28,9 +28,9 @@ def ScopeCapsule.Section.toSyntax? {m} [Monad m] [MonadQuotation m] (s : ScopeCa
     $[noncomputable%$ncTk]?
     $[meta%$metaTk]?)
 
-/-- Reads a `ScopeCapsule.Section` from reified scope capsule syntax. -/
-def ScopeCapsule.Section.ofSyntax? : TSyntax ``Parser.Command.sectionHeader →
-    Option ScopeCapsule.Section
+/-- Reads a `SectionModifiers` from reified scope capsule syntax. -/
+def SectionModifiers.ofSyntax? : TSyntax ``Parser.Command.sectionHeader →
+    Option SectionModifiers
   | `(Parser.Command.sectionHeader|
       $[@[expose%$exposeTk]]? $[public%$pubTk]? $[noncomputable%$ncTk]? $[meta%$metaTk]?) =>
       some {

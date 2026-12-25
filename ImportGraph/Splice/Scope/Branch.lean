@@ -37,7 +37,7 @@ def ScopeCapsule.extendTo (ancestor target : ScopeCapsule) : ScopeCapsule × Arr
       isIncluded := w.isIncluded || (v.isIncluded && !w.isOmitted)
       isOmitted := w.isOmitted || (v.isOmitted && !w.isIncluded) }
   let extended : ScopeCapsule := {
-    toSection := ancestor.toSection ∪ target.toSection
+    toSectionModifiers := ancestor.toSectionModifiers ∪ target.toSectionModifiers
     levelNames := target.levelNames.removeAll ancestor.levelNames ++ ancestor.levelNames
     userOpts := ancestor.userOpts.mergeBy (fun _ _ targeted => targeted) target.userOpts
     currNamespace := if ancestor.currNamespace.isPrefixOf target.currNamespace then
@@ -70,7 +70,7 @@ def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := 
   let mut headers : List ScopeHeader :=
     extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous |>.components.filterMap
       fun | .str _ part => some (.namespace part) | _ => none
-  let modifiers := extended.toSection \ ancestor.toSection
+  let modifiers := extended.toSectionModifiers \ ancestor.toSectionModifiers
   if modifiers.isModified then
     headers := if modifiersFirst then .section none modifiers :: headers
       else headers ++ [.section none modifiers]
