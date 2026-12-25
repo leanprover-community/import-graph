@@ -50,7 +50,6 @@ structure Steps.Failure where
 -- > 'reverse order' behind the scenes, which is alright, as long as we name it appropriately and
 -- > maybe wrap it in a structure to control the API."
 structure Steps where
-  private mk ::
   -- The newest first.
   private revSteps : List Step
   private failures : List Steps.Failure
