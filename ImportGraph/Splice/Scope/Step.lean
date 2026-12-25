@@ -5,7 +5,7 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import ImportGraph.Splice.Scope.Component
+public import ImportGraph.Splice.Scope.CommandComponent
 public import ImportGraph.Splice.Scope.Divergence
 
 import ImportGraph.Lean.Message

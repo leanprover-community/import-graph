@@ -9,7 +9,7 @@ public import ImportGraph.Splice.Scope.Capsule.Change
 
 import ImportGraph.Lean.Syntax
 import ImportGraph.Splice.Scope.Capsule.Syntax
-import ImportGraph.Splice.Scope.Spelling
+import ImportGraph.Splice.Scope.UnresolveNamespace
 
 /-!
 # Command components
@@ -135,16 +135,16 @@ def ScopeChange.toComponent? (env : Environment) (reached target : ScopeCapsule)
   match change with
   | .declareUniverse u => return .universe u
   | .open (.simple ns []) =>
-    return .open <| ctx.spell ns (mayOpenMore := mayOpenMore) fun n =>
+    return .open <| ctx.unresolveNamespace ns (mayOpenMore := mayOpenMore) fun n =>
       (target.openDecls ++ reached.openDecls).contains (.simple n [])
-  | .open (.simple ns hidden) => return .openHiding (ctx.spellUnique ns) hidden
+  | .open (.simple ns hidden) => return .openHiding (ctx.unresolveNamespaceUnique ns) hidden
   | .open (.explicit id declName) =>
     match ← explicitParts? id declName with
     -- It does not matter if this opens other namespaces, as long as they do not have an `id`.
-    | (ns, none) => return .openOnly (ctx.spell ns fun n => !env.contains (n ++ id)) id
-    | (ns, some original) => return .openRenaming (ctx.spellUnique ns) original id
+    | (ns, none) => return .openOnly (ctx.unresolveNamespace ns fun n => !env.contains (n ++ id)) id
+    | (ns, some original) => return .openRenaming (ctx.unresolveNamespaceUnique ns) original id
   | .activate ns =>
-    return .openScoped <| ctx.spell ns (mayOpenMore := mayOpenMore) fun n =>
+    return .openScoped <| ctx.unresolveNamespace ns (mayOpenMore := mayOpenMore) fun n =>
       target.activeScopes.contains n || reached.activeScopes.contains n
   | .setOption k v => return .setOption k (← v.toOptionValueSyntax?)
   | .declareVariable v => return .variable v

@@ -7,7 +7,7 @@ module
 
 public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
-public meta import ImportGraph.Splice.Scope.In
+public meta import ImportGraph.Splice.Scope.RunInScope
 public meta import Lean.Elab.Command
 
 /-! # Tests for elaborating a command in another scope -/
@@ -326,7 +326,7 @@ end
 end A
 end
 
-/-! ## Spelling `open`s -/
+/-! ## Unresolving the namespaces to `open` -/
 
 -- One name can open several of the namespaces wanted.
 /--

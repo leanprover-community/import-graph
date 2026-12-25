@@ -10,12 +10,14 @@ public import Lean.Elab.Command
 import ImportGraph.Lean.Name
 
 /-!
-# Spelling the namespaces to `open`
+# Unresolving the namespaces to `open`
 
 `open` opens every namespace its name resolves to, which depends on the current namespace and on
 what is open already. So a namespace can often be written by less than its full name, and a name can
 open several of the namespaces wanted: `open Lean Nat` opens `Lean`, `Nat` and `Lean.Nat`. We ask
 Lean how each name resolves (`ResolveName.resolveNamespace`).
+
+This is to namespaces what `Lean.unresolveNameGlobal` is to declarations.
 -/
 
 public section
@@ -46,8 +48,8 @@ private def ResolutionContext.isUnambiguous (ctx : ResolutionContext) (id : Name
 -- for which not `isWanted`, the shortest. If all open some, then this is `_root_.ns`, which always
 -- resolves to `ns` only, unless `mayOpenMore`: with `open Set Finset`, one does not usually mind
 -- opening `Set.Finset` too.
-def ResolutionContext.spell (ctx : ResolutionContext) (ns : Name) (isWanted : Name → Bool)
-    (mayOpenMore := false) : Ident := Id.run do
+def ResolutionContext.unresolveNamespace (ctx : ResolutionContext) (ns : Name)
+    (isWanted : Name → Bool) (mayOpenMore := false) : Ident := Id.run do
   -- Then the full name reads best in Lean's error message.
   unless ctx.env.isNamespace ns do return mkIdent ns
   let mut best? : Option (Nat × Name) := none
@@ -63,7 +65,7 @@ def ResolutionContext.spell (ctx : ResolutionContext) (ns : Name) (isWanted : Na
   return mkIdent (rootNamespace ++ ns)
 
 -- The same for the kinds of `open` which take only names resolving to a single namespace.
-def ResolutionContext.spellUnique (ctx : ResolutionContext) (ns : Name) : Ident :=
-  ctx.spell ns fun _ => false
+def ResolutionContext.unresolveNamespaceUnique (ctx : ResolutionContext) (ns : Name) : Ident :=
+  ctx.unresolveNamespace ns fun _ => false
 
 end ImportGraph.Splice.Scope

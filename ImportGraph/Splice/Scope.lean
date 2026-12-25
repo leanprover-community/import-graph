@@ -8,7 +8,7 @@ module
 public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
-public meta import ImportGraph.Splice.Scope.In
+public meta import ImportGraph.Splice.Scope.RunInScope
 public meta import ImportGraph.Widget.Collapsible
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
