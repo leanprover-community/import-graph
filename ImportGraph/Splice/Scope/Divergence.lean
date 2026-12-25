@@ -68,12 +68,9 @@ inductive Divergence where
   -- The name of `var` refers to `other`, which is not targeted, but was declared later.
   | variableShadowed (var other : ScopeCapsule.Var)
   | notEntered (header : ScopeHeader) (messages : Array Message)
-  -- `command` cannot end the scopes it is for, as the innermost scope is another one, or the root
-  -- scope if this is `none`.
+  -- `command` does not end the scopes it is for. The innermost scope is still this one, or the root
+  -- scope if it is `none`.
   | notEnded (command : Command) (innermost? : Option ScopeHeader)
-  -- The command elaborated in the scope changes which scopes there are, and this is not undone.
-  -- (If it only changes what is in them, see `LocatedDivergence.Location.command`.)
-  | scopesDiffer (reached target : List ScopeHeader)
 
 -- Whether `r'` and `t'` only differ as `r` and `t` do, since the same is added at the end of both.
 private def isExtensionOf {α} [BEq α] (r' t' r t : List α) : Bool :=
@@ -94,8 +91,6 @@ def Divergence.covers (outer inner : Divergence) : Bool :=
     isExtensionOf r'.reverse t'.reverse r.reverse t.reverse
   | .variableOrder r t, .variableOrder r' t' => isExtensionOf r'.toList t'.toList r.toList t.toList
   | .variableShadowed v w, .variableShadowed v' w' => v == v' && w == w'
-  -- The namespaces are among the scopes.
-  | .scopesDiffer .., .namespaceDiffers .. => true
   | _, _ => false
 
 -- Where a divergence comes from.
@@ -104,9 +99,8 @@ inductive LocatedDivergence.Location where
   | whole
   -- It was found when entering this scope.
   | entering (element : StackCapsule.Element)
-  -- We never left this scope (the root scope if this is `none`), so if it is not as it was, then it
-  -- is the command elaborated in between which changed it.
-  | command (element? : Option StackCapsule.Element)
+  -- The command elaborated in the scope changed the root scope, which cannot be ended.
+  | command
 deriving BEq
 
 -- A divergence, and where it comes from. If it concerns several scopes, this is the outermost one:
@@ -272,9 +266,13 @@ def Divergence.toMessages : Divergence → Array (MessageSeverity × MessageData
     let shown := indentD (toMessageData change)
     match reason with
     | .unknownNamespace ns => #[(.error, m!"Unknown namespace `{ns}`")]
-    | .unknownDeclaration declName => #[(.error, m!"[DRAFT] Unknown declaration `{declName}`")]
-    | .unknownOption name => #[(.error, m!"[DRAFT] Unknown option `{name}`")]
-    | .universeAlreadyDeclared => #[(.error, m!"[DRAFT] Declared twice:{shown}")]
+    -- As Lean says it for these.
+    | .unknownDeclaration declName => #[(.error, m!"Unknown constant `{declName}`")]
+    | .unknownOption name => #[(.error, m!"Unknown option `{name}`")]
+    | .universeAlreadyDeclared => match change with
+      | .declareUniverse u =>
+        #[(.error, m!"a universe level named `{u}` has already been declared")]
+      | _ => #[(.error, m!"[DRAFT] Declared twice:{shown}")]
     | .notDeclared => #[]
     | .cannotBeWritten => match change with
       | .open _ | .activate _ => #[(.error, m!"Cannot be written as `open` syntax:{shown}")]
@@ -316,8 +314,8 @@ def Divergence.toMessages : Divergence → Array (MessageSeverity × MessageData
       indentD (m!"\n".joinSep (vs.toList.map (·.toMessageData)))
     #[(.warning, m!"[DRAFT] The variables are{vars reached}\ninstead of{vars target}")]
   | .variableShadowed v other =>
-    #[(.warning, m!"[DRAFT] The name of{indentD v.toMessageData}\nrefers to\
-      {indentD other.toMessageData}")]
+    #[(.warning, m!"[DRAFT] The name of{indentD v.toMessageData}\nrefers to another \
+      variable instead, declared later:{indentD other.toMessageData}")]
   | .notEntered header messages =>
     if messages.isEmpty then
       #[(.error, m!"[DRAFT] There is no command to enter `{header.toMessageData}`")]
@@ -328,10 +326,5 @@ def Divergence.toMessages : Divergence → Array (MessageSeverity × MessageData
       | some header => m!"the innermost scope is `{header.toMessageData}`"
       | none => m!"there is no scope left to end"
     #[(.warning, m!"[DRAFT] `{command}` is left out, as it is not possible: {innermost}")]
-  | .scopesDiffer reached target =>
-    let scopes (headers : List ScopeHeader) := if headers.isEmpty then m!" none" else
-      indentD (m!"\n".joinSep (headers.map (·.toMessageData)))
-    #[(.warning, m!"[DRAFT] The command changes which scopes there are, which is not (yet) undone. \
-      They are now{scopes reached}\ninstead of{scopes target}")]
 
 end ImportGraph.Splice

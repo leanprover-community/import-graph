@@ -215,28 +215,21 @@ error: Unknown identifier `Does.Not.Exist`
 #test_scope open @DoesNotExist variable (x : Does.Not.Exist) in #check 1
 end
 
--- What the command does to the scope is undone if that is ended anyway. For now, we do not see to
--- this otherwise, but report it.
+-- What the command does to the scope is undone, even if we had not entered or left that scope.
 namespace A
 section
 /--
 info: entering: []
-restoring: []
-restored: false
-messages:
-warning: [DRAFT] The command adds the following to `section` in `A`, which is not (yet) undone:
-  open Nat
+restoring: [end, section]
+restored: true
 -/
 #guard_msgs in
 #test_scope namespace A in open Nat
 namespace N
 /--
 info: entering: [end N]
-restoring: [namespace N]
-restored: false
-messages:
-warning: [DRAFT] The command adds the following to `section` in `A`, which is not (yet) undone:
-  open Std
+restoring: [end, section, namespace N]
+restored: true
 -/
 #guard_msgs in
 #test_scope namespace A in open Std
@@ -251,61 +244,52 @@ restored: true
 #test_scope namespace A.B in open Nat
 end A
 
--- If the command enters a scope, this is not undone either. An `end` which is not possible then is
--- left out.
+-- If the command enters a scope, this is ended too.
 section
 /--
 info: entering: [namespace New]
-restoring: []
-restored: false
-messages:
-warning: [DRAFT] `end New` is left out, as it is not possible: the innermost scope is `section`
-warning: [DRAFT] The command changes which scopes there are, which is not (yet) undone. They are now
-  section
-  namespace New
-  section
-instead of
-  section
+restoring: [end, end New]
+restored: true
 -/
 #guard_msgs in
 #test_scope namespace New in section
-end
-end New
 end
 namespace A
 namespace B
 /--
 info: entering: [end A.B, namespace New]
-restoring: [namespace A, open scoped _root_.A, namespace B, open scoped _root_.A.B]
-restored: false
-messages:
-warning: [DRAFT] `end New` is left out, as it is not possible: the innermost scope is `section`
-warning: [DRAFT] The command changes which scopes there are, which is not (yet) undone. They are now
-  namespace New
-  section
-  namespace A
-  namespace B
-instead of
-  namespace A
-  namespace B
+restoring: [end, end New, namespace A.B]
+restored: true
 -/
 #guard_msgs in
 #test_scope namespace New in section
 end B
 end A
-end
-end New
 
--- If the command ends the scope itself, no `end` is needed.
+-- If the command ends the scope itself, no `end` is needed. If it ends one which was there before,
+-- that is entered again.
 /--
 info: entering: [namespace New]
 restoring: []
 restored: true
-messages:
-warning: [DRAFT] `end New` is left out, as it is not possible: there is no scope left to end
 -/
 #guard_msgs in
 #test_scope namespace New in end New
+section S
+open Nat
+/--
+info: entering: [namespace A]
+restoring: [section S, open Nat]
+restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  open Nat
+-/
+#guard_msgs in
+#test_scope namespace A in run_cmd
+  Lean.Elab.Command.elabCommand (← `(end $(Lean.mkIdent `A)))
+  Lean.Elab.Command.elabCommand (← `(end $(Lean.mkIdent `S)))
+end S
 
 -- A surplus `open` is tolerated by default, but not exactly: then the section is ended, and
 -- entered again afterwards.
@@ -317,6 +301,9 @@ info: Nat.succ (n : Nat) : Nat
 info: entering: []
 restoring: []
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  open Nat
 -/
 #guard_msgs in
 #test_scope in #check succ
@@ -342,6 +329,9 @@ info: Nat.succ (n : Nat) : Nat
 info: entering: [end]
 restoring: [section, variable (n : Nat)]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  open Nat
 -/
 #guard_msgs in
 #test_scope noVariables in #check succ
@@ -392,6 +382,9 @@ info: 1 : Nat
 info: entering: [end, end A, namespace B]
 restoring: [end B, namespace A, open Nat, variable (x : Nat) (h : x = 1), section, open Nat]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (x : Nat)
 -/
 #guard_msgs in
 #test_scope namespace B in #check 1
@@ -431,6 +424,8 @@ info: 1 : Nat
 info: entering: [section, open Lean Nat]
 restoring: [end]
 restored: true
+messages:
+information: `open Nat` also opens: [Lean.Nat]
 -/
 #guard_msgs in
 #test_scope open @Lean @Nat in #check 1
@@ -478,6 +473,8 @@ info: 1 : Nat
 info: entering: [section, open Lean, open scoped Elab.Tactic Std]
 restoring: [end]
 restored: true
+messages:
+information: `open scoped Std` also activates: [Lean.Std]
 -/
 #guard_msgs in
 #test_scope open @Lean open scoped @Lean.Elab.Tactic @Std in #check 1
@@ -545,6 +542,12 @@ info: 1 : Nat
 info: entering: [end A, namespace B]
 restoring: [end B, namespace A, variable {x y} (α inst)]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (x : Nat)
+  variable (y : Nat)
+  variable {α : Type}
+  variable [inst : Inhabited α]
 -/
 #guard_msgs in
 #test_scope namespace B in #check 1
@@ -554,6 +557,10 @@ restored: true
 info: entering: [section, variable (x), variable (n : Nat)]
 restoring: [end]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (α : Type)
+  variable (inst : Inhabited α)
 -/
 #guard_msgs in
 #test_scope namespace A variable (x : Nat) {y : Nat} (n : Nat) in
@@ -564,16 +571,17 @@ info: A.changed (x : Nat) {y : Nat} : (x, y) = (x, y)
 #guard_msgs in
 #check changed
 
--- TODO: what the command changes could be changed back by `variable {x}`.
+-- This could be shorter: what the command changes could be changed back by `variable {x}`.
 /--
 info: entering: []
-restoring: []
-restored: false
+restoring: [end A, namespace A, variable {x y} (α inst)]
+restored: true
 messages:
-warning: [DRAFT] The variable `x` is not as in
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
   variable {x : Nat}
-
-Note: [DRAFT] The command changed this in `namespace A`, which is not (yet) undone
+  variable {y : Nat}
+  variable (α : Type)
+  variable (inst : Inhabited α)
 -/
 #guard_msgs in
 #test_scope namespace A in variable (x)
@@ -584,15 +592,26 @@ variable (x : Bool)
 info: 1 : Nat
 ---
 info: entering: [end A, namespace B]
-restoring: [end B, namespace A, variable {y} (α inst), variable (x : Bool)]
+restoring: [end B, namespace A, variable {x y} (α inst), variable (x : Bool)]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (x : Nat)
+  variable (y : Nat)
+  variable {α : Type}
+  variable [inst : Inhabited α]
 -/
 #guard_msgs in
 #test_scope namespace B in #check 1
 /--
 info: entering: [end A, namespace A]
-restoring: [end A, namespace A, variable {y} (α inst), variable (x : Bool)]
+restoring: [end A, namespace A, variable {x y} (α inst), variable (x : Bool)]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (y : Nat)
+  variable {α : Type}
+  variable [inst : Inhabited α]
 -/
 #guard_msgs in
 #test_scope namespace A variable (x : Nat) in theorem shadowed : x = x := rfl
@@ -611,6 +630,10 @@ info: 1 : Nat
 info: entering: [end A, namespace B]
 restoring: [end B, namespace A, variable ⦃x⦄, include x]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable {x : Nat}
+  variable (x : Nat)
 -/
 #guard_msgs in
 #test_scope namespace B in #check 1
@@ -705,6 +728,9 @@ info: x : Int
 info: entering: []
 restoring: []
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  variable (x : Nat)
 -/
 #guard_msgs in
 #test_scope variable (x : Int) in #check x
@@ -733,12 +759,12 @@ info: entering: [section, universe u, open Nat Lean, open scoped Std, set_option
 restoring: [end]
 restored: true
 messages:
-error: [DRAFT] Declared twice:
-  universe u
+error: a universe level named `u` has already been declared
 error: Unknown namespace `DoesNotExist`
-error: [DRAFT] Unknown declaration `Nat.foo`
+error: Unknown constant `Nat.foo`
 error: Unknown namespace `NorThis`
-error: [DRAFT] Unknown option `not.an.option`
+error: Unknown option `not.an.option`
+information: `open scoped Std` also activates: [Lean.Std]
 -/
 #guard_msgs in
 #test_scope universe u u open @DoesNotExist (@Nat hiding foo) @Lean
@@ -776,7 +802,7 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-error: [DRAFT] Unknown declaration `atRoot`
+error: Unknown constant `atRoot`
 -/
 #guard_msgs in
 #test_scope open (x → @atRoot) in #check 1
@@ -804,8 +830,7 @@ end WithName
 -- Messages are placed on what they concern.
 /--
 @ +2:13...14
-error: [DRAFT] Declared twice:
-  universe u
+error: a universe level named `u` has already been declared
 ---
 @ +3:12...25
 error: Unknown namespace `DoesNotExist`
@@ -814,7 +839,7 @@ error: Unknown namespace `DoesNotExist`
 error: Unknown namespace `NorThis`
 ---
 @ +5:14...27
-error: [DRAFT] Unknown option `not.an.option`
+error: Unknown option `not.an.option`
 ---
 @ +6:24...25
 error: Unknown identifier `Does.Not.Exist`
@@ -847,6 +872,8 @@ warning: [DRAFT] The variables are
 instead of
   variable (h : x = 0)
   variable (x : Nat)
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  set_option autoImplicit false
 -/
 #guard_msgs in
 #test_scope variable (h : x = 0) (x : Nat) include 0 in example : x = 0 := h
@@ -868,6 +895,8 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, open Lean]
 restored: false
 messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  open Nat
 warning: The scope stack is restored but for the following, which cannot be removed by ending scopes:
   open Nat
 
@@ -890,13 +919,13 @@ info: entering: [section, universe u, variable (x : Nat)]
 restoring: [end]
 restored: true
 messages:
-information: [DRAFT] The universes are in the order `v u`, not `u v`. This matters only where they are given explicitly.
 warning: [DRAFT] The variables are
   variable (y : Nat)
   variable (x : Nat)
 instead of
   variable (x : Nat)
   variable (y : Nat)
+information: [DRAFT] The universes are in the order `v u`, not `u v`. This matters only where they are given explicitly.
 -/
 #guard_msgs in
 #test_scope universe u v variable (x : Nat) (y : Nat) in #check 1
@@ -928,11 +957,31 @@ restored: true
 messages:
 warning: [DRAFT] The name of
   variable (y : Nat)
-refers to
+refers to another variable instead, declared later:
+  variable (y : Bool)
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  universe v
   variable (y : Bool)
 -/
 #guard_msgs in
 #test_scope variable (y : Nat) in #check 1
+
+-- Nor can what the command changes at the top level be undone, if no scope is entered for it.
+/--
+info: entering: []
+restoring: []
+restored: false
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  universe v
+  variable (y : Nat)
+warning: The scope stack is restored but for the following, which cannot be removed by ending scopes:
+  open Nat
+
+Note: [DRAFT] The command changed this in the outermost scope
+-/
+#guard_msgs in
+#test_scope variable (y : Bool) in open Nat
 
 /-! ## Section modifiers and namespaces -/
 
@@ -943,6 +992,12 @@ info: 1 : Nat
 info: entering: [namespace B, @[expose] public section, universe w]
 restoring: [end, end B]
 restored: true
+messages:
+information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
+  universe v
+  open Nat
+  variable (y : Nat)
+  variable (y : Bool)
 -/
 #guard_msgs in
 #test_scope namespaceFirst @[expose] public section universe w namespace B in #check 1

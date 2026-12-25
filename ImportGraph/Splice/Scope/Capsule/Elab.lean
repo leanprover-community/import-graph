@@ -60,7 +60,11 @@ def elabScopeStx (stx : TSyntax ``scopeStx) :
       openDecls := .simple ns hidden :: openDecls
     | .explicit _ declName =>
       if env.contains declName then openDecls := d :: openDecls
-      else divergences := divergences.push (.missing (.open d) (.unknownDeclaration declName))
+      else
+        let ns := declName.getPrefix
+        divergences := divergences.push <| .missing (.open d) <|
+          if ns.isAnonymous || isKnown ns then .unknownDeclaration declName
+          else .unknownNamespace ns
   for ns in scope.extraActiveScopes do
     unless isKnown ns do
       divergences := divergences.push (.missing (.activate ns) (.unknownNamespace ns))
