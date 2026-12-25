@@ -49,10 +49,13 @@ ignoring the binder they came from (which may contain other variables) and inclu
 instance : BEq ScopeCapsule.Var where
   beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
 
--- The name by which commands can refer to the variable, if it has one.
-def Var.name? (v : Var) : Option Name := do
+-- The variable's identifier, if it has one, and not a hole.
+def Var.ident? (v : Var) : Option Ident := do
   let `($id:ident) := (← v.id?).2 | none
-  return id.getId
+  return id
+
+-- The name by which commands can refer to the variable, if it has one.
+def Var.name? (v : Var) : Option Name := v.ident?.map (·.getId)
 
 -- Whether both have a name, and it is the same.
 def Var.hasSameName (v₁ v₂ : Var) : Bool := v₁.name?.isSome && v₁.name? == v₂.name?

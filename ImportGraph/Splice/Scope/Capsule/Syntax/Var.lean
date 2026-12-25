@@ -80,10 +80,9 @@ def toBinder? [Monad m] [MonadQuotation m] (v : Var)
     `(Parser.Term.bracketedBinderF|⦃$id $[: $v.type?]?⦄)
   | .instImplicit =>
     let some type := v.type? | return none
-    if let some (_, id) := v.id? then
-      let `($id:ident) := id | return none
-      `(Parser.Term.bracketedBinderF|[$id:ident : $type])
-    else `(Parser.Term.bracketedBinderF|[$type])
+    if v.id?.isNone then `(Parser.Term.bracketedBinderF|[$type]) else
+    let some id := v.ident? | return none
+    `(Parser.Term.bracketedBinderF|[$id:ident : $type])
 
 -- Note that this cannot (in general) be made more efficient by relying on `numVars`, as the
 -- variables may have been modified.
@@ -127,23 +126,26 @@ def toBinderChangeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     | return none
   toVariableSyntax? untyped
 
+-- The indices of the variables for which `p` holds, as syntax.
+private def indicesWhere {m} [Monad m] [MonadQuotation m] (vars : Array Var) (p : Var → Bool) :
+    m (Array NumLit) := do
+  let mut idxs := #[]
+  for h : i in 0...vars.size do
+    if p vars[i] then
+      idxs := idxs.push <| Syntax.mkNatLit i (.fromRef (← getRef))
+  return idxs
+
 /-- Reifies the `include`d variables among `vars` into `include ...` syntax if there are any. -/
 def toIncludeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``reifiedIncludeStx)) := do
-  let mut idxs := #[]
-  for h : i in 0...vars.size do
-    if vars[i].isIncluded then
-      idxs := idxs.push <| Syntax.mkNatLit i (.fromRef (← getRef))
+  let idxs ← indicesWhere vars (·.isIncluded)
   if idxs.isEmpty then return none
   `(reifiedIncludeStx| include $idxs*)
 
 /-- Reifies the `omit`ted variables among `vars` into `omit ...` syntax if there are any. -/
 def toOmitSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``reifiedOmitStx)) := do
-  let mut idxs := #[]
-  for h : i in 0...vars.size do
-    if vars[i].isOmitted then
-      idxs := idxs.push <| Syntax.mkNatLit i (.fromRef (← getRef))
+  let idxs ← indicesWhere vars (·.isOmitted)
   if idxs.isEmpty then return none
   `(reifiedOmitStx| omit $idxs*)
 
@@ -179,10 +181,8 @@ def toRawIncludeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.include)) := do
   let ids := vars.filterMap fun var => do
     guard var.isIncluded
-    let (_, id) ← var.id?
     -- Ignore holes, just in case, since these cannot be `include`d
-    let `(ident|$id:ident) := id | none
-    return id.unsetTrailing
+    return (← var.ident?).unsetTrailing
   if ids.isEmpty then return none
   `(Parser.Command.include| include $ids*)
 
@@ -195,8 +195,7 @@ def toRawOmitSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     if var.binderInfo matches .instImplicit then
       if let `(Parser.Term.instBinder|$binder:instBinder) := var.srcDecl then
         omittedBinder := omittedBinder.push binder
-    else if let some (_, id) := var.id? then
-      if let `(ident|$id:ident) := id then
-        omittedBinder := omittedBinder.push id
+    else if let some id := var.ident? then
+      omittedBinder := omittedBinder.push id
   if omittedBinder.isEmpty then return none
   `(Parser.Command.omit| omit $omittedBinder*)
