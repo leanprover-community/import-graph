@@ -10,9 +10,6 @@ public import ImportGraph.Splice.Scope.Divergence
 /-!
 # From an ancestor to the scope targeted
 
-> "Building up a speculative stack capsule that brings us from one (valid (unchecked)) ancestor
-> scope to another, and recording divergences at the scope capsule level."
-
 Everything here is pure: it only says where to go (`StackCapsule`), and what will not be as wanted
 there (`Divergence`). How to get there is worked out in Lean, by `StackCapsule.toSteps`.
 -/
@@ -60,7 +57,7 @@ def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : To
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :
     StackCapsule := Id.run do
   let (extended, _) := ancestor.extendTo target
-  -- > "We can also decide if we want section modifiers first or the namespace first, for example."
+  -- decide if we want section modifiers first or the namespace first
   let mut headers : List ScopeHeader :=
     extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous |>.components.filterMap
       fun | .str _ part => some (.namespace part) | _ => none
@@ -68,8 +65,8 @@ def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := 
   if modifiers.isModified then
     headers := if modifiersFirst then .section none modifiers :: headers
       else headers ++ [.section none modifiers]
-  -- > "we can determine if we need an extra `section` element in our stack capsule in order to make
-  -- > a modification to a scope endable."
+  -- determine if we need an extra `section` element in our stack capsule in order to make
+  -- a modification to a scope endable.
   if headers.isEmpty && ancestor != extended then headers := [.section none {}]
   let mut elements := []
   let mut scope := ancestor

@@ -10,8 +10,6 @@ public import ImportGraph.Splice.Scope.Capsule.Stack
 /-!
 # Changes to scopes
 
-> "This delta indeed ought to be a slightly different type (c.f. `VarChange`)."
-
 A `ScopeChange` is one thing which a command can do to the scope it is in. `ScopeCapsule.changesTo`
 lists the changes from one scope to another. It is used in two ways:
 

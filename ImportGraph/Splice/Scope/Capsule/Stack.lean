@@ -14,11 +14,10 @@ import ImportGraph.Splice.Scope.ActiveScopes
 /-!
 # `StackCapsule`
 
-> "A stack capsule, which captures a scope capsule per stack element (and its header)."
+A stack capsule captures a scope capsule per stack element (and its header).
 
 Each element says how a scope was entered (its header), and what the scope is, in full. So an
 element makes sense without the others, and nothing says that a scope extends the one before it:
-> "there may be [a] metaprogram we don't know about that can modify scopes."
 
 What it takes to get from one scope to the next is worked out only where commands are written for it
 (see `StackCapsule.toSteps`), and what no command can do is reported there.
@@ -35,14 +34,6 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
-/-
-> "I'm not sure if scope capsules in the stack capsule should be 1-to-1 with scopes in the actual
-> lean scope stack, or if we can already coalesce a `namespace Foo.Bar.Baz ...` (which will have
-> produced multiple scopes) into a single stack capsule element."
-
-They are 1-to-1, so that there is only one way to represent a stack. Commands are coalesced when
-they are written: see `Steps.coalesce` and `StackCapsule.toEnds`.
--/
 -- How a scope is entered. `namespace A.B` enters two, and so does `section A.B`.
 inductive ScopeHeader where
   | namespace (part : String)
@@ -86,8 +77,8 @@ structure StackCapsule where
 deriving BEq, Inhabited
 
 /-
-> "Capturing a stack capsule iteratively. In our case, until some condition is met about the current
-> scope that makes it a tolerable ancestor for our targeted scope capsule."
+Capturing a stack capsule iteratively, until some condition is met about the current
+scope that makes it a tolerable ancestor for our targeted scope capsule.
 -/
 -- The innermost scopes, up to the first for which `stop` holds, and that scope. If there is none,
 -- this is the root scope, which cannot be ended. (`stop` is also given the root scope, to compare.)
@@ -112,10 +103,6 @@ where
 -- The whole scope stack above the root scope, and the root scope.
 def captureStack : CommandElabM (StackCapsule × ScopeCapsule) := captureStackUntil fun _ _ => false
 
-/-
-> "We also want to turn a stack capsule into a (coalesced) sequence of `end`ings which ends it. This
-> should be straightforward and not necessarily require elaboration; we can probably 'trust' this."
--/
 -- The commands ending the scopes of `stack`, in the order in which they are to be elaborated.
 def StackCapsule.toEnds (stack : StackCapsule) : Array Command := Unhygienic.run do
   -- One `end` ends namespaces which are directly in one another, whatever was done in them.

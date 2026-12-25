@@ -72,8 +72,6 @@ instance : Inhabited Steps := ⟨empty⟩
 /-- The steps in the order they should be taken during elaboration. -/
 def toList (steps : Steps) : List Step := steps.revSteps.reverse
 
--- > "if we try something and it fails, we can try rearranging things if we think it might
--- > help/be influenced by previous diffs."
 -- So a failure which `step` may influence is forgotten, and the change is tried again.
 def push (steps : Steps) (step : Step) : Steps where
   revSteps := step :: steps.revSteps
@@ -130,7 +128,6 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
     return steps.fail (.modify change) (.otherEffect command effect)
   return steps.push { component, effect := effect.map .modify, messages }
 
--- > "we have a procedure for, given a diff, stepping closer to the diff by trying some command"
 -- Makes the changes from the current scope to `target`, as far as possible. This terminates, since
 -- each time, either there is less left to do, or one thing less is worth trying.
 --

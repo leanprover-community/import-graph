@@ -9,6 +9,7 @@ public import ImportGraph.Splice.Scope.Capsule.Elab
 public import ImportGraph.Splice.Scope.RunInScope
 
 import ImportGraph.Lean.Message
+import ImportGraph.Lean.Syntax
 import ImportGraph.Splice.Scope.Capsule.Syntax
 
 /-!
@@ -133,9 +134,11 @@ private def logFailure (ref : Syntax) (failure : Steps.Failure) (spec : Syntax :
   let note := source?.elim m!"" (.note ·)
   match failure.reason with
   | .rejected command messages =>
-    -- Lean does not say which command this is about.
-    let note := source?.elim m!"" (.note m!"{·}, for{indentD command}")
-    for msg in messages do relogAt ref msg note spec
+    let fileMap ← getFileMap
+    for msg in messages do
+      -- Lean does not say which command this is about.
+      let msg := source?.elim msg fun source => msg.note m!"{source}, for{indentD command}"
+      if spec.containsPos (fileMap.ofPosition msg.pos) then logMessage msg else relogAt ref msg
   | .otherEffect command effect =>
     let effect := if effect.isEmpty then m!" nothing" else
       indentD (m!"\n".joinSep (effect.toList.map toMessageData))
@@ -164,13 +167,17 @@ def logSpecificationErrors (spec : TSyntax ``scopeStx) (errors : Array Specifica
 -- informative: it says what the commands may do, not what is of interest.
 def InScopeResult.logEntering {α} (result : InScopeResult α) (spec : TSyntax ``scopeStx)
     (tolerance : Tolerance) : CommandElabM Unit := do
+  let fileMap ← getFileMap
   let locations := locationsIn spec
   let { failedEnds, steps, .. } := result.entering
   for failure in failedEnds do logWarningAt spec failure.toMessageData
   for (command, joined) in steps.coalesce do
     for step in joined do
       let ref := step.effect.findSome? locations.stackChange? |>.getD spec
-      for msg in step.messages do relogAt ref msg (within := spec)
+      for msg in step.messages do
+        -- As in `logFailure`.
+        if spec.raw.containsPos (fileMap.ofPosition msg.pos) then logMessage msg else
+          relogAt ref msg
       -- This quotes the whole command, as that is what there is to see, but on what is responsible.
       let extra := step.extra result.divergences
       unless extra.isEmpty do
@@ -199,11 +206,12 @@ def InScopeResult.logRestoring {α} (result : InScopeResult α) : CommandElabM U
   let all := result.restoredDivergences.flatMap (·.2)
   for failure in failedEnds do logWarning failure.toMessageData
   for (command, joined) in steps.coalesce do
-    let note := .note m!"[DRAFT] This is from restoring the scope, for{indentD command}"
+    let source := m!"[DRAFT] This is from restoring the scope, for{indentD command}"
     for step in joined do
-      for msg in step.messages do relogAt ref msg note
+      for msg in step.messages do relogAt ref (msg.note source)
     let extra := joined.flatMap (·.extra all)
-    unless extra.isEmpty do logWarning m!"{alsoToMessageData command extra}{note}"
+    unless extra.isEmpty do
+      logWarning m!"{alsoToMessageData command extra}{MessageData.note source}"
   for (element, divergences) in result.restoredDivergences do
     let source := m!"[DRAFT] This is from restoring {element.toMessageData}"
     let note := .note source

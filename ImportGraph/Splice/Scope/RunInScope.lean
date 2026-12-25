@@ -39,13 +39,11 @@ namespace ImportGraph.Splice.Scope
 
 open ImportGraph ImportGraph.Splice
 
--- `command` does not end the scopes it is for. The innermost scope is still `innermost?`, or the
--- root scope if this is `none`.
 structure FailedEnd where
   command : Command
+  /-- The scope header before the failure. `none` if the root scope. -/
   innermost? : Option ScopeHeader
 
--- Lean's own message would suggest editing the `end`, which is not in the source.
 def FailedEnd.toMessageData (failure : FailedEnd) : MessageData :=
   let innermost := match failure.innermost? with
     | some header => m!"the innermost scope is `{header.toMessageData}`"

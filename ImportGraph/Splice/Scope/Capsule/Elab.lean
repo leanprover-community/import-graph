@@ -15,9 +15,6 @@ import ImportGraph.Splice.Scope.ActiveScopes
 /-!
 # Translating scope specifications
 
-> "Translating reified syntax into a scope capsule. Certain things that are not known, such as
-> namespaces, should be reported here, and not make it into the scope capsule."
-
 `ScopeCapsule.ofSyntax?` only reads the syntax. `elabScopeStx` also checks what can be checked
 without being in the scope. Variables cannot, as they are elaborated in the scope, and nor can the
 values of options, which Lean checks when setting them.
