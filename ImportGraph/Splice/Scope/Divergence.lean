@@ -8,6 +8,7 @@ module
 public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Change
 
+import ImportGraph.Lean.List
 import ImportGraph.Lean.Scope
 import ImportGraph.Splice.Scope.Capsule.Capture
 import ImportGraph.Splice.Scope.Capsule.Syntax
@@ -127,8 +128,8 @@ def ScopeCapsule.divergencesFrom (reached target : ScopeCapsule)
   for change in reached.changesTo target do
     divergences := divergences.push (.missing change ((reason? change).getD .cannotBeWritten))
   divergences := divergences ++ (reached.extraChanges target).map .extra
-  let both := reached.levelNames.filter target.levelNames.contains
-  let both' := target.levelNames.filter reached.levelNames.contains
+  let both := reached.levelNames.inter target.levelNames
+  let both' := target.levelNames.inter reached.levelNames
   unless both == both' do divergences := divergences.push (.universeOrder both both')
   unless (alignVars reached.vars target.vars).isOrdered do
     divergences := divergences.push (.variableOrder reached.vars target.vars)
@@ -149,8 +150,8 @@ instance : ToMessageData ScopeChange where
     | .activate ns => m!"open scoped {ns}"
     | .setOption k v => m!"set_option {k} {v}"
     | .declareVariable v | .changeVariable v .binder => v.toMessageData
-    | .changeVariable v .included => m!"include {(v.id?.map (·.2.raw)).getD v.srcDecl.raw}"
-    | .changeVariable v .omitted => m!"omit {(v.id?.map (·.2.raw)).getD v.srcDecl.raw}"
+    | .changeVariable v .included => m!"include {v.ref}"
+    | .changeVariable v .omitted => m!"omit {v.ref}"
 
 private def modifiersToMessageData (s : ScopeCapsule.Section) : MessageData :=
   match Unhygienic.run s.toSyntax? with

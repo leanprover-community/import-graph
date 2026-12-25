@@ -91,9 +91,8 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
   let start ← get
   let some component := change.toComponent? start.env reached target mayOpenMore
     | return steps.fail change .cannotBeWritten
-  let commands := CommandComponent.render [component]
-  if commands.isEmpty then return steps.fail change .cannotBeWritten
-  let (isKept, messages) ← observingMessages (commands.forM (elabCommand ·))
+  let some command := component.toCommand? | return steps.fail change .cannotBeWritten
+  let (isKept, messages) ← elabObservingMessages command
   unless isKept do return steps.fail change (.rejected messages)
   let after ← getScopeCapsule
   let effect := reached.changesTo after
@@ -133,9 +132,8 @@ def StackCapsule.toSteps (stack : StackCapsule) (mayOpenMore := false) :
   for { header, scope := target } in stack.elements do
     let outer ← getScopeCapsule
     let component := .enter header
-    let (isKept, messages) ←
-      observingMessages ((CommandComponent.render [component]).forM (elabCommand ·))
-    if isKept then
+    let (kept?, messages) ← elabObservingMessages? component.toCommand?
+    if kept?.isSome then
       let effect := #[.enter header] ++ (outer.changesTo (← getScopeCapsule)).map .inScope
       steps := steps.push { component, effect, messages }
     else divergences := divergences.push (.notEntered header messages)

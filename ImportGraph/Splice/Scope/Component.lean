@@ -113,6 +113,10 @@ def CommandComponent.render (components : List CommandComponent) : Array Command
   Unhygienic.run do
     (components.splitBy canJoin).toArray.filterMapM renderJoined?
 
+-- The command which does only this. None if there is no syntax for it.
+def CommandComponent.toCommand? (component : CommandComponent) : Option Command :=
+  Unhygienic.run <| renderJoined? [component]
+
 -- An explicit open declaration as the namespace to open, and what its name is renamed from, if it
 -- is: `open ns (id)` or `open ns renaming original → id`. None if no `open` makes it.
 private def explicitParts? (id declName : Name) : Option (Name × Option Name) :=

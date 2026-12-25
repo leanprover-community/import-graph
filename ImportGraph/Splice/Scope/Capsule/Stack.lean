@@ -65,10 +65,13 @@ def captureScopeHeader? (scopes : List Scope) : Option ScopeHeader := do
       (scope.captureSections \ parent.captureSections)
   else .namespace scope.header
 
--- The scope in effect after `namespace part` in `scope`.
-def ScopeCapsule.enterNamespace (scope : ScopeCapsule) (part : String) : ScopeCapsule :=
-  let currNamespace := .str scope.currNamespace part
-  { scope with currNamespace, activeScopes := scope.activeScopes.insert currNamespace }
+-- The scope in effect after entering one with `header` from `scope`.
+def ScopeCapsule.enter (scope : ScopeCapsule) (header : ScopeHeader) : ScopeCapsule :=
+  match header with
+  | .namespace part =>
+    let currNamespace := .str scope.currNamespace part
+    { scope with currNamespace, activeScopes := scope.activeScopes.insert currNamespace }
+  | .section _ modifiers => { scope with toSection := scope.toSection ∪ modifiers }
 
 structure StackCapsule.Element where
   header : ScopeHeader

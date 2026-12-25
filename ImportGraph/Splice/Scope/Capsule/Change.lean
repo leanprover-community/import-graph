@@ -105,7 +105,7 @@ private def varChanges (reached target : Array Var) : Array ScopeChange := Id.ru
   let mut later := statuses
   for v in alignment.skipped ++ alignment.new do
     let (shadowed, rest) := later.partition fun
-      | .changeVariable w _ => w.name?.isSome && w.name? == v.name?
+      | .changeVariable w _ => w.hasSameName v
       | _ => false
     changes := changes ++ shadowed |>.push (.declareVariable v.withoutStatus)
     later := rest ++ v.withoutStatus.changesTo v

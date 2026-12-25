@@ -54,6 +54,12 @@ def Var.name? (v : Var) : Option Name := do
   let `($id:ident) := (← v.id?).2 | none
   return id.getId
 
+-- Whether both have a name, and it is the same.
+def Var.hasSameName (v₁ v₂ : Var) : Bool := v₁.name?.isSome && v₁.name? == v₂.name?
+
+-- Where to point to for this variable: its identifier or hole, or else its binder.
+def Var.ref (v : Var) : Syntax := (v.id?.map (·.2.raw)).getD v.srcDecl
+
 -- Whether these are the same variable but for what commands can still change about it once it is
 -- declared (see `VarChange`).
 def Var.isLike (v₁ v₂ : Var) : Bool := v₁.intrinsicEq v₂ (checkBinderInfo := false)

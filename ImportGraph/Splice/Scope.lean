@@ -94,10 +94,12 @@ elab_rules : command
   if let some cmd := cmd then
     let (tgt, specDivergences) ← elabScopeStx scopeStx
     let ref := mkNullNode (#[tk, scopeStx] ++ inTk.toArray)
+    let format (cmd : Command) : CommandElabM String :=
+      return toString (← liftCoreM <| PrettyPrinter.ppCommand cmd)
     -- The command as written, so that its whitespace and comments are kept.
     let cmdText ← match cmd.raw.getSubstring? (withLeading := false) (withTrailing := false) with
       | some text => pure text.toString
-      | none => pure <| toString (← liftCoreM <| PrettyPrinter.ppCommand cmd)
+      | none => format cmd
     -- In the message, the command is abbreviated to (at most) the first 20 characters of its first
     -- line, and commands are separated by one newline.
     let cmdStart := ((cmdText.takeWhile (· != '\n')).take 20).copy
@@ -130,13 +132,8 @@ elab_rules : command
     let msgs := entering.messages .default scopeStx ++ restoring.messages .exact none
     for (msgRef?, severity, data) in msgs do
       withRef tk <| Lean.logAt (msgRef?.getD .missing) data severity
-    let mut initialTexts := #[]
-    for command in entering.commands do
-      initialTexts :=
-        initialTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand command))
-    let mut finalTexts := #[]
-    for command in restoring.commands do
-      finalTexts := finalTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand command))
+    let initialTexts ← entering.commands.mapM format
+    let finalTexts ← restoring.commands.mapM format
     let suggs ← liftCoreM <| Hint.mkSuggestionsMessage
       #[suggestion (initialTexts.push cmdText ++ finalTexts)
         (initialTexts.push cmdPreview ++ finalTexts)] ref

@@ -115,7 +115,7 @@ private def locateChange? (spec : TSyntax ``scopeStx) (change : ScopeChange) :
     | .activate ns => do Lean.OpenDecl.findScopeSyntax? ns (← openScoped?)
     | .setOption k _ => do Lean.Options.findKeySyntax? k (← setOptions?)
     -- Variables come with the syntax they were specified by.
-    | .declareVariable v | .changeVariable v _ => (v.id?.map (·.2.raw)).getD v.srcDecl
+    | .declareVariable v | .changeVariable v _ => v.ref
   | _ => none
 
 -- What to log about a switch: the divergences, but for those which `tolerance` allows (unless
