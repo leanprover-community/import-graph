@@ -25,27 +25,26 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
--- `ancestor` with all added that `target` has, and how this differs from `target`: things can only
--- be added to a scope.
-def ScopeCapsule.extendTo (ancestor target : ScopeCapsule) : ScopeCapsule × Array Divergence :=
+/-- Adds to `scope` in an attempt to contain target, and reports any divergences. -/
+def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array Divergence :=
   Id.run do
-  -- Variables are declared after those of `ancestor`.
-  let { inScope, skipped, new, .. } := alignVars ancestor.vars target.vars
+  -- Variables are declared after those of `scope`.
+  let { inScope, skipped, new, .. } := alignVars scope.vars target.vars
   let vars := inScope.map fun
     | (v, none) => v
     | (v, some w) => { w with
       isIncluded := w.isIncluded || (v.isIncluded && !w.isOmitted)
       isOmitted := w.isOmitted || (v.isOmitted && !w.isIncluded) }
   let extended : ScopeCapsule := {
-    toSectionModifiers := ancestor.toSectionModifiers ∪ target.toSectionModifiers
-    levelNames := target.levelNames.removeAll ancestor.levelNames ++ ancestor.levelNames
-    userOpts := ancestor.userOpts.mergeBy (fun _ _ targeted => targeted) target.userOpts
-    currNamespace := if ancestor.currNamespace.isPrefixOf target.currNamespace then
-      target.currNamespace else ancestor.currNamespace
+    toSectionModifiers := scope.toSectionModifiers ∪ target.toSectionModifiers
+    levelNames := target.levelNames.removeAll scope.levelNames ++ scope.levelNames
+    userOpts := scope.userOpts.mergeBy (fun _ _ targeted => targeted) target.userOpts
+    currNamespace := if scope.currNamespace.isPrefixOf target.currNamespace then
+      target.currNamespace else scope.currNamespace
     openDecls :=
-      (target.openDecls.removeAll ancestor.openDecls).reverse.eraseDups.reverse
-        ++ ancestor.openDecls
-    activeScopes := ancestor.activeScopes ∪ target.activeScopes
+      (target.openDecls.removeAll scope.openDecls).reverse.eraseDups.reverse
+        ++ scope.openDecls
+    activeScopes := scope.activeScopes ∪ target.activeScopes
     vars := vars ++ skipped ++ new }
   let divergences := extended.divergencesFrom target
   -- The name of a variable which `target` has must still refer to it.
@@ -62,7 +61,7 @@ def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : To
     let unavoidable := (root.extendTo target).2
     (scope.extendTo target).2.all fun d => tolerance.allows d || unavoidable.any d.isLike
 
--- The scopes to enter from `ancestor` to get to `target`, and the divergences this leaves.
+
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :
     StackCapsule × Array Divergence := Id.run do
   let (extended, divergences) := ancestor.extendTo target

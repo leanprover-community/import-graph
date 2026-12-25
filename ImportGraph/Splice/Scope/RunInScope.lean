@@ -39,65 +39,76 @@ namespace ImportGraph.Splice.Scope
 
 open ImportGraph.Splice
 
--- Going from one scope to another: ending some scopes, and then entering others.
+/-- How to go from one scope stack to another (ambient) targeted scope stack. Includes the commands
+that must be elaborated to get there, and information on how the targeted scope stack diverges from
+the one `steps` brings us into. Note that this is relative to an unspecified current scope and
+target scope stack. -/
 structure ScopeSwitch where
+  /-- `end` commands for leaving the current scope to a point that allows us to construct the rest
+  of our new scope stack. E.g., we cannot get to the namespace `Foo.Bar` (by ordinary means) from
+  the namespace `Foo.Qux` without `end Qux` first. -/
   ends : Array Command
+  /-- The steps to the targeted scope (or our best approximation of it; see
+  `ScopeSwitch.divergences`.) -/
   steps : Steps
+  /-- How the scope we end up in diverges from the (ambient) targeted one. -/
   divergences : Array Divergence
 
+/-- The array of commands necessary to effect the switch. -/
 def ScopeSwitch.commands (switch : ScopeSwitch) : Array Command :=
   switch.ends ++ switch.steps.commands
 
+/--
+The result of figuring out how to move to an ambient targeted scope, run some computation in it
+(and the result of running it), then restore the original scope stack (not just the original
+scope). Includes the means of switching to the targeted scope and of restoring the original scope
+stack.
+-/
 structure InScopeResult (α : Type) where
-  -- What came of what was run in the scope, or the exception it threw.
+  /-- The result of the computation run in the targeted scope (or rather, the approximation of the
+  targeted scope we were actually able to construct). -/
   result : Except Exception α
+  /-- How to enter the targeted scope. -/
   entering : ScopeSwitch
+  /-- How to restore the original scope stack. -/
   restoring : ScopeSwitch
 
-/-
-> "I think it actually might make sense to *not* magically jump scopes."
-
-So `x` is run in the scope reached, whatever the divergences.
--/
--- Runs `x`, such as elaborating a command, in the scope `target`, as far as it can be reached, and
--- restores the scope stack. Scopes are ended up to the first which can be extended to `target` with
--- no divergences but those `tolerance` allows, or which cannot be avoided anyway (see
--- `ScopeCapsule.isAncestorOf`). This assumes that `x` leaves the scopes as they are.
+/-- Figure out how to move to the scope `target`, run `x`, and restore the original scope stack
+(not just the original scope). Leaves the state in the final state after performing each of those
+actions, and also returns the `ScopeSwitch`es describing how to move into `target` (or rather, our
+approximation of it up to `tolerance`; see `ScopeCapsule.isAncestorOf`) and how to restore the
+original scope stack afterwards. This assumes that `x` itself does not modify the scopes. -/
 def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
     (tolerance := Tolerance.default) (modifiersFirst := true) : CommandElabM (InScopeResult α) := do
   let start ← captureStack
-  -- > "Roll back the current scope until we find a valid ancestor to the current scope capsule to
-  -- > some tolerance, capturing the stack capsule `rolledBack` along the way."
+  -- Roll back the current scope until we find a valid ancestor to the current scope capsule to
+  -- some tolerance, capturing the stack capsule `rolledBack` along the way.
   let (rolledBack, ancestor) ← captureStackUntil (·.isAncestorOf target · tolerance)
-  -- > "Construct the stack capsule `branchInto` that gets us from that ancestor to the targeted
-  -- > scope capsule; collect any divergences"
+  -- Construct the stack capsule that gets us from that ancestor to the targeted
+  -- scope capsule; collect any divergences
   let (branch, branchDivergences) := ancestor.branchInto target modifiersFirst
-  -- > "Construct the `end`s for the rolled back stack capsule" and "execute those"
+  -- Construct the `end`s for the rolled back stack capsule and execute them
   let endsBefore := rolledBack.toEnds
   endsBefore.forM (elabCommand ·)
-  -- > "Convert `branchInto` into a command (component?) sequence, setting up the lean state for our
-  -- > command; collect any divergences"
+  -- Convert `branch` into a command sequence and execute them
   let (stepsBefore, divergencesBefore) ← branch.toSteps (mayOpenMore := tolerance.extraOpens)
   let entering := {
     ends := endsBefore, steps := stepsBefore
     divergences := branchDivergences ++ divergencesBefore }
-  -- > "elaborate our command; for now, assume it does not modify scopes [...]; continue whether it
-  -- > succeeds or fails."
+  -- Capture the stack and run our command.
   let stackBefore ← captureStack
   let result ← try Except.ok <$> x catch e => pure (.error e)
   let changesScopes := (← captureStack) != stackBefore
-  -- > "Construct the `end`s for the `branchInto` stack capsule and execute them"
+  -- Construct the `end`s for the `branch` stack capsule and execute them
   let endsAfter := branch.toEnds
   endsAfter.forM (elabCommand ·)
-  -- > "Convert the `rolledBack` stack capsule into a command (component?) sequence in this lean
-  -- > state; collect any divergences"
+  -- Convert the `rolledBack` stack capsule into commands
   let (stepsAfter, divergencesAfter) ← rolledBack.toSteps
-  -- What the command did is often undone anyway, by ending the scope it was in.
+  -- See if we successfully returned to the original scope stack
   let isUndone := !changesScopes || (← captureStack) == start
   let restoring := {
     ends := endsAfter, steps := stepsAfter
     divergences := (if isUndone then #[] else #[.commandChangesScopes]) ++ divergencesAfter }
-  -- > "Return divergences and any elaboration errors."
   return { result, entering, restoring }
 
 /-! ## Messages -/

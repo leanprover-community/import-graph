@@ -14,16 +14,15 @@ import ImportGraph.Splice.Scope.UnresolveNamespace
 /-!
 # Command components
 
-> "It's unclear to me at this point whether commands should be coalesced here, or whether we should
-> instead record things like 'command components' that would be easier to rearrange, and then render
-> last, coalescing everything."
+Lean often elaborates commands such as `open A B C` as `open A`, `open B`, `open C` behind the
+scenes. This enables us to split these commands into components to better observe their effects on
+the elaboration state and attribute divergences to causes, or drop failing components without
+dropping everything.
 
-This is the latter. A `CommandComponent` is a command which does one thing, such as `open Foo` or
-`variable (x : Nat)`, as data. Each is elaborated on its own, so that we see what it does, and only
-in the end are adjacent ones rendered as one command, such as `variable (x y : Nat) {z : Nat}`.
+`CommandComponent`s are produced from e.g. targeted `StackCapsule`s that branch off of the current
+scope stack and then rendered into surface-level commands.
 
-This does not change what they do, as Lean elaborates the arguments of these commands one by one:
-`open A B` is `open A` and then `open B`, with `B` resolved where `A` is open.
+Note that this does not change the behavior of these commands.
 -/
 
 public section
@@ -34,31 +33,36 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
+/-- A component of a command. We split these up in order to make it easier to observe the changes
+per command component and attribute divergences, and we only coalesce them into surface syntax
+commands later.
+
+E.g., instead of recording `open A B C` all at once, we process and store the command components
+`open A`, `open B`, `open C`... then coalesce them to the equivalent `open A B C` only when
+rendering. -/
 inductive CommandComponent where
   | enter (header : ScopeHeader)
   | universe (name : Name)
   | open (ns : Ident)
   | openHiding (ns : Ident) (hidden : List Name)
-  -- `open ns (id)`
+  /-- `open ns (id)` -/
   | openOnly (ns : Ident) (id : Name)
-  -- `open ns renaming original → id`
+  /-- `open ns renaming original → id` -/
   | openRenaming (ns : Ident) (original id : Name)
   | openScoped (ns : Ident)
   | setOption (name : Name) (value : TSyntax ``Parser.Command.optionValue)
   | variable (var : ScopeCapsule.Var)
-  -- `variable {x}`, where `var` has the new binder.
-  | changeBinder (var : ScopeCapsule.Var)
+  /-- E.g. `variable {x}`, where `var` has the new binder. -/
+  | changeBinderPlicity (var : ScopeCapsule.Var)
   | include (var : ScopeCapsule.Var)
   | omit (var : ScopeCapsule.Var)
 deriving Inhabited
 
--- Whether one command can stand for both, if `d` comes right after `c`.
-private def CommandComponent.canJoin (c d : CommandComponent) : Bool :=
-  match c, d with
+/-- Whether we can coalesce two command components into a single command. -/
+def CommandComponent.canCoalesce : CommandComponent → CommandComponent → Bool
   | .universe _, .universe _ | .open _, .open _ | .openScoped _, .openScoped _
-  | .variable _, .variable _ | .changeBinder _, .changeBinder _
+  | .variable _, .variable _ | .changeBinderPlicity _, .changeBinderPlicity _
   | .include _, .include _ | .omit _, .omit _
-  -- As they are adjacent, nothing is done in the outer namespace before entering the inner one.
   | .enter (.namespace _), .enter (.namespace _) => true
   | .openOnly ns _, .openOnly ns' _ | .openRenaming ns .., .openRenaming ns' .. =>
     ns.getId == ns'.getId
@@ -70,7 +74,7 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
     Unhygienic (Option Command) := do
   let some first := components.head? | return none
   let vars := components.toArray.filterMap fun
-    | .variable v | .changeBinder v => some v
+    | .variable v | .changeBinderPlicity v => some v
     | .include v => some { v with isIncluded := true, isOmitted := false }
     | .omit v => some { v with isIncluded := false, isOmitted := true }
     | _ => none
@@ -104,14 +108,14 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
     `(command| open $ns:ident renaming $[$originals → $ids],*)
   | .setOption name value => `(command| set_option $(mkIdent name) $(value.toAntiquotable))
   | .variable _ => return (← ScopeCapsule.Var.toVariableSyntax? vars).map (⟨·⟩)
-  | .changeBinder _ => return (← ScopeCapsule.Var.toBinderChangeSyntax? vars).map (⟨·⟩)
+  | .changeBinderPlicity _ => return (← ScopeCapsule.Var.toBinderChangeSyntax? vars).map (⟨·⟩)
   | .include _ => return (← ScopeCapsule.Var.toRawIncludeSyntax? vars).map (⟨·⟩)
   | .omit _ => return (← ScopeCapsule.Var.toRawOmitSyntax? vars).map (⟨·⟩)
 
 -- The commands for `components`, in order, with adjacent ones coalesced.
 def CommandComponent.render (components : List CommandComponent) : Array Command :=
   Unhygienic.run do
-    (components.splitBy canJoin).toArray.filterMapM renderJoined?
+    (components.splitBy canCoalesce).toArray.filterMapM renderJoined?
 
 -- The command which does only this. None if there is no syntax for it.
 def CommandComponent.toCommand? (component : CommandComponent) : Option Command :=
@@ -148,7 +152,7 @@ def ScopeChange.toComponent? (env : Environment) (reached target : ScopeCapsule)
       target.activeScopes.contains n || reached.activeScopes.contains n
   | .setOption k v => return .setOption k (← v.toOptionValueSyntax?)
   | .declareVariable v => return .variable v
-  | .changeVariable v .binder => return .changeBinder v
+  | .changeVariable v .binder => return .changeBinderPlicity v
   | .changeVariable v .included => return .include v
   | .changeVariable v .omitted => return .omit v
 

@@ -12,15 +12,7 @@ import ImportGraph.Lean.Message
 import ImportGraph.Splice.Scope.Capsule.Command
 
 /-!
-# From a stack capsule to commands
-
-> "Turning a stack capsule (in a given Lean scope) into a sequence of commands + Lean state + more
-> divergences that produce it."
-
-`StackCapsule.toSteps` enters each of the scopes in turn, and works towards what it should be: it
-compares the scope reached with it (`ScopeCapsule.changesTo`), makes the first change by
-elaborating a command, sees what that did, and compares again. So nothing here is a prediction. The
-Lean state it leaves is where these commands lead.
+# Construct commands that produce a `StackCapsule`
 -/
 
 public section
@@ -31,26 +23,29 @@ namespace ImportGraph.Splice
 
 open ImportGraph ImportGraph.Splice
 
--- > "I'm imagining that each command comes with the change produced for it."
+/-- A component of a command plus how it changed a scope stack, and any (non-error) messages it logged. Note that this should only be constructed for commands which do not fail. -/
 structure Step where
+  /-- A component of a command. E.g., instead of `open A B C`, this might just contain `A` for
+  `open`.-/
   component : CommandComponent
-  -- What it did, as observed.
+  /-- The observed change to the scope stack. -/
   effect : Array StackChange
-  -- What it logged; no errors, or it would have been undone.
+  /-- Messages logged. Note that this does not include error messages, since then the `Step` would not have been constructed. -/
   messages : Array Message := #[]
 
--- A change which cannot be made from the current state, as far as we know.
+/-- A change we cannot produce from the current state (given our repertoire of standard surface
+commands). -/
 structure Steps.Failure where
   change : ScopeChange
   reason : Divergence.Reason
 
--- > "this rearranging suggests something more like a List rather than an Array; it might be in
--- > 'reverse order' behind the scenes, which is alright, as long as we name it appropriately and
--- > maybe wrap it in a structure to control the API."
+/-- A sequence of command components changing one (ambient) scope (stack) into another. -/
 structure Steps where
-  -- The newest first.
-  private revSteps : List Step
-  private failures : List Steps.Failure
+  /-- The steps in reverse order, in a `List` instead of `Array` so they can (hypothetically) be
+  rearranged. Use `Steps.push` to add a step, since it affects failures. -/
+  revSteps : List Step
+  /-- Failures that couldn't be resolved. -/
+  failures : List Steps.Failure
 
 namespace Steps
 
@@ -58,21 +53,21 @@ def empty : Steps := ⟨[], []⟩
 
 instance : Inhabited Steps := ⟨empty⟩
 
--- In the order in which they were taken.
+/-- The steps in the order they should be taken during elaboration. -/
 def toList (steps : Steps) : List Step := steps.revSteps.reverse
 
 -- > "if we try something and it fails, we can try rearranging things if we think it might
 -- > help/be influenced by previous diffs."
 -- So a failure which `step` may influence is forgotten, and the change is tried again.
-private def push (steps : Steps) (step : Step) : Steps where
+def push (steps : Steps) (step : Step) : Steps where
   revSteps := step :: steps.revSteps
   failures := steps.failures.filter fun failure =>
     !step.effect.any (·.mayInfluence failure.change)
 
-private def fail (steps : Steps) (change : ScopeChange) (reason : Divergence.Reason) : Steps :=
+def fail (steps : Steps) (change : ScopeChange) (reason : Divergence.Reason) : Steps :=
   { steps with failures := { change, reason } :: steps.failures }
 
-private def failure? (steps : Steps) (change : ScopeChange) : Option Failure :=
+def failure? (steps : Steps) (change : ScopeChange) : Option Failure :=
   steps.failures.find? (·.change == change)
 
 private def isWorthTrying (steps : Steps) (change : ScopeChange) : Bool :=
