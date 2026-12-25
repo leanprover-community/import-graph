@@ -133,7 +133,7 @@ def StackCapsule.toSteps (stack : StackCapsule) (mayOpenMore := false) :
       steps := steps.push { component, effect, messages }
     else
       divergences := divergences.push
-        { divergence := .notEntered header messages, location := .entering element }
+        { divergence := .notEntered header messages, entering? := element }
     steps ← steps.approach target mayOpenMore
     let new := (← getScopeCapsule).divergencesFrom target (start := outer)
       (reason? := fun change => (steps.failure? change).map (·.reason))
@@ -141,7 +141,7 @@ def StackCapsule.toSteps (stack : StackCapsule) (mayOpenMore := false) :
         (← steps.revSteps.find? (·.effect.contains (.inScope change))).component.toCommand?)
     for divergence in new do
       unless divergences.any (·.divergence.covers divergence) do
-        divergences := divergences.push { divergence, location := .entering element }
+        divergences := divergences.push { divergence, entering? := element }
   return (steps, divergences)
 
 end ImportGraph.Splice

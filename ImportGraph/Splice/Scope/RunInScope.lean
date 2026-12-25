@@ -28,9 +28,8 @@ stages:
 * `StackCapsule.toSteps`: from a `StackCapsule` to `Steps`, and to Lean's state after them.
 * `Steps.commands`: from `Steps` to the commands to be written.
 
-What the command does to the scopes is undone too, as we work out the way back from the scopes there
-are after it. The exception is the root scope, which cannot be ended: what the command changes there
-is reported (see `LocatedDivergence.Location.command`).
+This assumes that the command does not modify the scopes itself. If it does, we may not get back,
+and only an `end` which fails is reported (see `Divergence.notEnded`).
 -/
 
 public section
@@ -93,11 +92,9 @@ private def elabEnds (stack : StackCapsule) :
 (not just the original scope). Leaves the state in the final state after performing each of those
 actions, and also returns the `ScopeSwitch`es describing how to move into `target` (or rather, our
 approximation of it up to `tolerance`; see `ScopeCapsule.isAncestorOf`) and how to restore the
-original scope stack afterwards. If `x` itself modifies the scopes, this is undone as well, except
-in the root scope, which cannot be ended. -/
+original scope stack afterwards. This assumes that `x` itself does not modify the scopes. -/
 def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
     (tolerance := Tolerance.default) (modifiersFirst := true) : CommandElabM (InScopeResult α) := do
-  let start ← captureStack
   -- Roll back the current scope until we find a valid ancestor to the current scope capsule to
   -- some tolerance, capturing the stack capsule `rolledBack` along the way.
   let (rolledBack, ancestor) ← captureStackUntil (·.isAncestorOf target · tolerance)
@@ -114,27 +111,15 @@ def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
       ++ divergencesBefore }
   -- Run our command.
   let result ← try Except.ok <$> x catch e => pure (.error e)
-  -- See where that has left us. This is `ancestor` with `branch`, unless `x` modifies the scopes.
-  let (reached, reachedRoot) ← captureStack
-  -- The root scope cannot be ended, so what differs there stays, also in the scopes entered from
-  -- it.
-  let rootDivergences := reachedRoot.divergencesFrom start.2 (start := reachedRoot)
-  -- We stay in the scopes which are as before otherwise.
-  let numKept := (reached.elements.zip start.1.elements).takeWhile (fun (element, element') =>
-    element.header == element'.header &&
-      (element.scope.divergencesFrom element'.scope (start := element.scope)).all fun d =>
-        rootDivergences.any (·.covers d)) |>.length
-  -- Construct the `end`s for the rest and execute them
-  let (endsAfter, endDivergencesAfter) ← elabEnds { elements := reached.elements.drop numKept }
-  -- Convert the rest of the original stack into commands
-  let (stepsAfter, divergencesAfter) ← { elements := start.1.elements.drop numKept
-    : StackCapsule }.toSteps
-  let divergencesAfter := endDivergencesAfter
-    ++ divergencesAfter.filter (fun d => !rootDivergences.any (·.covers d.divergence))
-    ++ rootDivergences.map ({ divergence := ·, location := .command })
+  -- Construct the `end`s for the `branch` stack capsule and execute them
+  -- > "we don't need to do anything more complicated for now, since if a smaller sequence of ends
+  -- > could work (given our assumptions), we would also have been able to find a nearer ancestor"
+  let (endsAfter, endDivergencesAfter) ← elabEnds branch
+  -- Convert the `rolledBack` stack capsule into commands
+  let (stepsAfter, divergencesAfter) ← rolledBack.toSteps
   let restoring := {
     ends := endsAfter, steps := stepsAfter
-    divergences := divergencesAfter }
+    divergences := endDivergencesAfter ++ divergencesAfter }
   return { result, entering, restoring }
 
 /-! ## Messages -/
@@ -188,14 +173,12 @@ def ScopeSwitch.messages (switch : ScopeSwitch) (tolerance : Tolerance)
   let whole? := spec?.map (·.raw)
   -- If there is nothing to point to, a note on where a message comes from, and on `what?` it is
   -- about.
-  let note (location : LocatedDivergence.Location) (what? : Option MessageData) : MessageData :=
+  let note (entering? : Option StackCapsule.Element) (what? : Option MessageData) : MessageData :=
     let what := what?.elim m!"" fun what => m!", for{indentD what}"
-    if spec?.isSome then m!"" else match location, what? with
-      | .entering element, _ =>
-        .note m!"[DRAFT] This is from restoring {element.toMessageData}{what}"
-      | .command, _ => .note m!"[DRAFT] The command changed this in the outermost scope{what}"
-      | .whole, some _ => .note m!"[DRAFT] This is from restoring the scope{what}"
-      | .whole, none => m!""
+    if spec?.isSome then m!"" else match entering?, what? with
+      | some element, _ => .note m!"[DRAFT] This is from restoring {element.toMessageData}{what}"
+      | none, some _ => .note m!"[DRAFT] This is from restoring the scope{what}"
+      | none, none => m!""
   let mut messages := #[]
   for step in switch.steps.toList do
     let ref? := do
@@ -205,14 +188,14 @@ def ScopeSwitch.messages (switch : ScopeSwitch) (tolerance : Tolerance)
         | .enter header => locations.header? header
     for msg in step.messages do
       messages := messages.push (ref? <|> whole?, msg.severity,
-        msg.data ++ note .whole (step.component.toCommand?.map toMessageData))
+        msg.data ++ note none (step.component.toCommand?.map toMessageData))
   let severityOf (divergence : Divergence) (severity : MessageSeverity) : MessageSeverity :=
     if tolerance.allows divergence then .information else severity
   -- What should not be there is reported together for each scope.
-  let surplus := switch.divergences.toList.filterMap fun { divergence, location } =>
-    divergence.surplus?.map (((location, tolerance.allows divergence), ·))
+  let surplus := switch.divergences.toList.filterMap fun { divergence, entering? } =>
+    divergence.surplus?.map (((entering?, tolerance.allows divergence), ·))
   for sameScope in surplus.splitBy (·.1 == ·.1) do
-    let some ((location, isTolerated), _) := sameScope.head? | continue
+    let some ((entering?, isTolerated), _) := sameScope.head? | continue
     let intro := match spec?, isTolerated with
       -- We may not have tried to remove it.
       | some _, true =>
@@ -222,15 +205,15 @@ def ScopeSwitch.messages (switch : ScopeSwitch) (tolerance : Tolerance)
       | none, _ => m!"The scope stack is restored but for the following, which cannot be removed \
           by ending scopes:"
     messages := messages.push (whole?, if isTolerated then .information else .warning,
-      m!"{intro}{indentD (m!"\n".joinSep (sameScope.map (·.2)))}{note location none}")
+      m!"{intro}{indentD (m!"\n".joinSep (sameScope.map (·.2)))}{note entering? none}")
   -- So is what else a single command did.
-  let added := switch.divergences.toList.filterMap fun { divergence, location } =>
-    if let .added change command? := divergence then some ((location, command?), change) else none
+  let added := switch.divergences.toList.filterMap fun { divergence, entering? } =>
+    if let .added change command? := divergence then some ((entering?, command?), change) else none
   for sameCommand in added.splitBy (·.1 == ·.1) do
-    let some ((location, command?), change) := sameCommand.head? | continue
+    let some ((entering?, command?), change) := sameCommand.head? | continue
     messages := messages.push (whole?, severityOf (.added change command?) .warning,
-      Divergence.addedToMessageData command? (sameCommand.map (·.2)) ++ note location none)
-  for { divergence, location } in switch.divergences do
+      Divergence.addedToMessageData command? (sameCommand.map (·.2)) ++ note entering? none)
+  for { divergence, entering? } in switch.divergences do
     if divergence.surplus?.isSome || divergence matches .added .. then continue
     let ref? := do (← locations?).divergence? divergence
     -- Only Lean's messages do not say what they are about.
@@ -239,7 +222,7 @@ def ScopeSwitch.messages (switch : ScopeSwitch) (tolerance : Tolerance)
       | _ => none
     for (severity, data) in divergence.toMessages do
       messages := messages.push
-        (ref? <|> whole?, severityOf divergence severity, data ++ note location what?)
+        (ref? <|> whole?, severityOf divergence severity, data ++ note entering? what?)
   -- What is only informative comes last.
   let (informative, important) := messages.partition (·.2.1 matches .information)
   return important ++ informative

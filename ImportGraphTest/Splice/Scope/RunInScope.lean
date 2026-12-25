@@ -30,7 +30,7 @@ elab "#test_scope "
   let { entering, restoring, .. } ← runInScope target (elabCommand cmd) tolerance
     (modifiersFirst := name? != some "namespaceFirst")
   let entering := { entering with
-    divergences := divergences.map (LocatedDivergence.mk · .whole) ++ entering.divergences }
+    divergences := divergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
   let commands (switch : ScopeSwitch) :=
     m!"[{m!", ".joinSep (switch.commands.toList.map (m!"{·}"))}]"
   let reported := if name? == some "reportAll" then .exact else tolerance
@@ -46,7 +46,7 @@ elab "#test_scope_messages " stx:scopeStx : command => do
   let (target, divergences) ← elabScopeStx ⟨stx.raw⟩
   let { entering, .. } ← runInScope target (pure ())
   let entering := { entering with
-    divergences := divergences.map (LocatedDivergence.mk · .whole) ++ entering.divergences }
+    divergences := divergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
   for (ref?, severity, data) in entering.messages .default (some ⟨stx.raw⟩) do
     logAt (ref?.getD .missing) data severity
 
@@ -215,26 +215,8 @@ error: Unknown identifier `Does.Not.Exist`
 #test_scope open @DoesNotExist variable (x : Does.Not.Exist) in #check 1
 end
 
--- What the command does to the scope is undone, even if we had not entered or left that scope.
+-- What the command adds to a scope we entered goes when that is ended.
 namespace A
-section
-/--
-info: entering: []
-restoring: [end, section]
-restored: true
--/
-#guard_msgs in
-#test_scope namespace A in open Nat
-namespace N
-/--
-info: entering: [end N]
-restoring: [end, section, namespace N]
-restored: true
--/
-#guard_msgs in
-#test_scope namespace A in open Std
-end N
-end
 /--
 info: entering: [namespace B]
 restoring: [end B]
@@ -244,52 +226,19 @@ restored: true
 #test_scope namespace A.B in open Nat
 end A
 
--- If the command enters a scope, this is ended too.
-section
+-- We assume that the command does not modify the scopes otherwise. If an `end` is not possible
+-- then, it is left out.
 /--
 info: entering: [namespace New]
-restoring: [end, end New]
-restored: true
+restoring: []
+restored: false
+messages:
+warning: [DRAFT] `end New` is left out, as it is not possible: the innermost scope is `section`
 -/
 #guard_msgs in
 #test_scope namespace New in section
 end
-namespace A
-namespace B
-/--
-info: entering: [end A.B, namespace New]
-restoring: [end, end New, namespace A.B]
-restored: true
--/
-#guard_msgs in
-#test_scope namespace New in section
-end B
-end A
-
--- If the command ends the scope itself, no `end` is needed. If it ends one which was there before,
--- that is entered again.
-/--
-info: entering: [namespace New]
-restoring: []
-restored: true
--/
-#guard_msgs in
-#test_scope namespace New in end New
-section S
-open Nat
-/--
-info: entering: [namespace A]
-restoring: [section S, open Nat]
-restored: true
-messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
-  open Nat
--/
-#guard_msgs in
-#test_scope namespace A in run_cmd
-  Lean.Elab.Command.elabCommand (← `(end $(Lean.mkIdent `A)))
-  Lean.Elab.Command.elabCommand (← `(end $(Lean.mkIdent `S)))
-end S
+end New
 
 -- A surplus `open` is tolerated by default, but not exactly: then the section is ended, and
 -- entered again afterwards.
@@ -570,21 +519,6 @@ info: A.changed (x : Nat) {y : Nat} : (x, y) = (x, y)
 -/
 #guard_msgs in
 #check changed
-
--- This could be shorter: what the command changes could be changed back by `variable {x}`.
-/--
-info: entering: []
-restoring: [end A, namespace A, variable {x y} (α inst)]
-restored: true
-messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
-  variable {x : Nat}
-  variable {y : Nat}
-  variable (α : Type)
-  variable (inst : Inhabited α)
--/
-#guard_msgs in
-#test_scope namespace A in variable (x)
 
 -- A variable which is shadowed cannot be changed, but it could be before it was shadowed.
 variable (x : Bool)
@@ -966,23 +900,6 @@ information: [DRAFT] The scope entered also has the following, which the scope s
 #guard_msgs in
 #test_scope variable (y : Nat) in #check 1
 
--- Nor can what the command changes at the top level be undone, if no scope is entered for it.
-/--
-info: entering: []
-restoring: []
-restored: false
-messages:
-information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
-  universe v
-  variable (y : Nat)
-warning: The scope stack is restored but for the following, which cannot be removed by ending scopes:
-  open Nat
-
-Note: [DRAFT] The command changed this in the outermost scope
--/
-#guard_msgs in
-#test_scope variable (y : Bool) in open Nat
-
 /-! ## Section modifiers and namespaces -/
 
 -- The namespace can be entered first instead.
@@ -995,7 +912,6 @@ restored: true
 messages:
 information: [DRAFT] The scope entered also has the following, which the scope specification lacks:
   universe v
-  open Nat
   variable (y : Nat)
   variable (y : Bool)
 -/

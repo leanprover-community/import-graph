@@ -128,7 +128,7 @@ elab_rules : command
     let { result, entering, restoring } ← runInScope tgt (elabCommand cmd)
     let entering :=
       { entering with
-        divergences := specDivergences.map (LocatedDivergence.mk · .whole) ++ entering.divergences }
+        divergences := specDivergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
     -- Restoring the surrounding scope has no syntax to point to, so its messages go on `tk`.
     let msgs := entering.messages .default scopeStx ++ restoring.messages .exact none
     for (msgRef?, severity, data) in msgs do

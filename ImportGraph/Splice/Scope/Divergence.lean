@@ -52,8 +52,7 @@ inductive Divergence.Reason where
 inductive Divergence where
   -- This change is not made.
   | missing (change : ScopeChange) (reason : Divergence.Reason)
-  -- The scope is as if this change had been made as well, which is not our doing: it was so before
-  -- we did anything, or the command elaborated in the scope did it.
+  -- The scope is as if this change had been made as well, and it was so before we did anything.
   | preexisting (change : ScopeChange)
   -- The scope is as if this change had been made as well, which is our doing: that of `command?`,
   -- if it is a single command which made just this change.
@@ -93,21 +92,12 @@ def Divergence.covers (outer inner : Divergence) : Bool :=
   | .variableShadowed v w, .variableShadowed v' w' => v == v' && w == w'
   | _, _ => false
 
--- Where a divergence comes from.
-inductive LocatedDivergence.Location where
-  -- It concerns the way from one scope stack to another as a whole.
-  | whole
-  -- It was found when entering this scope.
-  | entering (element : StackCapsule.Element)
-  -- The command elaborated in the scope changed the root scope, which cannot be ended.
-  | command
-deriving BEq
-
--- A divergence, and where it comes from. If it concerns several scopes, this is the outermost one:
--- see `Divergence.covers`.
+-- A divergence, and where on the way from one scope stack to another it was found.
 structure LocatedDivergence where
   divergence : Divergence
-  location : LocatedDivergence.Location := .whole
+  -- The scope which was being entered, or `none` if this was not while entering one. If the
+  -- divergence concerns several scopes, this is the outermost one: see `Divergence.covers`.
+  entering? : Option StackCapsule.Element := none
 
 /-! ## Tolerance -/
 
