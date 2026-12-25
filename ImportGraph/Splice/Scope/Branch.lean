@@ -73,17 +73,19 @@ def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := 
   -- > "We can also decide if we want section modifiers first or the namespace first, for example."
   let mut headers : List ScopeHeader := []
   unless part.isAnonymous do headers := [.namespace part]
-  if (extended.toSection \ ancestor.toSection).isModified then
-    headers := if modifiersFirst then .section none :: headers else headers ++ [.section none]
+  let modifiers := extended.toSection \ ancestor.toSection
+  if modifiers.isModified then
+    headers := if modifiersFirst then .section none modifiers :: headers
+      else headers ++ [.section none modifiers]
   -- > "we can determine if we need an extra `section` element in our stack capsule in order to make
   -- > a modification to a scope endable."
-  if headers.isEmpty && ancestor != extended then headers := [.section none]
+  if headers.isEmpty && ancestor != extended then headers := [.section none {}]
   let mut elements := []
   let mut scope := ancestor
   for header in headers do
     scope := match header with
       | .namespace part => scope.enterNamespace part
-      | .section _ => { scope with toSection := extended.toSection }
+      | .section _ modifiers => { scope with toSection := scope.toSection ∪ modifiers }
     elements := { header, scope } :: elements
   -- All the rest is done in the last scope entered.
   if let last :: outer := elements then elements := { last with scope := extended } :: outer

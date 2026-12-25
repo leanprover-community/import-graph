@@ -81,7 +81,7 @@ deriving BEq, Inhabited
 -- One thing which a command can do to the scope stack, other than ending scopes (for that, see
 -- `StackCapsule.toEnds`).
 inductive StackChange where
-  | enter (header : ScopeHeader) (modifiers : ScopeCapsule.Section)
+  | enter (header : ScopeHeader)
   | inScope (change : ScopeChange)
 deriving BEq, Inhabited
 
@@ -144,7 +144,7 @@ end ScopeCapsule
 def StackChange.mayInfluence (earlier : StackChange) (later : ScopeChange) : Bool :=
   match earlier, later with
   -- Entering a namespace creates it.
-  | .enter (.namespace _) _, .open _ | .enter (.namespace _) _, .activate _ => true
+  | .enter (.namespace _), .open _ | .enter (.namespace _), .activate _ => true
   -- The type of a variable can depend on the names and notation available, on options such as
   -- `autoImplicit`, on universes, and on other variables, but not on which are included.
   | .inScope (.changeVariable _ .included), .declareVariable _

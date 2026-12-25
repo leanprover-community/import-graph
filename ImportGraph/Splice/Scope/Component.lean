@@ -35,7 +35,7 @@ namespace ImportGraph.Splice
 open ImportGraph.Splice
 
 inductive CommandComponent where
-  | enter (header : ScopeHeader) (modifiers : ScopeCapsule.Section)
+  | enter (header : ScopeHeader)
   | universe (name : Name)
   | open (ns : Ident)
   | openHiding (ns : Ident) (hidden : List Name)
@@ -76,8 +76,8 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
     | .open ns | .openScoped ns => some ns
     | _ => none
   match first with
-  | .enter (.namespace part) _ => `(command| namespace $(mkIdent part))
-  | .enter (.section name?) modifiers =>
+  | .enter (.namespace part) => `(command| namespace $(mkIdent part))
+  | .enter (.section name? modifiers) =>
     let name? := name?.map mkIdent
     match ← modifiers.toSyntax? with
     | some header => `(command| $header:sectionHeader section $[$name?]?)

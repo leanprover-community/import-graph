@@ -132,15 +132,11 @@ def StackCapsule.toSteps (stack : StackCapsule) (mayOpenMore := false) :
   let mut divergences : Array Divergence := #[]
   for { header, scope := target } in stack.elements do
     let outer ← getScopeCapsule
-    let modifiers := match header with
-      | .namespace _ => {}
-      | .section _ => target.toSection \ outer.toSection
-    let component := .enter header modifiers
+    let component := .enter header
     let (isKept, messages) ←
       observingMessages ((CommandComponent.render [component]).forM (elabCommand ·))
     if isKept then
-      let effect := #[.enter header modifiers]
-        ++ (outer.changesTo (← getScopeCapsule)).map .inScope
+      let effect := #[.enter header] ++ (outer.changesTo (← getScopeCapsule)).map .inScope
       steps := steps.push { component, effect, messages }
     else divergences := divergences.push (.notEntered header messages)
     steps ← steps.approach target mayOpenMore

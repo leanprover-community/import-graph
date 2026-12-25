@@ -35,11 +35,12 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
--- How a scope was entered. This does not record section modifiers: they are part of the scope.
+-- How a scope is entered.
 inductive ScopeHeader where
   -- `namespace part`, where `part` is not anonymous, but may have several components.
   | namespace (part : Name)
-  | section (name? : Option Name)
+  -- `modifiers` are those which the section adds to the scope it is entered from.
+  | section (name? : Option Name) (modifiers : ScopeCapsule.Section)
 deriving BEq, Inhabited, Repr
 
 -- The scope in effect after `namespace part` in `scope`.
@@ -50,6 +51,7 @@ def ScopeCapsule.enterNamespace (scope : ScopeCapsule) (part : Name) : ScopeCaps
 
 structure StackCapsule.Element where
   header : ScopeHeader
+  -- All of the scope, including the modifiers in `header`.
   scope : ScopeCapsule
 deriving BEq
 
@@ -98,6 +100,7 @@ where
         -- Only `namespace` changes the namespace.
         let header : ScopeHeader := if scope.currNamespace == parent.currNamespace then
             .section (if header.isEmpty then none else some (.mkSimple header))
+              (scope.toSection \ parent.toSection)
           else .namespace (.mkSimple header)
         go root (stack.pushOuter { header, scope } parent) (outer :: rest)
 
@@ -116,7 +119,7 @@ def StackCapsule.toEnds (stack : StackCapsule) : Array Command := Unhygienic.run
     | .namespace part, .namespace part' :: rest => .namespace (part ++ part') :: rest
     | _, _ => header :: headers
   headers.reverse.toArray.mapM fun
-    | .namespace name | .section (some name) => `(command| end $(mkIdent name))
-    | .section none => `(command| end)
+    | .namespace name | .section (some name) _ => `(command| end $(mkIdent name))
+    | .section none _ => `(command| end)
 
 end ImportGraph.Splice
