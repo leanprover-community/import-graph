@@ -34,7 +34,8 @@ open ImportGraph.Splice
 -- The scope which `stx` specifies, without what is not known here, and the divergences this causes.
 def elabScopeStx (stx : TSyntax ``scopeStx) :
     CommandElabM (ScopeCapsule × Array Divergence) := do
-  let some scope := ScopeCapsule.ofSyntax? stx | throwUnsupportedSyntax
+  let some scope := ScopeCapsule.ofSyntax? stx
+    | throwErrorAt stx "Malformed scope specification"
   let env ← getEnv
   -- > "But recall e.g. `namespace Foo open @Foo`"
   -- Entering a namespace creates it, and those it is in.

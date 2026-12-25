@@ -134,3 +134,9 @@ info: Try this:
 end
 
 end Foo
+
+-- There is no variable `1`.
+/-- error: Malformed scope specification -/
+#guard_msgs in
+#scope variable (n : Nat) include 1 in
+#check 1

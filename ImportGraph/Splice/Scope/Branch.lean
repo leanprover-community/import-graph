@@ -46,20 +46,14 @@ def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array 
         ++ scope.openDecls
     activeScopes := scope.activeScopes ∪ target.activeScopes
     vars := vars ++ skipped ++ new }
-  let divergences := extended.divergencesFrom target
-  -- The name of a variable which `target` has must still refer to it.
-  let isShadowed := inScope.mapIdx (fun i (v, w?) => w?.isSome &&
-    (inScope.drop (i + 1)).any fun (v', w'?) => w'?.isNone && v'.hasSameName v) |>.any id
-  if isShadowed && !divergences.any (· matches .variableOrder ..) then
-    return (extended, divergences.push (.variableOrder extended.vars target.vars))
-  return (extended, divergences)
+  return (extended, extended.divergencesFrom target (start := scope))
 
 -- Whether `scope` can be extended to `target` with only such divergences as `tolerance` allows, or
 -- as remain even if every scope up to `root` is ended, as there is no use in ending any for those.
 def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : Tolerance) : Bool :=
   scope.currNamespace.isPrefixOf target.currNamespace &&
     let unavoidable := (root.extendTo target).2
-    (scope.extendTo target).2.all fun d => tolerance.allows d || unavoidable.any d.isLike
+    (scope.extendTo target).2.all fun d => tolerance.allows d || unavoidable.any (·.covers d)
 
 
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :

@@ -88,7 +88,7 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
     | return steps.fail change .cannotBeWritten
   let some command := component.toCommand? | return steps.fail change .cannotBeWritten
   let (isKept, messages) ← elabObservingMessages command
-  unless isKept do return steps.fail change (.rejected messages)
+  unless isKept do return steps.fail change (.rejected command messages)
   let after ← getScopeCapsule
   let effect := reached.changesTo after
   let changes := reached.changesTo target
@@ -99,7 +99,7 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
     | c => changes.contains c
   unless (after.changesTo target).size < changes.size && effect.all isIntended do
     set start
-    return steps.fail change (.otherEffect effect)
+    return steps.fail change (.otherEffect command effect)
   return steps.push { component, effect := effect.map .inScope, messages }
 
 -- > "we have a procedure for, given a diff, stepping closer to the diff by trying some command"
@@ -119,24 +119,29 @@ end Steps
 
 -- Enters the scopes of `stack` from the current scope, leaving Lean's state there. Returns the
 -- steps this took, and how the scopes reached differ from those of `stack`. If `mayOpenMore`, more
--- namespaces may be opened, where that reads better.
+-- namespaces may be opened, where that reads better (see `Tolerance.addedOpens`).
 def StackCapsule.toSteps (stack : StackCapsule) (mayOpenMore := false) :
-    CommandElabM (Steps × Array Divergence) := do
+    CommandElabM (Steps × Array LocatedDivergence) := do
   let mut steps := Steps.empty
-  let mut divergences : Array Divergence := #[]
-  for { header, scope := target } in stack.elements do
+  let mut divergences : Array LocatedDivergence := #[]
+  for element@{ header, scope := target } in stack.elements do
     let outer ← getScopeCapsule
     let component := .enter header
     let (kept?, messages) ← elabObservingMessages? component.toCommand?
     if kept?.isSome then
       let effect := #[.enter header] ++ (outer.changesTo (← getScopeCapsule)).map .inScope
       steps := steps.push { component, effect, messages }
-    else divergences := divergences.push (.notEntered header messages)
+    else
+      divergences := divergences.push
+        { divergence := .notEntered header messages, location := .entering element }
     steps ← steps.approach target mayOpenMore
-    let new := (← getScopeCapsule).divergencesFrom target
-      fun change => (steps.failure? change).map (·.reason)
-    -- What differs in a scope also does in those entered from it.
-    divergences := divergences ++ new.filter fun d => !divergences.any d.isLike
+    let new := (← getScopeCapsule).divergencesFrom target (start := outer)
+      (reason? := fun change => (steps.failure? change).map (·.reason))
+      (command? := fun change => do
+        (← steps.revSteps.find? (·.effect.contains (.inScope change))).component.toCommand?)
+    for divergence in new do
+      unless divergences.any (·.divergence.covers divergence) do
+        divergences := divergences.push { divergence, location := .entering element }
   return (steps, divergences)
 
 end ImportGraph.Splice

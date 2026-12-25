@@ -167,9 +167,11 @@ def ofSyntax? : TSyntax ``reifiedVariableStx → Option (Array Var)
       vars := vars ++ new
     if let some includeIdxs := includeIdxs then
       for idx in includeIdxs do
+        unless idx.getNat < vars.size do none
         vars := vars.modify idx.getNat ({ · with isIncluded := true })
     if let some omitIdxs := omitIdxs then
       for idx in omitIdxs do
+        unless idx.getNat < vars.size do none
         vars := vars.modify idx.getNat ({ · with isOmitted := true })
     return vars
   | _ => none

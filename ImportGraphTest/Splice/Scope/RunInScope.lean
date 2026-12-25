@@ -13,10 +13,11 @@ public meta import Lean.Elab.Command
 /-! # Tests for elaborating a command in another scope -/
 
 -- Elaborates the command in the scope specified (up to the default tolerance, or that named), and
--- goes back. Logs the commands entering the scope and restoring the stack, whether the stack was
--- restored, and the messages.
+-- goes back. (`reportAll` tolerates as much as the default, but reports it.) Logs the commands
+-- entering the scope and restoring the stack, whether the stack was restored, and the messages.
 open ImportGraph.Splice Scope Lean Elab Command in
-elab "#test_scope " name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> &"namespaceFirst")?
+elab "#test_scope "
+    name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> &"namespaceFirst" <|> &"reportAll")?
     stx:scopeStx " in " cmd:command : command => do
   let (target, divergences) ← elabScopeStx ⟨stx.raw⟩
   let start ← captureStack
@@ -28,10 +29,12 @@ elab "#test_scope " name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> 
     | _ => .default
   let { entering, restoring, .. } ← runInScope target (elabCommand cmd) tolerance
     (modifiersFirst := name? != some "namespaceFirst")
-  let entering := { entering with divergences := divergences ++ entering.divergences }
+  let entering := { entering with
+    divergences := divergences.map (LocatedDivergence.mk · .whole) ++ entering.divergences }
   let commands (switch : ScopeSwitch) :=
     m!"[{m!", ".joinSep (switch.commands.toList.map (m!"{·}"))}]"
-  let msgs := entering.messages tolerance (some ⟨stx.raw⟩) ++ restoring.messages .exact none
+  let reported := if name? == some "reportAll" then .exact else tolerance
+  let msgs := entering.messages reported (some ⟨stx.raw⟩) ++ restoring.messages .exact none
   let msgs := msgs.map fun (_, severity, data) => m!"\n{severity}: {data}"
   logInfo m!"entering: {commands entering}\nrestoring: {commands restoring}\n\
     restored: {(← captureStack) == start}\
@@ -42,7 +45,8 @@ open ImportGraph.Splice Scope Lean Elab Command in
 elab "#test_scope_messages " stx:scopeStx : command => do
   let (target, divergences) ← elabScopeStx ⟨stx.raw⟩
   let { entering, .. } ← runInScope target (pure ())
-  let entering := { entering with divergences := divergences ++ entering.divergences }
+  let entering := { entering with
+    divergences := divergences.map (LocatedDivergence.mk · .whole) ++ entering.divergences }
   for (ref?, severity, data) in entering.messages .default (some ⟨stx.raw⟩) do
     logAt (ref?.getD .missing) data severity
 
@@ -220,10 +224,23 @@ info: entering: []
 restoring: []
 restored: false
 messages:
-warning: [DRAFT] The command changes the scope, which is not (yet) undone
+warning: [DRAFT] The command adds the following to `section` in `A`, which is not (yet) undone:
+  open Nat
 -/
 #guard_msgs in
 #test_scope namespace A in open Nat
+namespace N
+/--
+info: entering: [end N]
+restoring: [namespace N]
+restored: false
+messages:
+warning: [DRAFT] The command adds the following to `section` in `A`, which is not (yet) undone:
+  open Std
+-/
+#guard_msgs in
+#test_scope namespace A in open Std
+end N
 end
 /--
 info: entering: [namespace B]
@@ -233,6 +250,62 @@ restored: true
 #guard_msgs in
 #test_scope namespace A.B in open Nat
 end A
+
+-- If the command enters a scope, this is not undone either. An `end` which is not possible then is
+-- left out.
+section
+/--
+info: entering: [namespace New]
+restoring: []
+restored: false
+messages:
+warning: [DRAFT] `end New` is left out, as it is not possible: the innermost scope is `section`
+warning: [DRAFT] The command changes which scopes there are, which is not (yet) undone. They are now
+  section
+  namespace New
+  section
+instead of
+  section
+-/
+#guard_msgs in
+#test_scope namespace New in section
+end
+end New
+end
+namespace A
+namespace B
+/--
+info: entering: [end A.B, namespace New]
+restoring: [namespace A, open scoped _root_.A, namespace B, open scoped _root_.A.B]
+restored: false
+messages:
+warning: [DRAFT] `end New` is left out, as it is not possible: the innermost scope is `section`
+warning: [DRAFT] The command changes which scopes there are, which is not (yet) undone. They are now
+  namespace New
+  section
+  namespace A
+  namespace B
+instead of
+  namespace A
+  namespace B
+-/
+#guard_msgs in
+#test_scope namespace New in section
+end B
+end A
+end
+end New
+
+-- If the command ends the scope itself, no `end` is needed.
+/--
+info: entering: [namespace New]
+restoring: []
+restored: true
+messages:
+warning: [DRAFT] `end New` is left out, as it is not possible: there is no scope left to end
+-/
+#guard_msgs in
+#test_scope namespace New in end New
 
 -- A surplus `open` is tolerated by default, but not exactly: then the section is ended, and
 -- entered again afterwards.
@@ -362,6 +435,24 @@ restored: true
 #guard_msgs in
 #test_scope open @Lean @Nat in #check 1
 
+-- What our own commands add is told apart from what was there.
+section
+open Std
+/--
+info: 1 : Nat
+---
+info: entering: [section, open Lean Nat]
+restoring: [end]
+restored: true
+messages:
+warning: The scope entered also has the following, which the scope specification lacks, and which cannot be removed by ending scopes:
+  open Std
+warning: `open Nat` also opens: [Lean.Nat]
+-/
+#guard_msgs in
+#test_scope reportAll open @Lean @Nat in #check 1
+end
+
 -- Each name is as short as possible on its own, and each form of `open` is written once.
 /--
 info: (HashMap,
@@ -479,7 +570,10 @@ info: entering: []
 restoring: []
 restored: false
 messages:
-warning: [DRAFT] The command changes the scope, which is not (yet) undone
+warning: [DRAFT] The variable `x` is not as in
+  variable {x : Nat}
+
+Note: [DRAFT] The command changed this in `namespace A`, which is not (yet) undone
 -/
 #guard_msgs in
 #test_scope namespace A in variable (x)
@@ -639,7 +733,8 @@ info: entering: [section, universe u, open Nat Lean, open scoped Std, set_option
 restoring: [end]
 restored: true
 messages:
-error: [DRAFT] This universe is declared twice
+error: [DRAFT] Declared twice:
+  universe u
 error: Unknown namespace `DoesNotExist`
 error: [DRAFT] Unknown declaration `Nat.foo`
 error: Unknown namespace `NorThis`
@@ -697,8 +792,10 @@ info: entering: [end WithName, namespace Other]
 restoring: [end Other, namespace WithName]
 restored: false
 messages:
-error: [DRAFT] There is no command for
+error: Value ``some.name` cannot be written as `set_option` syntax:
   set_option pp.proofs `some.name
+
+Note: [DRAFT] This is from restoring `namespace WithName`
 -/
 #guard_msgs in
 #test_scope namespace Other in #check 1
@@ -707,7 +804,8 @@ end WithName
 -- Messages are placed on what they concern.
 /--
 @ +2:13...14
-error: [DRAFT] This universe is declared twice
+error: [DRAFT] Declared twice:
+  universe u
 ---
 @ +3:12...25
 error: Unknown namespace `DoesNotExist`
@@ -770,8 +868,10 @@ info: entering: [end A, namespace B]
 restoring: [end B, namespace A, open Lean]
 restored: false
 messages:
-warning: [DRAFT] The scope also has
+warning: The scope stack is restored but for the following, which cannot be removed by ending scopes:
   open Nat
+
+Note: [DRAFT] This is from restoring `namespace A`
 -/
 #guard_msgs in
 #test_scope namespace B in #check 1
@@ -810,12 +910,29 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-warning: [DRAFT] The scope also has
+warning: The scope entered also has the following, which the scope specification lacks, and which cannot be removed by ending scopes:
   variable (y : Nat)
 -/
 #guard_msgs in
 #test_scope exact universe v in #check 1
 end
+
+-- Nor can what shadows a variable be removed.
+variable (y : Bool)
+/--
+info: 1 : Nat
+---
+info: entering: []
+restoring: []
+restored: true
+messages:
+warning: [DRAFT] The name of
+  variable (y : Nat)
+refers to
+  variable (y : Bool)
+-/
+#guard_msgs in
+#test_scope variable (y : Nat) in #check 1
 
 /-! ## Section modifiers and namespaces -/
 
