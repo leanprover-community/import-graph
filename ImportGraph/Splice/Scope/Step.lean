@@ -39,12 +39,10 @@ structure Step where
   -- What it logged; no errors, or it would have been undone.
   messages : Array Message := #[]
 
--- A change which was tried to no avail.
+-- A change which cannot be made from the current state, as far as we know.
 structure Steps.Failure where
   change : ScopeChange
   reason : Divergence.Reason
-  -- How many steps there were when it was last tried.
-  numSteps : Nat
 
 -- > "this rearranging suggests something more like a List rather than an Array; it might be in
 -- > 'reverse order' behind the scenes, which is alright, as long as we name it appropriately and
@@ -63,25 +61,22 @@ instance : Inhabited Steps := ⟨empty⟩
 -- In the order in which they were taken.
 def toList (steps : Steps) : List Step := steps.revSteps.reverse
 
-private def push (steps : Steps) (step : Step) : Steps :=
-  { steps with revSteps := step :: steps.revSteps }
+-- > "if we try something and it fails, we can try rearranging things if we think it might
+-- > help/be influenced by previous diffs."
+-- So a failure which `step` may influence is forgotten, and the change is tried again.
+private def push (steps : Steps) (step : Step) : Steps where
+  revSteps := step :: steps.revSteps
+  failures := steps.failures.filter fun failure =>
+    !step.effect.any (·.mayInfluence failure.change)
 
 private def fail (steps : Steps) (change : ScopeChange) (reason : Divergence.Reason) : Steps :=
-  { steps with failures := { change, reason, numSteps := steps.revSteps.length } ::
-      steps.failures.filter (·.change != change) }
+  { steps with failures := { change, reason } :: steps.failures }
 
 private def failure? (steps : Steps) (change : ScopeChange) : Option Failure :=
   steps.failures.find? (·.change == change)
 
--- > "if we try something and it fails, we can try rearranging things if we think it might
--- > help/be influenced by previous diffs."
--- So a change which failed is tried again after the next step which may influence it, and else not.
 private def isWorthTrying (steps : Steps) (change : ScopeChange) : Bool :=
-  match steps.failure? change with
-  | none => true
-  | some { numSteps, .. } =>
-    steps.revSteps.take (steps.revSteps.length - numSteps) |>.any fun step =>
-      step.effect.any (·.mayInfluence change)
+  (steps.failure? change).isNone
 
 -- The commands for these steps, coalesced where possible.
 def commands (steps : Steps) : Array Command :=
