@@ -50,6 +50,21 @@ inductive ScopeHeader where
   | section (name? : Option String) (modifiers : ScopeCapsule.Section)
 deriving BEq, Inhabited, Repr
 
+/-- Whether the current scope is a section or not (and is therefore a namespace). Returns `none`
+if we are in the base scope (and so the scope is not endable). -/
+def currentScopeIsSection? : List Scope → Option Bool
+  | [] | [_] => none
+  | a :: b :: _ => a.currNamespace == b.currNamespace
+
+-- How the current scope was entered, or `none` if it is the base scope.
+def captureScopeHeader? (scopes : List Scope) : Option ScopeHeader := do
+  let isSection ← currentScopeIsSection? scopes
+  let scope :: parent :: _ := scopes | none
+  return if isSection then
+    .section (if scope.header.isEmpty then none else some scope.header)
+      (scope.captureSections \ parent.captureSections)
+  else .namespace scope.header
+
 -- The scope in effect after `namespace part` in `scope`.
 def ScopeCapsule.enterNamespace (scope : ScopeCapsule) (part : String) : ScopeCapsule :=
   let currNamespace := .str scope.currNamespace part
@@ -74,22 +89,21 @@ deriving BEq, Inhabited
 -- this is the root scope, which cannot be ended. (`stop` is also given the root scope, to compare.)
 def captureStackUntil (stop : (scope root : ScopeCapsule) → Bool) :
     CommandElabM (StackCapsule × ScopeCapsule) := do
-  let scopes := (← getScopes).zipWith (ys := (← getEnv).activeScopesStack) fun scope activeScopes =>
-    (scope.header, scope.capture activeScopes)
-  return go ((scopes.getLast?.map (·.2)).getD {}) [] scopes
+  let capsules := (← getScopes).zipWith (·.capture ·) (← getEnv).activeScopesStack
+  let headers := captureScopeHeaders (← getScopes)
+  return go (capsules.getLast?.getD {}) [] (capsules.zip headers)
 where
   go (root : ScopeCapsule) (elements : List StackCapsule.Element) :
-      List (String × ScopeCapsule) → StackCapsule × ScopeCapsule
+      List (ScopeCapsule × Option ScopeHeader) → StackCapsule × ScopeCapsule
+    | (scope, some header) :: outer =>
+      if stop scope root then ({ elements }, scope)
+      else go root ({ header, scope } :: elements) outer
+    | (scope, none) :: _ => ({ elements }, scope)
     | [] => ({ elements }, {})
-    | [_] => ({ elements }, root)
-    | (header, scope) :: outer@(_, parent) :: rest =>
-      if stop scope root then ({ elements }, scope) else
-        -- Only `namespace` changes the namespace.
-        let header : ScopeHeader := if scope.currNamespace == parent.currNamespace then
-            .section (if header.isEmpty then none else some header)
-              (scope.toSection \ parent.toSection)
-          else .namespace header
-        go root ({ header, scope } :: elements) (outer :: rest)
+  -- The header of each scope.
+  captureScopeHeaders : List Scope → List (Option ScopeHeader)
+    | [] => []
+    | scopes@(_ :: outer) => captureScopeHeader? scopes :: captureScopeHeaders outer
 
 -- The whole scope stack above the root scope, and the root scope.
 def captureStack : CommandElabM (StackCapsule × ScopeCapsule) := captureStackUntil fun _ _ => false
