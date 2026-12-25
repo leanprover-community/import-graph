@@ -29,15 +29,6 @@ open ImportGraph.Splice
 @[inline] def getActiveScopes : CommandElabM NameSet :=
   return (← getEnv).activeScopes
 
--- The active scopes not implied by the current namespace and open declarations. See
--- `Lean.Environment.extraActiveScopes`.
-@[inline] def getExtraActiveScopes : CommandElabM NameSet :=
-  return (← getEnv).extraActiveScopes (← getCurrNamespace) (← getOpenDecls)
-
--- The section modifiers of the current scope.
-@[inline] def getSectionScopeCapsule : CommandElabM ScopeCapsule.Section :=
-  return (← getScope).captureSections
-
 -- The current scope, captured as a `ScopeCapsule`.
 @[inline] def getScopeCapsule : CommandElabM ScopeCapsule :=
   return (← getScope).capture (← getActiveScopes)

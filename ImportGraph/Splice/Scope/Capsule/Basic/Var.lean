@@ -69,11 +69,3 @@ inductive VarChange where
   -- again.
   | included | omitted
 deriving BEq, Inhabited, Repr
-
-@[inline] def Var.binderEq (v₁ v₂ : Var) :=
-  v₁.intrinsicEq v₂ (checkId := false)
-
-/-- Whether two variables could be coalesced into the same binder. -/
-@[inline] def Var.canBeCoalesced (v₁ v₂ : Var) :=
-  -- Cannot coalesce instance variables.
-  !(v₁.binderInfo matches .instImplicit) && v₁.binderEq v₂

@@ -87,19 +87,3 @@ def Lean.OpenDecl.findScopeSyntax? (scope : Name) : TSyntax ``reifiedOpenScopedS
   | _ => none
 
 end scopes
-
--- The `open` syntax for `o`, writing its namespace as `nsId`. Whether this elaborates to `o`
--- depends on how `nsId` resolves in the current scope.
-def Lean.OpenDecl.toRawSyntax {m} [Monad m] [MonadQuotation m] (o : OpenDecl) (nsId : Ident) :
-    m (TSyntax ``Parser.Command.openDecl) :=
-  match o with
-  | .simple _ [] => `(Parser.Command.openDecl| $nsId:ident)
-  | .simple _ except =>
-    `(Parser.Command.openDecl| $nsId:ident hiding $(except.toArray.map mkIdent)*)
-  | .explicit id declName =>
-    -- `open ns (x)` and `open ns renaming x → id` record `.explicit id ns.x`.
-    let x := declName.updatePrefix .anonymous
-    if x == id then
-      `(Parser.Command.openDecl| $nsId:ident ($(mkIdent x)))
-    else
-      `(Parser.Command.openDecl| $nsId:ident renaming $(mkIdent x) → $(mkIdent id))

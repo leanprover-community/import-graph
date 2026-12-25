@@ -31,14 +31,6 @@ not `public`, not `@[expose]`d, and not `noncomputable`). -/
 @[inline] def ScopeCapsule.Section.isUnmodified (s : ScopeCapsule.Section) :=
   !s.isModified
 
-def ScopeCapsule.Section.le (s₁ s₂ : ScopeCapsule.Section) : Bool :=
-  s₁.isExposed ≤ s₂.isExposed
-    && s₁.isPublic ≤ s₂.isPublic
-    && s₁.isNoncomputable ≤ s₂.isNoncomputable
-    && s₁.isMeta ≤ s₂.isMeta
-
-instance : LE ScopeCapsule.Section := ⟨(·.le ·)⟩
-
 def ScopeCapsule.Section.union (s₁ s₂ : ScopeCapsule.Section) : ScopeCapsule.Section where
   isNoncomputable := s₁.isNoncomputable || s₂.isNoncomputable
   isPublic := s₁.isPublic || s₂.isPublic
@@ -46,14 +38,6 @@ def ScopeCapsule.Section.union (s₁ s₂ : ScopeCapsule.Section) : ScopeCapsule
   isExposed := s₁.isExposed || s₂.isExposed
 
 instance : Union ScopeCapsule.Section := ⟨(·.union)⟩
-
-def ScopeCapsule.Section.inter (s₁ s₂ : ScopeCapsule.Section) : ScopeCapsule.Section where
-  isNoncomputable := s₁.isNoncomputable && s₂.isNoncomputable
-  isPublic := s₁.isPublic && s₂.isPublic
-  isMeta := s₁.isMeta && s₂.isMeta
-  isExposed := s₁.isExposed && s₂.isExposed
-
-instance : Inter ScopeCapsule.Section := ⟨(·.inter)⟩
 
 private local instance : SDiff Bool where
   sdiff b₁ b₂ := b₁ && !b₂
