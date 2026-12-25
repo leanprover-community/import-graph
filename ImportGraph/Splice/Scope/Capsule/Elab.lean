@@ -53,8 +53,7 @@ def elabScopeStx (stx : TSyntax ``scopeStx) :
   let some scope := ScopeCapsule.ofSyntax? stx
     | throwErrorAt stx "Malformed scope specification"
   let env ← getEnv
-  -- > "But recall e.g. `namespace Foo open @Foo`"
-  -- Entering a namespace creates it, and those it is in.
+  -- Entering a namespace should create it for later `open`s even if it doesn't exist yet
   let isKnown (ns : Name) := env.isNamespace ns || ns.isPrefixOf scope.currNamespace
   let mut errors := #[]
   let mut levelNames := []

@@ -98,7 +98,7 @@ private def header? (locations : Locations) : ScopeHeader → Option Syntax
   | .section .. => locations.modifiers?
 
 private def stackChange? (locations : Locations) : StackChange → Option Syntax
-  | .inScope change => locations.change? change
+  | .modify change => locations.change? change
   | .enter header => locations.header? header
 
 private def divergence? (locations : Locations) : Divergence → Option Syntax
@@ -128,7 +128,7 @@ private def logExtra (ref : Syntax) (severity : MessageSeverity) (intro : Messag
 private def logFailure (ref : Syntax) (failure : Steps.Failure) (spec : Syntax := .missing)
     (source? : Option MessageData := none) : CommandElabM Unit := do
   let change := match failure.change with
-    | .inScope change => m!"{change}"
+    | .modify change => m!"{change}"
     | .enter header => header.toMessageData
   let note := source?.elim m!"" (.note ·)
   match failure.reason with
@@ -142,12 +142,12 @@ private def logFailure (ref : Syntax) (failure : Steps.Failure) (spec : Syntax :
     logErrorAt ref m!"[DRAFT] Could not get{indentD change}\nas `{command}` does{effect}{note}"
   | .cannotBeWritten =>
     let what := match failure.change with
-      | .inScope (.setOption _ value) => m!"Value `{value}` cannot be written as `set_option`"
-      | .inScope (.open _) | .inScope (.activate _) => m!"Cannot be written as `open`"
-      | .inScope (.declareUniverse _) => m!"[DRAFT] Cannot be written as `universe`"
-      | .inScope (.changeVariable _ .included) => m!"[DRAFT] Cannot be written as `include`"
-      | .inScope (.changeVariable _ .omitted) => m!"[DRAFT] Cannot be written as `omit`"
-      | .inScope (.declareVariable _) | .inScope (.changeVariable _ .binder) =>
+      | .modify (.setOption _ value) => m!"Value `{value}` cannot be written as `set_option`"
+      | .modify (.open _) | .modify (.activate _) => m!"Cannot be written as `open`"
+      | .modify (.declareUniverse _) => m!"[DRAFT] Cannot be written as `universe`"
+      | .modify (.changeVariable _ .included) => m!"[DRAFT] Cannot be written as `include`"
+      | .modify (.changeVariable _ .omitted) => m!"[DRAFT] Cannot be written as `omit`"
+      | .modify (.declareVariable _) | .modify (.changeVariable _ .binder) =>
         m!"Cannot be written as `variable`"
       | .enter (.namespace _) => m!"[DRAFT] Cannot be written as `namespace`"
       | .enter (.section ..) => m!"[DRAFT] Cannot be written as `section`"

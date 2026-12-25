@@ -37,7 +37,7 @@ structure Step where
 -- the one targeted.
 def Step.extra (step : Step) (divergences : Array Divergence) : List ScopeChange :=
   divergences.toList.filterMap fun
-    | .extra change => if step.effect.contains (.inScope change) then some change else none
+    | .extra change => if step.effect.contains (.modify change) then some change else none
     | _ => none
 
 -- Why a command does not make the change it is for.
@@ -88,7 +88,7 @@ def failure? (steps : Steps) (change : StackChange) : Option Failure :=
 
 -- The failure which left us with this divergence, if one did.
 def failureFor? (steps : Steps) : Divergence → Option Failure
-  | .missing change => steps.failure? (.inScope change)
+  | .missing change => steps.failure? (.modify change)
   | _ => none
 
 -- Whether these steps say why there is this divergence: something is missing since we failed to get
@@ -98,7 +98,7 @@ def explains (steps : Steps) (divergence : Divergence) : Bool :=
     steps.revSteps.any fun step => !(step.extra #[divergence]).isEmpty
 
 private def isWorthTrying (steps : Steps) (change : ScopeChange) : Bool :=
-  (steps.failure? (.inScope change)).isNone
+  (steps.failure? (.modify change)).isNone
 
 -- The commands for these steps, coalesced where possible, each with the steps it takes.
 def coalesce (steps : Steps) : List (Command × List Step) :=
@@ -113,10 +113,10 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
     (change : ScopeChange) : CommandElabM Steps := do
   let start ← get
   let some component := change.toComponent? start.env reached target mayOpenMore
-    | return steps.fail (.inScope change) .cannotBeWritten
-  let some command := component.toCommand? | return steps.fail (.inScope change) .cannotBeWritten
+    | return steps.fail (.modify change) .cannotBeWritten
+  let some command := component.toCommand? | return steps.fail (.modify change) .cannotBeWritten
   let (isKept, messages) ← elabObservingMessages command
-  unless isKept do return steps.fail (.inScope change) (.rejected command messages)
+  unless isKept do return steps.fail (.modify change) (.rejected command messages)
   let after ← getScopeCapsule
   let effect := reached.changesTo after
   let changes := reached.changesTo target
@@ -127,8 +127,8 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
     | c => changes.contains c
   unless (after.changesTo target).size < changes.size && effect.all isIntended do
     set start
-    return steps.fail (.inScope change) (.otherEffect command effect)
-  return steps.push { component, effect := effect.map .inScope, messages }
+    return steps.fail (.modify change) (.otherEffect command effect)
+  return steps.push { component, effect := effect.map .modify, messages }
 
 -- > "we have a procedure for, given a diff, stepping closer to the diff by trying some command"
 -- Makes the changes from the current scope to `target`, as far as possible. This terminates, since
@@ -154,7 +154,7 @@ private def Steps.enter (steps : Steps) (header : ScopeHeader) : CommandElabM St
   let (isKept, messages) ← elabObservingMessages command
   unless isKept do return steps.fail (.enter header) (.rejected command messages)
   let changes := outer.changesTo (← getScopeCapsule)
-  return steps.push { component, messages, effect := #[.enter header] ++ changes.map .inScope }
+  return steps.push { component, messages, effect := #[.enter header] ++ changes.map .modify }
 
 -- Enters the scopes of `stack` from the current scope, leaving Lean's state there. Returns the
 -- steps this took, and `stack` as it turned out: with the scope we reached for each of its elements

@@ -78,11 +78,11 @@ inductive ScopeChange where
   | changeVariable (var : ScopeCapsule.Var) (change : ScopeCapsule.VarChange)
 deriving BEq, Inhabited
 
--- One thing which a command can do to the scope stack, other than ending scopes (for that, see
--- `StackCapsule.toEnds`).
+/-- An atomic change to the scope stack, other than ending scopes (for that, see
+`StackCapsule.toEnds`). -/
 inductive StackChange where
   | enter (header : ScopeHeader)
-  | inScope (change : ScopeChange)
+  | modify (change : ScopeChange)
 deriving BEq, Inhabited
 
 namespace ScopeCapsule
@@ -134,24 +134,19 @@ def changesTo (reached target : ScopeCapsule) : Array ScopeChange := Id.run do
 
 end ScopeCapsule
 
-/-
-> "We can be rather discriminating with this: most things won't influence anything else, and
-> sometimes whether something might influence something else can be determined from not only the
-> nature of the command (e.g. `open`) but the diff it caused to the scope capsule."
--/
 -- Whether `later` might be possible only thanks to `earlier`. (For now, we do not ask whether
 -- `earlier` might be in the way of `later`; see `Steps.approach`.)
 def StackChange.mayInfluence (earlier later : StackChange) : Bool :=
   match earlier, later with
   -- Entering a namespace creates it.
-  | .enter (.namespace _), .inScope (.open _)
-  | .enter (.namespace _), .inScope (.activate _) => true
+  | .enter (.namespace _), .modify (.open _)
+  | .enter (.namespace _), .modify (.activate _) => true
   -- The type of a variable can depend on the names and notation available, on options such as
   -- `autoImplicit`, on universes, and on other variables, but not on which are included.
-  | .inScope (.changeVariable _ .included), .inScope (.declareVariable _)
-  | .inScope (.changeVariable _ .omitted), .inScope (.declareVariable _) => false
-  | _, .inScope (.declareVariable _) => true
-  | .inScope (.declareVariable _), .inScope (.changeVariable ..) => true
+  | .modify (.changeVariable _ .included), .modify (.declareVariable _)
+  | .modify (.changeVariable _ .omitted), .modify (.declareVariable _) => false
+  | _, .modify (.declareVariable _) => true
+  | .modify (.declareVariable _), .modify (.changeVariable ..) => true
   | _, _ => false
 
 end ImportGraph.Splice
