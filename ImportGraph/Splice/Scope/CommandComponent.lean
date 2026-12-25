@@ -68,8 +68,6 @@ def CommandComponent.canCoalesce : CommandComponent → CommandComponent → Boo
     ns.getId == ns'.getId
   | _, _ => false
 
--- The command for some components, any two of which can be joined. None if there are none, or if
--- there is no syntax for one of them (e.g. to include a variable without a name).
 private def CommandComponent.renderJoined? (components : List CommandComponent) :
     Unhygienic (Option Command) := do
   let some first := components.head? | return none
@@ -112,14 +110,14 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
   | .include _ => return (← ScopeCapsule.Var.toRawIncludeSyntax? vars).map (⟨·⟩)
   | .omit _ => return (← ScopeCapsule.Var.toRawOmitSyntax? vars).map (⟨·⟩)
 
--- The commands for `components`, in order, with adjacent ones coalesced.
-def CommandComponent.render (components : List CommandComponent) : Array Command :=
-  Unhygienic.run do
-    (components.splitBy canCoalesce).toArray.filterMapM renderJoined?
+-- The command for some components, any two of which can be joined. None if there are none, or if
+-- there is no syntax for one of them (e.g. to include a variable without a name).
+def CommandComponent.join? (components : List CommandComponent) : Option Command :=
+  Unhygienic.run (renderJoined? components)
 
 -- The command which does only this. None if there is no syntax for it.
 def CommandComponent.toCommand? (component : CommandComponent) : Option Command :=
-  Unhygienic.run <| renderJoined? [component]
+  join? [component]
 
 -- An explicit open declaration as the namespace to open, and what its name is renamed from, if it
 -- is: `open ns (id)` or `open ns renaming original → id`. None if no `open` makes it.

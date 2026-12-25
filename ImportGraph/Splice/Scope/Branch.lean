@@ -46,19 +46,20 @@ def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array 
         ++ scope.openDecls
     activeScopes := scope.activeScopes ∪ target.activeScopes
     vars := vars ++ skipped ++ new }
-  return (extended, extended.divergencesFrom target (start := scope))
+  return (extended, extended.divergencesFrom target)
 
 -- Whether `scope` can be extended to `target` with only such divergences as `tolerance` allows, or
 -- as remain even if every scope up to `root` is ended, as there is no use in ending any for those.
 def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : Tolerance) : Bool :=
   scope.currNamespace.isPrefixOf target.currNamespace &&
-    let unavoidable := (root.extendTo target).2
-    (scope.extendTo target).2.all fun d => tolerance.allows d || unavoidable.any (·.covers d)
+    let rootDivergences := (root.extendTo target).2
+    (scope.extendTo target).2.all fun d => tolerance.allows d || rootDivergences.any (·.covers d)
 
 
+-- The scopes to enter from `ancestor` to get to `target`, extended as by `ScopeCapsule.extendTo`.
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :
-    StackCapsule × Array Divergence := Id.run do
-  let (extended, divergences) := ancestor.extendTo target
+    StackCapsule := Id.run do
+  let (extended, _) := ancestor.extendTo target
   -- > "We can also decide if we want section modifiers first or the namespace first, for example."
   let mut headers : List ScopeHeader :=
     extended.currNamespace.replacePrefix ancestor.currNamespace .anonymous |>.components.filterMap
@@ -77,6 +78,6 @@ def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := 
     elements := { header, scope } :: elements
   -- All the rest is done in the last scope entered.
   if let last :: outer := elements then elements := { last with scope := extended } :: outer
-  return ({ elements := elements.reverse }, divergences)
+  return { elements := elements.reverse }
 
 end ImportGraph.Splice

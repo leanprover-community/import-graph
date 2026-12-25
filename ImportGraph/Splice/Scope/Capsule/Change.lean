@@ -141,16 +141,17 @@ end ScopeCapsule
 -/
 -- Whether `later` might be possible only thanks to `earlier`. (For now, we do not ask whether
 -- `earlier` might be in the way of `later`; see `Steps.approach`.)
-def StackChange.mayInfluence (earlier : StackChange) (later : ScopeChange) : Bool :=
+def StackChange.mayInfluence (earlier later : StackChange) : Bool :=
   match earlier, later with
   -- Entering a namespace creates it.
-  | .enter (.namespace _), .open _ | .enter (.namespace _), .activate _ => true
+  | .enter (.namespace _), .inScope (.open _)
+  | .enter (.namespace _), .inScope (.activate _) => true
   -- The type of a variable can depend on the names and notation available, on options such as
   -- `autoImplicit`, on universes, and on other variables, but not on which are included.
-  | .inScope (.changeVariable _ .included), .declareVariable _
-  | .inScope (.changeVariable _ .omitted), .declareVariable _ => false
-  | _, .declareVariable _ => true
-  | .inScope (.declareVariable _), .changeVariable .. => true
+  | .inScope (.changeVariable _ .included), .inScope (.declareVariable _)
+  | .inScope (.changeVariable _ .omitted), .inScope (.declareVariable _) => false
+  | _, .inScope (.declareVariable _) => true
+  | .inScope (.declareVariable _), .inScope (.changeVariable ..) => true
   | _, _ => false
 
 end ImportGraph.Splice

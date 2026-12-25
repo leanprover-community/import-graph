@@ -7,7 +7,7 @@ module
 
 public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Parser
-public import ImportGraph.Splice.Scope.Divergence
+public import ImportGraph.Splice.Scope.Capsule.Basic
 
 import ImportGraph.Splice.Scope.Capsule.Syntax
 import ImportGraph.Splice.Scope.ActiveScopes
@@ -31,49 +31,64 @@ namespace ImportGraph.Splice.Scope
 
 open ImportGraph.Splice
 
--- The scope which `stx` specifies, without what is not known here, and the divergences this causes.
+-- What is wrong in a scope specification, irrespective of the scope we are in.
+inductive SpecificationError where
+  | universeDeclaredTwice (name : Name)
+  | openUnknownNamespace (decl : OpenDecl) (ns : Name)
+  -- `declName` is what `decl` is to open, or to hide.
+  | openUnknownConstant (decl : OpenDecl) (declName : Name)
+  | activateUnknownNamespace (ns : Name)
+  | unknownOption (name : Name)
+
+-- As Lean says it.
+def SpecificationError.toMessageData : SpecificationError → MessageData
+  | .universeDeclaredTwice name => m!"a universe level named `{name}` has already been declared"
+  | .openUnknownNamespace _ ns | .activateUnknownNamespace ns => m!"Unknown namespace `{ns}`"
+  | .openUnknownConstant _ declName => m!"Unknown constant `{declName}`"
+  | .unknownOption name => m!"Unknown option `{name}`"
+
+-- The scope which `stx` specifies, without what is not known here, and what is wrong with `stx`.
 def elabScopeStx (stx : TSyntax ``scopeStx) :
-    CommandElabM (ScopeCapsule × Array Divergence) := do
+    CommandElabM (ScopeCapsule × Array SpecificationError) := do
   let some scope := ScopeCapsule.ofSyntax? stx
     | throwErrorAt stx "Malformed scope specification"
   let env ← getEnv
   -- > "But recall e.g. `namespace Foo open @Foo`"
   -- Entering a namespace creates it, and those it is in.
   let isKnown (ns : Name) := env.isNamespace ns || ns.isPrefixOf scope.currNamespace
-  let mut divergences := #[]
+  let mut errors := #[]
   let mut levelNames := []
   for u in scope.levelNames.reverse do
     if levelNames.contains u then
-      divergences := divergences.push (.missing (.declareUniverse u) .universeAlreadyDeclared)
+      errors := errors.push (.universeDeclaredTwice u)
     else levelNames := u :: levelNames
   let mut openDecls := []
   for d in scope.openDecls.reverse do
     match d with
     | .simple ns hidden =>
       unless isKnown ns do
-        divergences := divergences.push (.missing (.open d) (.unknownNamespace ns))
+        errors := errors.push (.openUnknownNamespace d ns)
         continue
       -- There is no need to hide what does not exist.
       let (hidden, unknown) := hidden.partition fun n => env.contains (ns ++ n)
       for n in unknown do
-        divergences := divergences.push (.missing (.open d) (.unknownDeclaration (ns ++ n)))
+        errors := errors.push (.openUnknownConstant d (ns ++ n))
       openDecls := .simple ns hidden :: openDecls
     | .explicit _ declName =>
       if env.contains declName then openDecls := d :: openDecls
       else
         let ns := declName.getPrefix
-        divergences := divergences.push <| .missing (.open d) <|
-          if ns.isAnonymous || isKnown ns then .unknownDeclaration declName
-          else .unknownNamespace ns
+        errors := errors.push <| if ns.isAnonymous || isKnown ns then
+          .openUnknownConstant d declName else .openUnknownNamespace d ns
   for ns in scope.extraActiveScopes do
     unless isKnown ns do
-      divergences := divergences.push (.missing (.activate ns) (.unknownNamespace ns))
+      errors := errors.push (.activateUnknownNamespace ns)
   let activeScopes := scope.activeScopes.filter isKnown
   let knownOptions ← getOptionDecls
   let mut userOpts := {}
   for (k, v) in scope.userOpts do
     if knownOptions.contains k then userOpts := userOpts.insert k v
-    else divergences := divergences.push (.missing (.setOption k v) (.unknownOption k))
-  return ({ scope with levelNames, openDecls, activeScopes, userOpts }, divergences)
+    else errors := errors.push (.unknownOption k)
+  return ({ scope with levelNames, openDecls, activeScopes, userOpts }, errors)
 
 end ImportGraph.Splice.Scope

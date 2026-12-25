@@ -8,6 +8,8 @@ module
 public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
+public meta import ImportGraph.Lean.Message
+public meta import ImportGraph.Splice.Scope.Messages
 public meta import ImportGraph.Splice.Scope.RunInScope
 public meta import ImportGraph.Widget.Collapsible
 public import ImportGraph.Splice.Scope.Capsule.Parser
@@ -92,7 +94,7 @@ elab_rules : command
       liftCoreM <| Meta.Tactic.TryThis.addSuggestion ref (origSpan? := ref) stx
         (diffGranularity := .word)
   if let some cmd := cmd then
-    let (tgt, specDivergences) ← elabScopeStx scopeStx
+    let (tgt, specErrors) ← elabScopeStx scopeStx
     let ref := mkNullNode (#[tk, scopeStx] ++ inTk.toArray)
     let format (cmd : Command) : CommandElabM String :=
       return toString (← liftCoreM <| PrettyPrinter.ppCommand cmd)
@@ -109,7 +111,7 @@ elab_rules : command
     let suggestion (texts previews : Array String) : Hint.Suggestion := {
       suggestion := .string ("\n\n".intercalate texts.toList), span? := span
       messageData? := indentD <| m!"\n".joinSep (previews.toList.map toMessageData) }
-    if specDivergences.isEmpty && tgt == (← getScopeCapsule) then
+    if specErrors.isEmpty && tgt == (← getScopeCapsule) then
       elabCommand cmd
       -- The suggestion deletes `#scope ... in` up to the start of `cmd`, so that the line break
       -- before `cmd` goes too. The word-granularity diff shows the deleted text without that
@@ -125,29 +127,29 @@ elab_rules : command
       logInfoAt ref m!"The scope specification matches the surrounding scope, so it can be \
         removed:{suggs}"
       return
-    let { result, entering, restoring } ← runInScope tgt (elabCommand cmd)
-    let entering :=
-      { entering with
-        divergences := specDivergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
+    let result ← runInScope tgt (elabCommand cmd)
     -- Restoring the surrounding scope has no syntax to point to, so its messages go on `tk`.
-    let msgs := entering.messages .default scopeStx ++ restoring.messages .exact none
-    for (msgRef?, severity, data) in msgs do
-      withRef tk <| Lean.logAt (msgRef?.getD .missing) data severity
-    let initialTexts ← entering.commands.mapM format
-    let finalTexts ← restoring.commands.mapM format
+    let ((), log) ← withRef tk <| withNewMessages do
+      logSpecificationErrors scopeStx specErrors
+      result.logEntering scopeStx .default
+      result.logRestoring
+    -- What is only informative comes last.
+    let (informative, important) := log.toArray.partition (·.severity matches .information)
+    let msgs := important ++ informative
+    let initialTexts ← result.entering.commands.mapM format
+    let finalTexts ← result.restoring.commands.mapM format
     let suggs ← liftCoreM <| Hint.mkSuggestionsMessage
       #[suggestion (initialTexts.push cmdText ++ finalTexts)
         (initialTexts.push cmdPreview ++ finalTexts)] ref
       (codeActionPrefix? := none) (forceList := false)
     let mut msg := m!"Integrate this scope into the surrounding source:{suggs}"
     unless msgs.isEmpty do
-      let body := m!"\n".joinSep <| msgs.toList.map fun (_, severity, data) =>
-        m!"{severity}: {data}"
+      let body := m!"\n".joinSep <| msgs.toList.map fun msg => m!"{msg.severity}: {msg.data}"
       let collapsed ← liftCoreM <| Widget.collapsible (initiallyOpen := msgs.size ≤ 3)
         m!"Messages produced while attempting integration ({msgs.size})" body
       msg := msg ++ m!"\n\n{collapsed}"
     logInfoAt ref msg
-    if let .error e := result then throw e
+    if let .error e := result.result then throw e
 
 end Scope
 

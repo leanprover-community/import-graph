@@ -16,12 +16,17 @@ import ImportGraph.Splice.Scope.Capsule.Syntax
 /-!
 # Divergences
 
-A `Divergence` is a way in which the scope we get is not the one we want. Every stage records its
-own: translating a scope specification, choosing what to do from an ancestor, and elaborating
-commands. They stay data until they are reported, and a `Tolerance` says which of them matter.
+A `Divergence` is a way in which one scope differs from another, targeted one. This is a plain
+comparison, which does not say how it came about. For what can go wrong on the way there, see:
 
-Whenever the scope we get is not the one we want, there should be a divergence which says so. The
-only exceptions are the order in which namespaces are opened, and how often each is.
+* `SpecificationError`: the scope specification does not make sense, whatever scope we are in.
+* `Step.effect`: a command can do more than it is for.
+* `Steps.Failure`: a command does not do what it is for, or there is none.
+* `FailedEnd`: a scope cannot be ended.
+
+All of these stay data until they are reported: see `ImportGraph.Splice.Scope.Messages`. Whenever
+the scope we get is not the one we want, there should be a `Divergence`. The only exceptions are the
+order in which namespaces are opened, and how often each is.
 -/
 
 public section
@@ -32,31 +37,11 @@ namespace ImportGraph.Splice
 
 open ImportGraph ImportGraph.Splice
 
--- Why a change is not made.
-inductive Divergence.Reason where
-  | unknownNamespace (ns : Name)
-  | unknownDeclaration (declName : Name)
-  | unknownOption (name : Name)
-  | universeAlreadyDeclared
-  -- The variable to be changed is not declared, which is a divergence of its own.
-  | notDeclared
-  -- No command does this.
-  | cannotBeWritten
-  -- `command`, which is for this change, logs an error.
-  | rejected (command : Command) (messages : Array Message)
-  -- `command`, which is for this change, does something else (too).
-  | otherEffect (command : Command) (effect : Array ScopeChange)
-  -- We did not try to make it.
-  | notTried
-
 inductive Divergence where
-  -- This change is not made.
-  | missing (change : ScopeChange) (reason : Divergence.Reason)
-  -- The scope is as if this change had been made as well, and it was so before we did anything.
-  | preexisting (change : ScopeChange)
-  -- The scope is as if this change had been made as well, which is our doing: that of `command?`,
-  -- if it is a single command which made just this change.
-  | added (change : ScopeChange) (command? : Option Command)
+  -- Only the target is as if this change had been made.
+  | missing (change : ScopeChange)
+  -- Only the scope we compare to the target is.
+  | extra (change : ScopeChange)
   | missingModifiers (modifiers : SectionModifiers)
   | extraModifiers (modifiers : SectionModifiers)
   | namespaceDiffers (reached target : Name)
@@ -66,23 +51,16 @@ inductive Divergence where
   | variableOrder (reached target : Array ScopeCapsule.Var)
   -- The name of `var` refers to `other`, which is not targeted, but was declared later.
   | variableShadowed (var other : ScopeCapsule.Var)
-  | notEntered (header : ScopeHeader) (messages : Array Message)
-  -- `command` does not end the scopes it is for. The innermost scope is still this one, or the root
-  -- scope if it is `none`.
-  | notEnded (command : Command) (innermost? : Option ScopeHeader)
 
 -- Whether `r'` and `t'` only differ as `r` and `t` do, since the same is added at the end of both.
 private def isExtensionOf {α} [BEq α] (r' t' r t : List α) : Bool :=
   r.isPrefixOf r' && t.isPrefixOf t' && r'.drop r.length == t'.drop t.length
 
--- Whether there is no need to report `inner`, for whatever reason, as `outer` is already reported
--- for the same scope or for one outside of it: what differs in a scope also does in those entered
--- from it. What was added to a scope is preexisting in these.
+-- Whether there is no need to report `inner`, as `outer` is already reported for the same scope or
+-- for one outside of it: what differs in a scope also does in those entered from it.
 def Divergence.covers (outer inner : Divergence) : Bool :=
   match outer, inner with
-  | .missing c _, .missing c' _
-  | .preexisting c, .preexisting c' | .preexisting c, .added c' _
-  | .added c _, .preexisting c' | .added c _, .added c' _ => c == c'
+  | .missing c, .missing c' | .extra c, .extra c' => c == c'
   | .missingModifiers s, .missingModifiers s' | .extraModifiers s, .extraModifiers s' => s == s'
   | .namespaceDiffers r t, .namespaceDiffers r' t' =>
     isExtensionOf r'.components t'.components r.components t.components
@@ -91,13 +69,6 @@ def Divergence.covers (outer inner : Divergence) : Bool :=
   | .variableOrder r t, .variableOrder r' t' => isExtensionOf r'.toList t'.toList r.toList t.toList
   | .variableShadowed v w, .variableShadowed v' w' => v == v' && w == w'
   | _, _ => false
-
--- A divergence, and where on the way from one scope stack to another it was found.
-structure LocatedDivergence where
-  divergence : Divergence
-  -- The scope which was being entered, or `none` if this was not while entering one. If the
-  -- divergence concerns several scopes, this is the outermost one: see `Divergence.covers`.
-  entering? : Option StackCapsule.Element := none
 
 /-! ## Tolerance -/
 
@@ -131,16 +102,20 @@ def Tolerance.default : Tolerance where
   addedOpens := true
 
 def Tolerance.allows (t : Tolerance) : Divergence → Bool
-  | .preexisting (.declareUniverse _) => t.extraUniverses
-  | .preexisting (.open _) | .preexisting (.activate _) => t.extraOpens
-  | .preexisting (.setOption ..) => t.extraOptions
-  | .preexisting (.declareVariable _) => t.extraVariables
-  | .added (.open _) _ | .added (.activate _) _ => t.addedOpens
+  | .extra (.declareUniverse _) => t.extraUniverses
+  | .extra (.open _) | .extra (.activate _) => t.extraOpens
+  | .extra (.setOption ..) => t.extraOptions
+  | .extra (.declareVariable _) => t.extraVariables
   | .extraModifiers _ => t.extraModifiers
   | .universeOrder .. => t.universeOrder
   | _ => false
 
 /-! ## Comparing scopes -/
+
+-- Whether what `change` changes is there: a variable must be declared before it can be changed.
+def ScopeCapsule.isReadyFor (scope : ScopeCapsule) : ScopeChange → Bool
+  | .changeVariable v _ => scope.vars.any (·.isLike v)
+  | _ => true
 
 -- What `reached` has beyond `target`, as changes.
 def ScopeCapsule.extraChanges (reached target : ScopeCapsule) : Array ScopeChange :=
@@ -164,11 +139,8 @@ private def ScopeCapsule.shadowedVars (reached target : Array Var) : Array (Var 
       shadowed := shadowed.push (v, other)
   return shadowed
 
--- How `reached` differs from `target`. `start` is the scope from which we set out to reach it.
--- `reason?` says why changes are not made, and `command?` which command made them, if we know.
-def ScopeCapsule.divergencesFrom (reached target start : ScopeCapsule)
-    (reason? : ScopeChange → Option Divergence.Reason := fun _ => none)
-    (command? : ScopeChange → Option Command := fun _ => none) : Array Divergence :=
+-- How `reached` differs from `target`.
+def ScopeCapsule.divergencesFrom (reached target : ScopeCapsule) : Array Divergence :=
   Id.run do
   let mut divergences := #[]
   unless reached.currNamespace == target.currNamespace do
@@ -178,15 +150,14 @@ def ScopeCapsule.divergencesFrom (reached target start : ScopeCapsule)
   if missing.isModified then divergences := divergences.push (.missingModifiers missing)
   let extra := reached.toSectionModifiers \ target.toSectionModifiers
   if extra.isModified then divergences := divergences.push (.extraModifiers extra)
-  for change in reached.changesTo target do
-    divergences := divergences.push (.missing change ((reason? change).getD .notTried))
-  let preexisting := start.extraChanges target
+  -- If a variable is not declared, that says enough.
+  for change in (reached.changesTo target).filter reached.isReadyFor do
+    divergences := divergences.push (.missing change)
   for change in reached.extraChanges target do
     -- This is due to the namespace, and so if it is not wanted, `namespaceDiffers` says so.
     if let .activate ns := change then
       if ns.isPrefixOf reached.currNamespace then continue
-    divergences := divergences.push <| if preexisting.contains change then .preexisting change
-      else .added change (command? change)
+    divergences := divergences.push (.extra change)
   let both := reached.levelNames.inter target.levelNames
   let both' := target.levelNames.inter reached.levelNames
   unless both == both' do divergences := divergences.push (.universeOrder both both')
@@ -194,6 +165,17 @@ def ScopeCapsule.divergencesFrom (reached target start : ScopeCapsule)
     divergences := divergences.push (.variableOrder reached.vars target.vars)
   return divergences ++ (shadowedVars reached.vars target.vars).map fun (v, other) =>
     .variableShadowed v other
+
+-- How each scope of `reached` differs from the same one of `target`, leaving out what already is so
+-- in a scope outside of it.
+def StackCapsule.divergencesFrom (reached target : StackCapsule) :
+    Array (StackCapsule.Element × Array Divergence) := Id.run do
+  let mut found := #[]
+  for (r, t) in reached.elements.zip target.elements do
+    let new := (r.scope.divergencesFrom t.scope).filter fun divergence =>
+      !found.any fun (_, outer) => outer.any (·.covers divergence)
+    found := found.push (t, new)
+  return found
 
 /-! ## Messages -/
 
@@ -232,89 +214,30 @@ def StackCapsule.Element.toMessageData (element : StackCapsule.Element) : Messag
   | header@(.section ..) =>
     if ns.isAnonymous then m!"`{header.toMessageData}`" else m!"`{header.toMessageData}` in `{ns}`"
 
--- What is there but should not be, if this is about that.
-def Divergence.surplus? : Divergence → Option MessageData
-  | .preexisting change => toMessageData change
+def Divergence.isExtra : Divergence → Bool
+  | .extra _ | .extraModifiers _ => true
+  | _ => false
+
+-- For what is extra, this is just that, as it is listed together.
+def Divergence.toMessageData : Divergence → MessageData
+  | .extra change => m!"{change}"
   | .extraModifiers modifiers => modifiers.toMessageData
-  | _ => none
-
--- What `command?` did beyond what it is for. These are all by the same command.
-def Divergence.addedToMessageData (command? : Option Command) (changes : List ScopeChange) :
-    MessageData :=
-  let opened := changes.filterMap fun | .open d => some d | _ => none
-  let activated := changes.filterMap fun | .activate ns => some ns | _ => none
-  let subject := match command? with
-    | some command => m!"`{command}`"
-    | none => m!"[DRAFT] Entering the scope"
-  if opened.length == changes.length then m!"{subject} also opens: {opened}"
-  else if activated.length == changes.length then m!"{subject} also activates: {activated}"
-  else m!"{subject} also does{indentD (m!"\n".joinSep (changes.map toMessageData))}"
-
--- The messages to log about a divergence.
-def Divergence.toMessages : Divergence → Array (MessageSeverity × MessageData)
-  | .missing change reason =>
-    let shown := indentD (toMessageData change)
-    match reason with
-    | .unknownNamespace ns => #[(.error, m!"Unknown namespace `{ns}`")]
-    -- As Lean says it for these.
-    | .unknownDeclaration declName => #[(.error, m!"Unknown constant `{declName}`")]
-    | .unknownOption name => #[(.error, m!"Unknown option `{name}`")]
-    | .universeAlreadyDeclared => match change with
-      | .declareUniverse u =>
-        #[(.error, m!"a universe level named `{u}` has already been declared")]
-      | _ => #[(.error, m!"[DRAFT] Declared twice:{shown}")]
-    | .notDeclared => #[]
-    | .cannotBeWritten => match change with
-      | .open _ | .activate _ => #[(.error, m!"Cannot be written as `open` syntax:{shown}")]
-      | .setOption _ value =>
-        #[(.error, m!"Value `{value}` cannot be written as `set_option` syntax:{shown}")]
-      | .declareVariable _ | .changeVariable _ .binder =>
-        #[(.error, m!"Cannot be written as `variable` syntax:{shown}")]
-      | .changeVariable _ .included =>
-        #[(.error, m!"[DRAFT] Cannot be written as `include` syntax:{shown}")]
-      | .changeVariable _ .omitted =>
-        #[(.error, m!"[DRAFT] Cannot be written as `omit` syntax:{shown}")]
-      | .declareUniverse _ =>
-        #[(.error, m!"[DRAFT] Cannot be written as `universe` syntax:{shown}")]
-    -- Lean's messages say what is wrong.
-    | .rejected _ messages => messages.map fun msg => (msg.severity, msg.data)
-    | .otherEffect command effect =>
-      let effect := if effect.isEmpty then m!" nothing" else
-        indentD (m!"\n".joinSep (effect.toList.map toMessageData))
-      #[(.error, m!"[DRAFT] Could not get{shown}\nas `{command}` does{effect}")]
-    | .notTried => match change with
-      | .changeVariable v .binder => #[(.warning, m!"[DRAFT] The variable `{v.ref}` is not as in\
-          {indentD v.toMessageData}")]
-      | _ => #[(.warning, m!"[DRAFT] The scope does not have{shown}")]
-  | .preexisting change =>
-    #[(.warning, m!"[DRAFT] The scope also has{indentD (toMessageData change)}")]
-  | .added change command? => #[(.warning, addedToMessageData command? [change])]
+  | .missing (.changeVariable v .binder) =>
+    m!"[DRAFT] The variable `{v.ref}` is not as in{indentD v.toMessageData}"
+  | .missing change => m!"[DRAFT] The scope does not have{indentD m!"{change}"}"
   | .missingModifiers modifiers =>
-    #[(.warning, m!"[DRAFT] The scope is not in a `{modifiers.toMessageData}`")]
-  | .extraModifiers modifiers =>
-    #[(.warning, m!"[DRAFT] The scope is in a `{modifiers.toMessageData}`")]
-  | .namespaceDiffers reached target =>
-    #[(.warning, m!"[DRAFT] The namespace is `{reached}`, not `{target}`")]
+    m!"[DRAFT] The scope is not in a `{modifiers.toMessageData}`"
+  | .namespaceDiffers reached target => m!"[DRAFT] The namespace is `{reached}`, not `{target}`"
   | .universeOrder reached target =>
-    let names (us : List Name) := m!" ".joinSep (us.reverse.map toMessageData)
-    #[(.information, m!"[DRAFT] The universes are in the order `{names reached}`, not \
-      `{names target}`. This matters only where they are given explicitly.")]
+    let names (us : List Name) := m!" ".joinSep (us.reverse.map (m!"{·}"))
+    m!"[DRAFT] The universes are in the order `{names reached}`, not `{names target}`. This \
+      matters only where they are given explicitly."
   | .variableOrder reached target =>
     let vars (vs : Array ScopeCapsule.Var) :=
       indentD (m!"\n".joinSep (vs.toList.map (·.toMessageData)))
-    #[(.warning, m!"[DRAFT] The variables are{vars reached}\ninstead of{vars target}")]
+    m!"[DRAFT] The variables are{vars reached}\ninstead of{vars target}"
   | .variableShadowed v other =>
-    #[(.warning, m!"[DRAFT] The name of{indentD v.toMessageData}\nrefers to another \
-      variable instead, declared later:{indentD other.toMessageData}")]
-  | .notEntered header messages =>
-    if messages.isEmpty then
-      #[(.error, m!"[DRAFT] There is no command to enter `{header.toMessageData}`")]
-    else messages.map fun msg => (msg.severity, msg.data)
-  -- Lean's own message would suggest editing the `end`, which is not in the source.
-  | .notEnded command innermost? =>
-    let innermost := match innermost? with
-      | some header => m!"the innermost scope is `{header.toMessageData}`"
-      | none => m!"there is no scope left to end"
-    #[(.warning, m!"[DRAFT] `{command}` is left out, as it is not possible: {innermost}")]
+    m!"[DRAFT] The name of{indentD v.toMessageData}\nrefers to another variable instead, declared \
+      later:{indentD other.toMessageData}"
 
 end ImportGraph.Splice

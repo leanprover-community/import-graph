@@ -100,6 +100,20 @@ def elabObservingMessages? {k} (cmd? : Option (TSyntax k))
   let (kept, msgs) ← elabObservingMessages cmd resetThreshold
   return (if kept then cmd? else none, msgs)
 
+-- Logs `msg`, which was logged before, at `ref` instead, with `note` added to it. If it already is
+-- somewhere inside of `within`, it stays there. If `ref` has no position, this uses the current
+-- ref. (Note that `logAt` would process `msg.data` a second time.)
+def relogAt (ref : Syntax) (msg : Message) (note : MessageData := m!"")
+    (within : Syntax := .missing) : CommandElabM Unit := do
+  let msg := { msg with data := msg.data ++ note }
+  let fileMap ← getFileMap
+  if within.getRange?.any (·.contains (fileMap.ofPosition msg.pos)) then logMessage msg else
+    let ref := replaceRef ref (← getRef)
+    let pos := ref.getPos?.getD 0
+    logMessage { msg with
+      pos := fileMap.toPosition pos
+      endPos := fileMap.toPosition (ref.getTailPos?.getD pos) }
+
 /-- Checks both `reported` and `unreported` messages. -/
 def Lean.MessageLog.isEmpty (log : MessageLog) : Bool :=
   log.reported.isEmpty && log.unreported.isEmpty

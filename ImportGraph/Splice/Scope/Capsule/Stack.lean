@@ -41,7 +41,7 @@ open ImportGraph.Splice
 > produced multiple scopes) into a single stack capsule element."
 
 They are 1-to-1, so that there is only one way to represent a stack. Commands are coalesced when
-they are written: see `CommandComponent.render` and `StackCapsule.toEnds`.
+they are written: see `Steps.coalesce` and `StackCapsule.toEnds`.
 -/
 -- How a scope is entered. `namespace A.B` enters two, and so does `section A.B`.
 inductive ScopeHeader where

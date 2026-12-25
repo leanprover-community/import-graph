@@ -5,8 +5,10 @@ Authors: Thomas R. Murrills
 -/
 module
 
+public meta import ImportGraph.Lean.Message
 public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
+public meta import ImportGraph.Splice.Scope.Messages
 public meta import ImportGraph.Splice.Scope.RunInScope
 public meta import Lean.Elab.Command
 
@@ -15,11 +17,11 @@ public meta import Lean.Elab.Command
 -- Elaborates the command in the scope specified (up to the default tolerance, or that named), and
 -- goes back. (`reportAll` tolerates as much as the default, but reports it.) Logs the commands
 -- entering the scope and restoring the stack, whether the stack was restored, and the messages.
-open ImportGraph.Splice Scope Lean Elab Command in
+open ImportGraph ImportGraph.Splice Scope Lean Elab Command in
 elab "#test_scope "
     name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> &"namespaceFirst" <|> &"reportAll")?
     stx:scopeStx " in " cmd:command : command => do
-  let (target, divergences) ← elabScopeStx ⟨stx.raw⟩
+  let (target, errors) ← elabScopeStx ⟨stx.raw⟩
   let start ← captureStack
   let name? := name?.map (·.raw[0].getAtomVal)
   let tolerance : Tolerance := match name? with
@@ -27,28 +29,26 @@ elab "#test_scope "
     | some "noVariables" => { Tolerance.default with extraVariables := false }
     | some "universeOrder" => { Tolerance.default with universeOrder := false }
     | _ => .default
-  let { entering, restoring, .. } ← runInScope target (elabCommand cmd) tolerance
+  let result ← runInScope target (elabCommand cmd) tolerance
     (modifiersFirst := name? != some "namespaceFirst")
-  let entering := { entering with
-    divergences := divergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
   let commands (switch : ScopeSwitch) :=
     m!"[{m!", ".joinSep (switch.commands.toList.map (m!"{·}"))}]"
-  let reported := if name? == some "reportAll" then .exact else tolerance
-  let msgs := entering.messages reported (some ⟨stx.raw⟩) ++ restoring.messages .exact none
-  let msgs := msgs.map fun (_, severity, data) => m!"\n{severity}: {data}"
-  logInfo m!"entering: {commands entering}\nrestoring: {commands restoring}\n\
+  let ((), log) ← withNewMessages (keep := .nothing) do
+    logSpecificationErrors ⟨stx.raw⟩ errors
+    result.logEntering ⟨stx.raw⟩ (if name? == some "reportAll" then .exact else tolerance)
+    result.logRestoring
+  let msgs := log.toArray.map fun msg => m!"\n{msg.severity}: {msg.data}"
+  logInfo m!"entering: {commands result.entering}\nrestoring: {commands result.restoring}\n\
     restored: {(← captureStack) == start}\
     {if msgs.isEmpty then m!"" else m!"\nmessages:{MessageData.joinSep msgs.toList ""}"}"
 
 -- Logs only the messages, each where it is placed in the specification.
-open ImportGraph.Splice Scope Lean Elab Command in
+open ImportGraph ImportGraph.Splice Scope Lean Elab Command in
 elab "#test_scope_messages " stx:scopeStx : command => do
-  let (target, divergences) ← elabScopeStx ⟨stx.raw⟩
-  let { entering, .. } ← runInScope target (pure ())
-  let entering := { entering with
-    divergences := divergences.map (LocatedDivergence.mk · none) ++ entering.divergences }
-  for (ref?, severity, data) in entering.messages .default (some ⟨stx.raw⟩) do
-    logAt (ref?.getD .missing) data severity
+  let (target, errors) ← elabScopeStx ⟨stx.raw⟩
+  let result ← runInScope target (pure ())
+  logSpecificationErrors ⟨stx.raw⟩ errors
+  result.logEntering ⟨stx.raw⟩ .default
 
 /-! ## Entering a scope and getting back -/
 
@@ -374,7 +374,7 @@ info: entering: [section, open Lean Nat]
 restoring: [end]
 restored: true
 messages:
-information: `open Nat` also opens: [Lean.Nat]
+information: `open Lean Nat` also opens: [Lean.Nat]
 -/
 #guard_msgs in
 #test_scope open @Lean @Nat in #check 1
@@ -389,9 +389,9 @@ info: entering: [section, open Lean Nat]
 restoring: [end]
 restored: true
 messages:
+warning: `open Lean Nat` also opens: [Lean.Nat]
 warning: The scope entered also has the following, which the scope specification lacks, and which cannot be removed by ending scopes:
   open Std
-warning: `open Nat` also opens: [Lean.Nat]
 -/
 #guard_msgs in
 #test_scope reportAll open @Lean @Nat in #check 1
@@ -423,7 +423,7 @@ info: entering: [section, open Lean, open scoped Elab.Tactic Std]
 restoring: [end]
 restored: true
 messages:
-information: `open scoped Std` also activates: [Lean.Std]
+information: `open scoped Elab.Tactic Std` also activates: [Lean.Std]
 -/
 #guard_msgs in
 #test_scope open @Lean open scoped @Lean.Elab.Tactic @Std in #check 1
@@ -766,7 +766,7 @@ end WithName
 @ +2:13...14
 error: a universe level named `u` has already been declared
 ---
-@ +3:12...25
+@ +3:13...25
 error: Unknown namespace `DoesNotExist`
 ---
 @ +4:15...22
@@ -775,13 +775,13 @@ error: Unknown namespace `NorThis`
 @ +5:14...27
 error: Unknown option `not.an.option`
 ---
-@ +6:24...25
+@ +6:30...44
 error: Unknown identifier `Does.Not.Exist`
 ---
-@ +6:26...27
+@ +6:30...44
 error: Unknown identifier `Does.Not.Exist`
 ---
-@ +6:46...56
+@ +6:47...55
 error: Unknown identifier `Nor.This`
 -/
 #guard_msgs (positions := true) in
@@ -791,6 +791,26 @@ error: Unknown identifier `Nor.This`
   open scoped @NorThis
   set_options not.an.option true
   variable (a b : Nat) (x y : Does.Not.Exist) [Nor.This]
+
+-- What a command also does is reported on the identifier responsible, though the message quotes the
+-- whole command. So is what is wrong within a single `open`.
+/--
+@ +2:36...40
+error: Unknown constant `List.nope`
+---
+@ +2:50...58
+error: Unknown constant `Nat.nope`
+---
+@ +2:14...17
+info: `open Lean Nat` also opens: [Lean.Nat]
+---
+@ +3:33...36
+info: `open scoped Elab.Tactic Std` also activates: [Lean.Std]
+-/
+#guard_msgs (positions := true) in
+#test_scope_messages
+  open @Lean @Nat (@List hiding map nope) (foo → @Nat.nope)
+  open scoped @Lean.Elab.Tactic @Std
 
 -- What comes before what it depends on is tried again after that, and the order is reported.
 section
