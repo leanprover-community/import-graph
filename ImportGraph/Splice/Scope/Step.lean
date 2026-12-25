@@ -111,6 +111,10 @@ private def tryChange (steps : Steps) (reached target : ScopeCapsule) (mayOpenMo
 -- > "we have a procedure for, given a diff, stepping closer to the diff by trying some command"
 -- Makes the changes from the current scope to `target`, as far as possible. This terminates, since
 -- each time, either there is less left to do, or one thing less is worth trying.
+--
+-- This could be better: a change which failed is tried again after later steps, but not before
+-- earlier ones, though one of them might be in its way. That would take going back to an earlier
+-- state and redoing the steps since, which is not worth it until we know of a case that needs it.
 private partial def approach (steps : Steps) (target : ScopeCapsule) (mayOpenMore : Bool) :
     CommandElabM Steps := do
   let reached ← getScopeCapsule

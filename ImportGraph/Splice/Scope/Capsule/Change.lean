@@ -139,7 +139,8 @@ end ScopeCapsule
 > sometimes whether something might influence something else can be determined from not only the
 > nature of the command (e.g. `open`) but the diff it caused to the scope capsule."
 -/
--- Whether `later` might be possible only thanks to `earlier`.
+-- Whether `later` might be possible only thanks to `earlier`. (For now, we do not ask whether
+-- `earlier` might be in the way of `later`; see `Steps.approach`.)
 def StackChange.mayInfluence (earlier : StackChange) (later : ScopeChange) : Bool :=
   match earlier, later with
   -- Entering a namespace creates it.
