@@ -40,18 +40,19 @@ namespace ImportGraph.Splice.Scope
 open ImportGraph.Splice
 
 -- Going from one scope to another: ending some scopes, and then entering others.
-structure Transition where
+structure ScopeSwitch where
   ends : Array Command
   steps : Steps
   divergences : Array Divergence
 
-def Transition.commands (t : Transition) : Array Command := t.ends ++ t.steps.commands
+def ScopeSwitch.commands (switch : ScopeSwitch) : Array Command :=
+  switch.ends ++ switch.steps.commands
 
 structure InScopeResult (α : Type) where
   -- What came of what was run in the scope, or the exception it threw.
   result : Except Exception α
-  entering : Transition
-  restoring : Transition
+  entering : ScopeSwitch
+  restoring : ScopeSwitch
 
 /-
 > "I think it actually might make sense to *not* magically jump scopes."
@@ -117,22 +118,22 @@ private def locateChange? (spec : TSyntax ``scopeStx) (change : ScopeChange) :
     | .declareVariable v | .changeVariable v _ => (v.id?.map (·.2.raw)).getD v.srcDecl
   | _ => none
 
--- What to log about a transition: the divergences, but for those which `tolerance` allows (unless
+-- What to log about a switch: the divergences, but for those which `tolerance` allows (unless
 -- they are only informative), and what the commands logged. If the scope to go to is that of
 -- `spec?` (and not the stack there was at first), each message comes with the part of `spec?` it
 -- concerns, or else all of it.
-def Transition.messages (t : Transition) (tolerance : Tolerance)
+def ScopeSwitch.messages (switch : ScopeSwitch) (tolerance : Tolerance)
     (spec? : Option (TSyntax ``scopeStx)) :
     Array (Option Syntax × MessageSeverity × MessageData) := Id.run do
   let whole? := spec?.map (·.raw)
   let locate? (change : ScopeChange) := (do locateChange? (← spec?) change) <|> whole?
   let mut messages := #[]
-  for step in t.steps.toList do
+  for step in switch.steps.toList do
     let ref? := (step.effect.findSome? fun
       | .inScope change => some (locate? change)
       | .enter .. => none).getD whole?
     for msg in step.messages do messages := messages.push (ref?, msg.severity, msg.data)
-  for d in t.divergences do
+  for d in switch.divergences do
     let ref? := match d with
       | .missing change _ => locate? change
       | _ => whole?

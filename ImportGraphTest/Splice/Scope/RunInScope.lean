@@ -29,7 +29,8 @@ elab "#test_scope " name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> 
   let { entering, restoring, .. } ← runInScope target (elabCommand cmd) tolerance
     (modifiersFirst := name? != some "namespaceFirst")
   let entering := { entering with divergences := divergences ++ entering.divergences }
-  let commands (t : Transition) := m!"[{m!", ".joinSep (t.commands.toList.map (m!"{·}"))}]"
+  let commands (switch : ScopeSwitch) :=
+    m!"[{m!", ".joinSep (switch.commands.toList.map (m!"{·}"))}]"
   let msgs := entering.messages tolerance (some ⟨stx.raw⟩) ++ restoring.messages .exact none
   let msgs := msgs.map fun (_, severity, data) => m!"\n{severity}: {data}"
   logInfo m!"entering: {commands entering}\nrestoring: {commands restoring}\n\
