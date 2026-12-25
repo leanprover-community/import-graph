@@ -114,6 +114,19 @@ def toVariableSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
   let binders := binders.map (·.unsetTrailing)
   `(Parser.Command.variable| variable $binders*)
 
+-- A `variable` command which changes the binders of variables in scope to those of `vars`, as
+-- `variable {x y}` does. None if there are no `vars`, or one has no name.
+def toBinderChangeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
+    m (Option (TSyntax ``Parser.Command.variable)) := do
+  let some untyped := vars.mapM fun v => do
+      let (_, id) ← v.id?
+      -- `v.srcDecl` has the type, so it must not be used (as it is if `numVars` is `1`).
+      let v := { v with type? := none, annotation? := none, numVars := 0 }
+      -- `[inst]` is written like an instance of the type `inst`.
+      return if v.binderInfo.isInstImplicit then { v with id? := none, type? := some ⟨id⟩ } else v
+    | return none
+  toVariableSyntax? untyped
+
 /-- Reifies the `include`d variables among `vars` into `include ...` syntax if there are any. -/
 def toIncludeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``reifiedIncludeStx)) := do

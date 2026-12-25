@@ -49,6 +49,27 @@ ignoring the binder they came from (which may contain other variables) and inclu
 instance : BEq ScopeCapsule.Var where
   beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
 
+-- The name by which commands can refer to the variable, if it has one.
+def Var.name? (v : Var) : Option Name := do
+  let `($id:ident) := (← v.id?).2 | none
+  return id.getId
+
+-- Whether these are the same variable but for what commands can still change about it once it is
+-- declared (see `VarChange`).
+def Var.isLike (v₁ v₂ : Var) : Bool := v₁.intrinsicEq v₂ (checkBinderInfo := false)
+
+-- `v` as `variable` declares it: neither included nor omitted.
+def Var.withoutStatus (v : Var) : Var := { v with isIncluded := false, isOmitted := false }
+
+-- What a command can change about a variable which is already declared.
+inductive VarChange where
+  -- The kind of its binder, by e.g. `variable {x}`.
+  | binder
+  -- That it is included, by `include x`, or omitted, by `omit x`. No command makes it neither
+  -- again.
+  | included | omitted
+deriving BEq, Inhabited, Repr
+
 @[inline] def Var.binderEq (v₁ v₂ : Var) :=
   v₁.intrinsicEq v₂ (checkId := false)
 

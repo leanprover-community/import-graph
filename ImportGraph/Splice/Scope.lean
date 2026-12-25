@@ -7,7 +7,9 @@ module
 
 public meta import ImportGraph.Splice.Scope.Modify
 public meta import ImportGraph.Splice.Scope.Capsule.Command
-public meta import ImportGraph.Splice.Scope.Capsule.Unreify
+public meta import ImportGraph.Splice.Scope.Capsule.Elab
+public meta import ImportGraph.Splice.Scope.Capsule.Syntax
+public meta import ImportGraph.Splice.Scope.In
 public meta import ImportGraph.Widget.Collapsible
 public import ImportGraph.Splice.Scope.Capsule.Parser
 public meta import Lean.Meta.Tactic.TryThis
@@ -95,7 +97,7 @@ elab_rules : command
       liftCoreM <| Meta.Tactic.TryThis.addSuggestion ref (origSpan? := ref) stx
         (diffGranularity := .word)
   if let some cmd := cmd then
-    let some tgt := ScopeCapsule.ofSyntax? scopeStx | throwUnsupportedSyntax
+    let (tgt, specDivergences) ← elabScopeStx scopeStx
     let ref := mkNullNode (#[tk, scopeStx] ++ inTk.toArray)
     -- The command as written, so that its whitespace and comments are kept.
     let cmdText ← match cmd.raw.getSubstring? (withLeading := false) (withTrailing := false) with
@@ -110,7 +112,7 @@ elab_rules : command
     let suggestion (texts previews : Array String) : Hint.Suggestion := {
       suggestion := .string ("\n\n".intercalate texts.toList), span? := span
       messageData? := indentD <| m!"\n".joinSep (previews.toList.map toMessageData) }
-    if (← tgt.toSyntax).raw.structEq (← reifyScope) then
+    if specDivergences.isEmpty && tgt == (← getScopeCapsule) then
       elabCommand cmd
       -- The suggestion deletes `#scope ... in` up to the start of `cmd`, so that the line break
       -- before `cmd` goes too. The word-granularity diff shows the deleted text without that
@@ -126,18 +128,20 @@ elab_rules : command
       logInfoAt ref m!"The scope specification matches the surrounding scope, so it can be \
         removed:{suggs}"
       return
-    let roundTrip ← withUnreifyingScope' tgt (elabCommand cmd)
+    let { result, entering, restoring } ← runInScope tgt (elabCommand cmd)
+    let entering :=
+      { entering with divergences := specDivergences ++ entering.divergences }
     -- Restoring the surrounding scope has no syntax to point to, so its messages go on `tk`.
-    let msgs := roundTrip.entering.messages scopeStx ++ (← roundTrip.restoringMessages)
-    for (msgRef, severity, data) in msgs do
-      withRef tk <| Lean.logAt msgRef data severity
+    let msgs := entering.messages .default scopeStx ++ restoring.messages .exact none
+    for (msgRef?, severity, data) in msgs do
+      withRef tk <| Lean.logAt (msgRef?.getD .missing) data severity
     let mut initialTexts := #[]
-    for unreifyCmd in roundTrip.enteringCommands do
+    for command in entering.commands do
       initialTexts :=
-        initialTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
+        initialTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand command))
     let mut finalTexts := #[]
-    for unreifyCmd in roundTrip.restoringCommands do
-      finalTexts := finalTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand unreifyCmd))
+    for command in restoring.commands do
+      finalTexts := finalTexts.push (toString (← liftCoreM <| PrettyPrinter.ppCommand command))
     let suggs ← liftCoreM <| Hint.mkSuggestionsMessage
       #[suggestion (initialTexts.push cmdText ++ finalTexts)
         (initialTexts.push cmdPreview ++ finalTexts)] ref
@@ -150,6 +154,7 @@ elab_rules : command
         m!"Messages produced while attempting integration ({msgs.size})" body
       msg := msg ++ m!"\n\n{collapsed}"
     logInfoAt ref msg
+    if let .error e := result then throw e
 
 /--
 `#scope!` resets the current scope to the scope specification given afterwards. This includes

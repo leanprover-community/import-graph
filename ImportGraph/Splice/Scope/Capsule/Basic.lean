@@ -45,6 +45,15 @@ structure ScopeCapsule extends ScopeCapsule.Section where
   -- TODO: we may need a separate include/omit store, or another flag in `Var`, to account for
   -- newly-included vars.
 
+-- Two capsules are equal if they record the same scope. Universes and variables count in order, as
+-- Lean uses it for universe parameters and arguments.
+instance : BEq ScopeCapsule where
+  beq s t :=
+    s.toSection == t.toSection && s.levelNames == t.levelNames
+      && s.currNamespace == t.currNamespace && s.openDecls == t.openDecls
+      && Std.TreeSet.beq s.activeScopes t.activeScopes && s.userOpts == t.userOpts
+      && s.vars == t.vars
+
 -- TODO: move to Diff.
 
 /-- The longest common prefix of two names. -/
@@ -136,8 +145,7 @@ instance : Inter ScopeCapsule := ⟨(·.inter)⟩
 -- What `s₁` adds to `s₂`, when `s₁` extends `s₂` as a scope extends the scope it was entered from:
 -- the namespace suffix and section modifiers it entered with, the universes and open declarations
 -- it added at the front, the scopes it activated, the options it set or changed, and the variables
--- it added at the end or whose `include`/`omit` status it changed. Then
--- `s₂.extend (s₁ \ s₂) = s₁` (see `ScopeCapsule.extend`).
+-- it added at the end or whose `include`/`omit` status it changed.
 def ScopeCapsule.sdiff (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
   toSection := s₁.toSection \ s₂.toSection
   levelNames := s₁.levelNames.sdiffBySuffix s₂.levelNames
@@ -154,17 +162,3 @@ def ScopeCapsule.sdiff (s₁ s₂ : ScopeCapsule) : ScopeCapsule where
     return vars ++ s₁.vars.extract s₂.vars.size
 
 instance : SDiff ScopeCapsule := ⟨(·.sdiff)⟩
-
--- `s` extended by `d`, a difference as given by `ScopeCapsule.sdiff`.
--- TODO: a new variable which is intrinsically equal to an earlier one (see `Var.intrinsicEq`) is
--- taken to change that variable's `include`/`omit` status instead.
-def ScopeCapsule.extend (s d : ScopeCapsule) : ScopeCapsule where
-  toSection := s.toSection ∪ d.toSection
-  levelNames := d.levelNames ++ s.levelNames
-  currNamespace := s.currNamespace ++ d.currNamespace
-  openDecls := d.openDecls ++ s.openDecls
-  activeScopes := s.activeScopes ∪ d.activeScopes
-  userOpts := Options.mergeBy (fun _ _ new => new) s.userOpts d.userOpts
-  vars :=
-    s.vars.map (fun v => (d.vars.find? (·.intrinsicEq v)).getD v)
-      ++ d.vars.filter fun v => !s.vars.any (·.intrinsicEq v)
