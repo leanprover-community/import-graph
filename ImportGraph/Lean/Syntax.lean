@@ -91,9 +91,14 @@ If `canonicalOnly := false` (the default), also returns `none` on non-canonical 
     Option String.Pos.Raw :=
   stx.getHeadInfo.getLeadingPos? canonicalOnly
 
--- Whether the source of `stx`, without the whitespace around it, contains `pos`.
-def Syntax.containsPos (stx : Syntax) (pos : String.Pos.Raw) : Bool :=
-  stx.getRange?.any (·.contains pos)
+/-- Whether the range of `stx` (without whitespace) contains `pos`. -/
+@[inline] def Syntax.containsPos (stx : Syntax) (pos : String.Pos.Raw) (canonicalOnly := false)
+    : Bool := stx.getRange? (canonicalOnly := canonicalOnly) |>.any (·.contains pos)
+
+/-- Whether the range of `stx` (with whitespace) contains `pos`. -/
+@[inline] def Syntax.containsPosWithTrailing (stx : Syntax) (pos : String.Pos.Raw)
+    (canonicalOnly := false) : Bool :=
+  stx.getRangeWithTrailing? (canonicalOnly := canonicalOnly) |>.any (·.contains pos)
 
 section option
 
