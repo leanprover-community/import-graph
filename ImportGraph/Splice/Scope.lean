@@ -9,6 +9,7 @@ public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
 public meta import ImportGraph.Lean.Message
+public meta import ImportGraph.Lean.String
 public meta import ImportGraph.Splice.Scope.Messages
 public meta import ImportGraph.Splice.Scope.RunInScope
 public meta import ImportGraph.Widget.Collapsible
@@ -102,10 +103,8 @@ elab_rules : command
     let cmdText ← match cmd.raw.getSubstring? (withLeading := false) (withTrailing := false) with
       | some text => pure text.toString
       | none => format cmd
-    -- In the message, the command is abbreviated to (at most) the first 20 characters of its first
-    -- line, and commands are separated by one newline.
-    let cmdStart := ((cmdText.takeWhile (· != '\n')).take 20).copy
-    let cmdPreview := if cmdStart == cmdText then cmdText else cmdStart ++ "..."
+    -- In the message, the command is abbreviated, and commands are separated by one newline.
+    let cmdPreview := cmdText.toSlice.preview
     -- The suggestion replaces the whole `#scope ... in cmd`.
     let span ← getRef
     let suggestion (texts previews : Array String) : Hint.Suggestion := {

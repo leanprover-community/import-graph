@@ -47,7 +47,8 @@ info: Integrate this scope into the surrounding source:
     namespace Bar
     open Lean.Elab
     set_option pp.all true
-    def notMatching :=...
+    def notMatching :=
+    [2 more lines...]
     end Bar
     namespace Foo
     open Lean
@@ -105,7 +106,7 @@ info: Integrate this scope into the surrounding source:
   [apply] ⏎
     section
     variable (n : Nat)
-    theorem usesVariable...
+    theorem usesVaria...
     end
 -/
 #guard_msgs in
@@ -144,7 +145,7 @@ info: Integrate this scope into the surrounding source:
   [apply] ⏎
     section
     variable (n : Nat)
-    theorem withExtra : ...
+    theorem withExtra...
     end
 
 ▼ Messages produced while attempting integration (1)
