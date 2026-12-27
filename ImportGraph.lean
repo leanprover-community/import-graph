@@ -16,6 +16,7 @@ public import ImportGraph.Lean.Json
 public import ImportGraph.Lean.Message
 public import ImportGraph.Lean.Name
 public import ImportGraph.Lean.Scope
+public import ImportGraph.Lean.String
 public import ImportGraph.Lean.Syntax
 public import ImportGraph.Lean.WithImportModules
 public import ImportGraph.Shake.Algebra
