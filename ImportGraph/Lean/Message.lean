@@ -100,13 +100,15 @@ def elabObservingMessages? {k} (cmd? : Option (TSyntax k))
   let (kept, msgs) ← elabObservingMessages cmd resetThreshold
   return (if kept then cmd? else none, msgs)
 
--- Adds `note` to the end of `msg` (see `MessageData.note`).
+/-- Adds `note` to the end of `msg` (see `MessageData.note`). -/
 def Lean.Message.note (msg : Message) (note : MessageData) : Message :=
   { msg with data := msg.data ++ .note note }
 
-/-- Logs `msg`, which was logged before, at `ref` instead. If `ref` has no position, this uses the
-current ref. (Note that `logAt` would process `msg.data` a second time.) -/
-def relogAt (ref : Syntax) (msg : Message) : CommandElabM Unit := do
+/-- Re-logs an already-logged `msg : Message` at `ref` instead. If `ref` has no position, this uses
+the current ref. (Note that `logAt` would process `msg.data` a second time.)
+
+This is useful when `Message`s have beeen captured from some action; see `withNewMessages`. -/
+def Lean.Message.relogAt (ref : Syntax) (msg : Message) : CommandElabM Unit := do
   let fileMap ← getFileMap
   let ref := replaceRef ref (← getRef)
   let pos := ref.getPos?.getD 0
