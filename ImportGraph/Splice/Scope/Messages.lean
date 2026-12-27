@@ -141,7 +141,7 @@ private def logFailure (ref : Syntax) (failure : Steps.Failure) (spec : Syntax :
     for msg in messages do
       -- Lean does not say which command this is about.
       let msg := source?.elim msg fun source => msg.note m!"{source}, for{indentD command}"
-      if spec.containsPos (fileMap.ofPosition msg.pos) then logMessage msg else relogAt ref msg
+      if spec.containsPos (fileMap.ofPosition msg.pos) then logMessage msg else msg.relogAt ref
   | .otherEffect command effect =>
     let effect := if effect.isEmpty then m!" nothing" else
       indentD (m!"\n".joinSep (effect.toList.map toMessageData))
@@ -170,7 +170,7 @@ def InScopeResult.logEntering {α} (result : InScopeResult α) (spec : TSyntax `
       for msg in step.messages do
         -- As in `logFailure`.
         if spec.raw.containsPos (fileMap.ofPosition msg.pos) then logMessage msg else
-          relogAt ref msg
+          msg.relogAt ref
       -- This quotes the whole command, as that is what there is to see, but on what is responsible.
       let extra := step.extra result.divergences
       unless extra.isEmpty do
@@ -208,7 +208,7 @@ def InScopeResult.logRestoring {α} (result : InScopeResult α) : CommandElabM U
   for (command, joined) in steps.coalesce do
     let source := m!"[DRAFT] This is from restoring the scope, for{indentD command}"
     for step in joined do
-      for msg in step.messages do relogAt ref (msg.note source)
+      for msg in step.messages do (msg.note source).relogAt ref
     let extra := joined.flatMap (·.extra all)
     unless extra.isEmpty do
       logWarning m!"{alsoToMessageData command extra}{MessageData.note source}"
