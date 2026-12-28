@@ -5,28 +5,23 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import Lean.Elab.Command
-public import ImportGraph.Splice.Scope.Capsule.Parser
 public import ImportGraph.Splice.Scope.Capsule.Basic
 
 import ImportGraph.Splice.Scope.Capsule.Syntax
-import ImportGraph.Splice.Scope.ActiveScopes
 
 /-!
 # Translating scope specifications
 
-`ScopeCapsule.ofSyntax?` only reads the syntax. `elabScopeStx` also checks what can be checked
+`ScopeCapsule.ofSyntax?` only reads the syntax. `readScopeStx` also checks what can be checked
 without being in the scope. Variables cannot, as they are elaborated in the scope, and nor can the
 values of options, which Lean checks when setting them.
 -/
 
 public section
 
-open Lean Elab Command
+open Lean
 
-namespace ImportGraph.Splice.Scope
-
-open ImportGraph.Splice
+namespace ImportGraph.Splice
 
 /--
 An error in interpreting a `scopeStx` specification (relative to the current environment for
@@ -87,13 +82,4 @@ def ScopeCapsule.validate (env : Environment) (knownOptions : OptionDecls) (scop
     else errors := errors.push (.unknownOption k)
   return ({ scope with levelNames, openDecls, activeScopes, userOpts }, errors)
 
-/-- Reads a scope capsule from scope specification syntax. The resulting scope capsule is
-validated, and so may not contain everything the specification demanded if it encountered errors
-(which are collected in the returned arra). -/
-def readScopeStx (stx : TSyntax ``scopeStx)
-    : CommandElabM (ScopeCapsule × Array SpecificationError) := do
-  let some capsule := ScopeCapsule.ofSyntax? stx
-    | throwErrorAt stx "Malformed scope specification"
-  return capsule.validate (← getEnv) (← getOptionDecls)
-
-end ImportGraph.Splice.Scope
+end ImportGraph.Splice
