@@ -59,6 +59,7 @@ any. -/
 @[inline, expose] def iterMissedTargets (alignment : VarAlignment source target) :=
   alignment.iterTargetVars.filterMap fun (w, v?) => if v?.isNone then some w else none
 
+/-- Iterates over the variables of `source` which do **not** correspond to any in `target`. -/
 @[inline, expose] def iterUnassignedSources (alignment : VarAlignment source target) :=
   alignment.iterSourceVars.filterMap fun (w, v?) => if v?.isNone then some w else none
 
@@ -101,17 +102,19 @@ def alignVars (source target : Array Var) : VarAlignment source target := Id.run
 
 end ScopeCapsule
 
--- One thing which a command can do to the scope it is in.
+/-- An atomic change that can be made to the scope. Note that this might be "smaller" than what a
+single command can do. -/
 inductive ScopeChange where
   | declareUniverse (name : Name)
-  -- This also activates the scopes which `open` does.
+  /-- This also activates the scopes which `open` does. -/
   | open (decl : OpenDecl)
-  -- As by `open scoped`.
+  /-- E.g. as due to `open scoped`. -/
   | activate (scope : Name)
   | setOption (name : Name) (value : DataValue)
-  -- `var` is neither included nor omitted, which takes another change.
+  /-- Note: `var` is neither included nor omitted. -/
   | declareVariable (var : ScopeCapsule.Var)
-  -- `var` is the variable before the change, but does not say whether it is included or omitted.
+  /-- Update the inclusion/omission status of a variable, or its binder plicity. (`var` is recorded
+  with no inclusion/omission status.)-/
   | changeVariable (var : ScopeCapsule.Var) (change : ScopeCapsule.VarChange)
 deriving BEq, Inhabited
 
@@ -124,55 +127,48 @@ deriving BEq, Inhabited
 
 namespace ScopeCapsule
 
--- The changes from `v` to `w`, which is like it.
-private def Var.changesTo (v w : Var) : Array ScopeChange :=
-  let changes : Array VarChange :=
-    (if v.binderInfo == w.binderInfo then #[] else #[.binderUpdate w.binderInfo])
-      ++ (if w.isIncluded && !v.isIncluded then #[.include] else #[])
-      ++ (if w.isOmitted && !v.isOmitted then #[.omit] else #[])
-  changes.map (.changeVariable v.withoutIncludeOmit)
+/-- The changes to variables from `source` to `target`, in an order in which commands can make them.
+Commands refer to variables by name. So a variable is changed before it is shadowed, but
+otherwise all are declared first, so that they can be included together.
 
--- The changes to variables from `reached` to `target`, in an order in which commands can make them.
--- Commands refer to variables by name. So a variable is changed before it is shadowed, but
--- otherwise all are declared first, so that they can be included together.
-private def varChanges (reached target : Array Var) : Array ScopeChange := Id.run do
-  let alignment := alignVars reached target
+Variables which are only in `source` are ignored, as no command removes them. -/
+def VarAlignment.toScopeChanges {source target : Array Var}
+    (alignment : VarAlignment source target) : Array ScopeChange := Id.run do
+  let toScopeChange : Var × VarChange → ScopeChange
+    | (v, change) => .changeVariable v.withoutIncludeOmit change
   let mut changes := #[]
-  let mut later := #[]
-  for (v, w?) in alignment.iterSourceVars do
-    let some w := w? | continue
-    let (binders, statuses) :=
-      v.changesTo w |>.partition (· matches .changeVariable _ (.binderUpdate _))
-    changes := changes ++ binders
-    later := later ++ statuses
+  -- What is still to be included or omitted.
+  let mut later : Array (Var × VarChange) := #[]
+  for (v, w) in alignment.iterAligned do
+    let (binders, statuses) := v.changesTo w |>.partition (· matches .binderUpdate _)
+    changes := changes ++ binders.map fun change => toScopeChange (v, change)
+    later := later ++ statuses.map (v, ·)
   for v in alignment.iterMissedTargets do
-    let (shadowed, rest) := later.partition fun
-      | .changeVariable w _ => w.hasSameId v
-      | _ => false
-    changes := changes ++ shadowed |>.push (.declareVariable v.withoutIncludeOmit)
-    later := rest ++ v.withoutIncludeOmit.changesTo v
-  return changes ++ later
+    let (shadowed, rest) := later.partition (·.1.hasSameId v)
+    changes := changes ++ shadowed.map toScopeChange |>.push (.declareVariable v.withoutIncludeOmit)
+    later := rest ++ (v.withoutIncludeOmit.changesTo v).map (v, ·)
+  return changes ++ later.map toScopeChange
 
--- The changes from `reached` to `target` which commands can make in a scope, in the order in which
+-- The changes from `source` to `target` which commands can make in a scope, in the order in which
 -- to make them: a variable can depend on all the rest, and Lean elaborates variables again at each
--- later command. What only `reached` has is ignored, as no command removes it, and so are the
+-- later command. What only `source` has is ignored, as no command removes it, and so are the
 -- namespace and section modifiers, which only entering a scope changes.
-def changesTo (reached target : ScopeCapsule) : Array ScopeChange := Id.run do
+def changesTo (source target : ScopeCapsule) : Array ScopeChange := Id.run do
   let mut changes := #[]
   -- The oldest first, for these and the open declarations.
   for u in target.levelNames.reverse do
-    unless reached.levelNames.contains u do changes := changes.push (.declareUniverse u)
+    unless source.levelNames.contains u do changes := changes.push (.declareUniverse u)
   let mut opened : NameSet := {}
   for d in target.openDecls.reverse.eraseDups do
-    if reached.openDecls.contains d then continue
+    if source.openDecls.contains d then continue
     changes := changes.push (.open d)
     if let .simple ns _ := d then opened := opened.insert ns
   for n in target.activeScopes do
-    unless reached.activeScopes.contains n || opened.contains n do
+    unless source.activeScopes.contains n || opened.contains n do
       changes := changes.push (.activate n)
   for (k, v) in target.userOpts do
-    unless reached.userOpts.find? k == some v do changes := changes.push (.setOption k v)
-  return changes ++ varChanges reached.vars target.vars
+    unless source.userOpts.find? k == some v do changes := changes.push (.setOption k v)
+  return changes ++ (alignVars source.vars target.vars).toScopeChanges
 
 end ScopeCapsule
 

@@ -99,3 +99,15 @@ def Var.update (v : Var) (change : VarChange) : Var :=
   | .binderUpdate bi => { v with binderInfo := bi }
   | .include => { v with isIncluded := true, isOmitted := false }
   | .omit => { v with isIncluded := false, isOmitted := true }
+
+/-- The changes from `v` to `w`, assuming that `v.updateEq w`. (No change makes a variable neither
+included nor omitted again, so if only that differs, there are none.) -/
+def Var.changesTo (v w : Var) : Array VarChange := Id.run do
+  let mut changes := #[]
+  unless v.binderInfo == w.binderInfo do
+    changes := changes.push <| .binderUpdate w.binderInfo
+  if w.isIncluded && !v.isIncluded then
+    changes := changes.push .include
+  if w.isOmitted && !v.isOmitted then
+    changes := changes.push .omit
+  return changes
