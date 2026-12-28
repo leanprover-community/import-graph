@@ -33,6 +33,11 @@ def Lean.Environment.activeScopes (env : Environment) : NameSet :=
   | s :: _ => s.activeScopes
   | _ => {}
 
+/-- The currently active scopes in scoped environment extensions. See
+`Lean.Environment.activeScopes`. -/
+@[inline] def getActiveScopes {m} [Monad m] [MonadEnv m] : m NameSet :=
+  return (← getEnv).activeScopes
+
 -- The active scopes of each scope in the scope stack, innermost first (as in `getScopes`), as
 -- determined by a reference extension. See `Lean.Environment.activeScopes`.
 def Lean.Environment.activeScopesStack (env : Environment) : List NameSet :=

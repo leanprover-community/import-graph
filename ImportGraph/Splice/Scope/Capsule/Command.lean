@@ -5,16 +5,13 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import Lean.Elab.Command
-public import ImportGraph.Splice.Scope.Capsule.Basic
-public import ImportGraph.Splice.Scope.Capsule.Parser
-public import ImportGraph.Splice.Scope.Capsule.Validate
-
--- Public, since the `@[inline]` wrappers below use these.
-public import ImportGraph.Lean.Scope
+public import ImportGraph.Splice.Scope.ActiveScopes
 public import ImportGraph.Splice.Scope.Capsule.Capture
 public import ImportGraph.Splice.Scope.Capsule.Syntax
-public import ImportGraph.Splice.Scope.ActiveScopes
+public import ImportGraph.Splice.Scope.Capsule.Validate
+
+import ImportGraph.Splice.Scope.Capsule.Parser
+import ImportGraph.Tools.MinImports
 
 /-! # Scope capsules and the command state -/
 
@@ -26,11 +23,7 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
--- The active scopes in scoped environment extensions. See `Lean.Environment.activeScopes`.
-@[inline] def getActiveScopes : CommandElabM NameSet :=
-  return (← getEnv).activeScopes
-
--- The current scope, captured as a `ScopeCapsule`.
+/-- Capture the current scope as a `ScopeCapsule`. -/
 @[inline] def getScopeCapsule : CommandElabM ScopeCapsule :=
   return (← getScope).capture (← getActiveScopes)
 
@@ -43,7 +36,7 @@ namespace Scope
 /-- Reads a scope capsule from scope specification syntax. The resulting scope capsule is
 validated, and so may not contain everything the specification demanded if it encountered errors
 (which are collected in the returned array). -/
-def readScopeStx {m} [Monad m] [MonadEnv m] [MonadError m] [MonadLiftT IO m]
+@[inline] def readScopeStx {m} [Monad m] [MonadEnv m] [MonadError m] [MonadLiftT IO m]
     (stx : TSyntax ``scopeStx) : m (ScopeCapsule × Array SpecificationError) := do
   let some capsule := ScopeCapsule.ofSyntax? stx
     | throwErrorAt stx "Malformed scope specification"
