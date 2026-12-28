@@ -10,11 +10,7 @@ public import ImportGraph.Splice.Scope.Capsule.Basic
 import ImportGraph.Splice.Scope.Capsule.Syntax
 
 /-!
-# Translating scope specifications
-
-`ScopeCapsule.ofSyntax?` only reads the syntax. `readScopeStx` also checks what can be checked
-without being in the scope. Variables cannot, as they are elaborated in the scope, and nor can the
-values of options, which Lean checks when setting them.
+# Validating scope capsules
 -/
 
 public section
@@ -30,7 +26,6 @@ namespace and declaration existence, but not relative to the current scope).
 inductive SpecificationError where
   | universeDeclaredTwice (name : Name)
   | openUnknownNamespace (decl : OpenDecl) (ns : Name)
-  -- `declName` is what `decl` is to open, or to hide.
   | openUnknownConstant (decl : OpenDecl) (declName : Name)
   | activateUnknownNamespace (ns : Name)
   | unknownOption (name : Name)
@@ -43,7 +38,7 @@ def SpecificationError.toMessageData : SpecificationError → MessageData
   | .openUnknownConstant _ declName => m!"Unknown constant `{declName}`"
   | .unknownOption name => m!"Unknown option `{name}`"
 
-/-- Validates a `ScopeCapsule`, returning a valid scope capsule -/
+/-- Validates a `ScopeCapsule`, returning a valid scope capsule and any errors produced. -/
 def ScopeCapsule.validate (env : Environment) (knownOptions : OptionDecls) (scope : ScopeCapsule) :
     ScopeCapsule × Array SpecificationError := Id.run do
   -- Entering a namespace should create it for later `open`s even if it doesn't exist yet

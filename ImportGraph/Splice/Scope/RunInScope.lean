@@ -18,7 +18,7 @@ import ImportGraph.Splice.Scope.Capsule.Command
 It returns these commands, and how the scopes reached differ from those wanted. These are the
 stages (see `ImportGraph.Splice.Scope.Divergence` for what can go wrong in each):
 
-* `elabScopeStx` (before this): from a scope specification to a `ScopeCapsule`.
+* `readScopeStx` (before this): from a scope specification to a `ScopeCapsule`.
 * `captureStackUntil`: from Lean's state to the scopes to be ended, as a `StackCapsule`, and the
   ancestor they were entered from.
 * `ScopeCapsule.branchInto`: from the ancestor and the target to the scopes to be entered, as a

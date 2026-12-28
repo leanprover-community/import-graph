@@ -8,6 +8,7 @@ module
 public import Lean.Elab.Command
 public import ImportGraph.Splice.Scope.Capsule.Basic
 public import ImportGraph.Splice.Scope.Capsule.Parser
+public import ImportGraph.Splice.Scope.Capsule.Validate
 
 -- Public, since the `@[inline]` wrappers below use these.
 public import ImportGraph.Lean.Scope
@@ -38,6 +39,15 @@ namespace Scope
 /-- Reifies aspects of the current scope into a `scopeStx` scope specification. See `scopeStx`. -/
 @[inline] def reifyScope : CommandElabM (TSyntax ``scopeStx) := do
   (← getScopeCapsule).toSyntax
+
+/-- Reads a scope capsule from scope specification syntax. The resulting scope capsule is
+validated, and so may not contain everything the specification demanded if it encountered errors
+(which are collected in the returned array). -/
+def readScopeStx {m} [Monad m] [MonadEnv m] [MonadError m] [MonadLiftT IO m]
+    (stx : TSyntax ``scopeStx) : m (ScopeCapsule × Array SpecificationError) := do
+  let some capsule := ScopeCapsule.ofSyntax? stx
+    | throwErrorAt stx "Malformed scope specification"
+  return capsule.validate (← getEnv) (← getOptionDecls)
 
 end Scope
 

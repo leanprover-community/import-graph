@@ -6,7 +6,6 @@ Authors: Thomas R. Murrills
 module
 
 public meta import ImportGraph.Splice.Scope.Capsule.Command
-public meta import ImportGraph.Splice.Scope.Capsule.Elab
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
 public meta import ImportGraph.Lean.Message
 public meta import ImportGraph.Lean.String
@@ -95,7 +94,7 @@ elab_rules : command
       liftCoreM <| Meta.Tactic.TryThis.addSuggestion ref (origSpan? := ref) stx
         (diffGranularity := .word)
   if let some cmd := cmd then
-    let (tgt, specErrors) ← elabScopeStx scopeStx
+    let (tgt, specErrors) ← readScopeStx scopeStx
     let ref := mkNullNode (#[tk, scopeStx] ++ inTk.toArray)
     let format (cmd : Command) : CommandElabM String :=
       return toString (← liftCoreM <| PrettyPrinter.ppCommand cmd)

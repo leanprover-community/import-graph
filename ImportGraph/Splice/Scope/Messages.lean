@@ -5,7 +5,8 @@ Authors: Thomas R. Murrills
 -/
 module
 
-public import ImportGraph.Splice.Scope.Capsule.Elab
+public import ImportGraph.Splice.Scope.Capsule.Parser
+public import ImportGraph.Splice.Scope.Capsule.Validate
 public import ImportGraph.Splice.Scope.RunInScope
 
 import ImportGraph.Lean.Message

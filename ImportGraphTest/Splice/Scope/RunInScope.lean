@@ -6,7 +6,7 @@ Authors: Thomas R. Murrills
 module
 
 public meta import ImportGraph.Lean.Message
-public meta import ImportGraph.Splice.Scope.Capsule.Elab
+public meta import ImportGraph.Splice.Scope.Capsule.Command
 public meta import ImportGraph.Splice.Scope.Capsule.Syntax
 public meta import ImportGraph.Splice.Scope.Messages
 public meta import ImportGraph.Splice.Scope.RunInScope
@@ -21,7 +21,7 @@ open ImportGraph ImportGraph.Splice Scope Lean Elab Command in
 elab "#test_scope "
     name?:(&"exact" <|> &"noVariables" <|> &"universeOrder" <|> &"namespaceFirst" <|> &"reportAll")?
     stx:scopeStx " in " cmd:command : command => do
-  let (target, errors) ← elabScopeStx ⟨stx.raw⟩
+  let (target, errors) ← readScopeStx ⟨stx.raw⟩
   let start ← captureStack
   let name? := name?.map (·.raw[0].getAtomVal)
   let tolerance : Tolerance := match name? with
@@ -47,7 +47,7 @@ elab "#test_scope "
 -- Logs only the messages, each where it is placed in the specification.
 open ImportGraph ImportGraph.Splice Scope Lean Elab Command in
 elab "#test_scope_messages " stx:scopeStx : command => do
-  let (target, errors) ← elabScopeStx ⟨stx.raw⟩
+  let (target, errors) ← readScopeStx ⟨stx.raw⟩
   let result ← runInScope target (pure ())
   logSpecificationErrors ⟨stx.raw⟩ errors
   result.logEntering ⟨stx.raw⟩ .default
