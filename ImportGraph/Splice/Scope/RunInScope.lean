@@ -23,7 +23,7 @@ stages (see `ImportGraph.Splice.Scope.Divergence` for what can go wrong in each)
   ancestor they were entered from.
 * `ScopeCapsule.branchInto`: from the ancestor and the target to the scopes to be entered, as a
   `StackCapsule`. This is pure.
-* `StackCapsule.toEnds`: from a `StackCapsule` to the `end`s for it. This is pure too.
+* `StackCapsule.toEnds`: from a `StackCapsule` to the `end`s for it.
 * `StackCapsule.toDirectives`: from a `StackCapsule` to `Directives`, and to Lean's state after
   them.
 * `Directives.coalesce`: from `Directives` to the commands to be written.
@@ -93,7 +93,7 @@ private def elabEnds (stack : StackCapsule) :
     CommandElabM (Array Command × Array FailedEnd) := do
   let mut ends := #[]
   let mut failed := #[]
-  for command in stack.toEnds do
+  for command in ← stack.toEnds do
     -- `end` only logs errors.
     let (isKept, _) ← elabObservingMessages command
     if isKept then ends := ends.push command
