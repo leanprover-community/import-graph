@@ -28,7 +28,10 @@ namespace ImportGraph.Splice.Scope
 
 open ImportGraph.Splice
 
--- What is wrong in a scope specification, irrespective of the scope we are in.
+/--
+An error in interpreting a `scopeStx` specification (relative to the current environment for
+namespace and declaration existence, but not relative to the current scope).
+-/
 inductive SpecificationError where
   | universeDeclaredTwice (name : Name)
   | openUnknownNamespace (decl : OpenDecl) (ns : Name)
@@ -37,19 +40,17 @@ inductive SpecificationError where
   | activateUnknownNamespace (ns : Name)
   | unknownOption (name : Name)
 
--- As Lean says it.
+/-- This recreates the messages Lean produces for these errors. We don't rely on them being exactly
+the same anywhere; we just may as well report in a manner the user is probably familiar with. -/
 def SpecificationError.toMessageData : SpecificationError → MessageData
   | .universeDeclaredTwice name => m!"a universe level named `{name}` has already been declared"
   | .openUnknownNamespace _ ns | .activateUnknownNamespace ns => m!"Unknown namespace `{ns}`"
   | .openUnknownConstant _ declName => m!"Unknown constant `{declName}`"
   | .unknownOption name => m!"Unknown option `{name}`"
 
--- The scope which `stx` specifies, without what is not known here, and what is wrong with `stx`.
-def elabScopeStx (stx : TSyntax ``scopeStx) :
-    CommandElabM (ScopeCapsule × Array SpecificationError) := do
-  let some scope := ScopeCapsule.ofSyntax? stx
-    | throwErrorAt stx "Malformed scope specification"
-  let env ← getEnv
+/-- Validates a `ScopeCapsule`, returning a valid scope capsule -/
+def ScopeCapsule.validate (env : Environment) (knownOptions : OptionDecls) (scope : ScopeCapsule) :
+    ScopeCapsule × Array SpecificationError := Id.run do
   -- Entering a namespace should create it for later `open`s even if it doesn't exist yet
   let isKnown (ns : Name) := env.isNamespace ns || ns.isPrefixOf scope.currNamespace
   let mut errors := #[]
@@ -80,11 +81,19 @@ def elabScopeStx (stx : TSyntax ``scopeStx) :
     unless isKnown ns do
       errors := errors.push (.activateUnknownNamespace ns)
   let activeScopes := scope.activeScopes.filter isKnown
-  let knownOptions ← getOptionDecls
   let mut userOpts := {}
   for (k, v) in scope.userOpts do
     if knownOptions.contains k then userOpts := userOpts.insert k v
     else errors := errors.push (.unknownOption k)
   return ({ scope with levelNames, openDecls, activeScopes, userOpts }, errors)
+
+/-- Reads a scope capsule from scope specification syntax. The resulting scope capsule is
+validated, and so may not contain everything the specification demanded if it encountered errors
+(which are collected in the returned arra). -/
+def readScopeStx (stx : TSyntax ``scopeStx)
+    : CommandElabM (ScopeCapsule × Array SpecificationError) := do
+  let some capsule := ScopeCapsule.ofSyntax? stx
+    | throwErrorAt stx "Malformed scope specification"
+  return capsule.validate (← getEnv) (← getOptionDecls)
 
 end ImportGraph.Splice.Scope
