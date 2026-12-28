@@ -5,14 +5,17 @@ Authors: Thomas R. Murrills
 -/
 module
 
-import Lean.Parser.Term.Basic
 public import Lean.Expr
+
+import Lean.Parser.Term.Basic
 
 open Lean Meta Elab Command
 
 public section
 
-/- TODO: we might need include/omit to be handled separately. -/
+/-!
+# Capturing scope variables
+-/
 
 namespace ImportGraph.Splice.ScopeCapsule
 
@@ -54,32 +57,35 @@ ignoring the binder they came from (which may contain other variables) and inclu
 instance : BEq ScopeCapsule.Var where
   beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
 
--- The variable's identifier, if it has one, and not a hole.
+/-- The variable's binder identifier, if it has one. (It may be a hole.) -/
 def Var.ident? (v : Var) : Option Ident := do
   let `($id:ident) := (← v.id?).2 | none
   return id
 
--- The name by which commands can refer to the variable, if it has one.
-def Var.name? (v : Var) : Option Name := v.ident?.map (·.getId)
+/-- The binder identifier's name, if the variable has one. -/
+@[inline] def Var.getId? (v : Var) : Option Name := v.ident?.map (·.getId)
 
--- Whether both have a name, and it is the same.
-def Var.hasSameName (v₁ v₂ : Var) : Bool := v₁.name?.isSome && v₁.name? == v₂.name?
+/-- `true` if both variables have an identifier and it is the same. `false` otherwise. -/
+def Var.hasSameId (v₁ v₂ : Var) : Bool := v₁.getId?.isSome && v₁.getId? == v₂.getId?
 
--- Where to point to for this variable: its identifier or hole, or else its binder.
-def Var.ref (v : Var) : Syntax := (v.id?.map (·.2.raw)).getD v.srcDecl
+/-- Best-effort ref for the variable's `binderIdent`. The whole binder if it has none. -/
+def Var.narrowRef (v : Var) : Syntax := (v.id?.map (·.2.raw)).getD v.srcDecl
 
--- Whether these are the same variable but for what commands can still change about it once it is
--- declared (see `VarChange`).
-def Var.isLike (v₁ v₂ : Var) : Bool := v₁.intrinsicEq v₂ (checkBinderInfo := false)
+/--
+Whether two variables are "the same" up to the effects of commands that can update them, namely
+binder info updates due to `variable`.
+-/
+def Var.updateEq (v₁ v₂ : Var) : Bool := v₁.intrinsicEq v₂ (checkBinderInfo := false)
 
--- `v` as `variable` declares it: neither included nor omitted.
-def Var.withoutStatus (v : Var) : Var := { v with isIncluded := false, isOmitted := false }
+/-- Erases `isIncluded` and `isOmitted` from `v`. -/
+def Var.withoutIncludeOmit (v : Var) : Var := { v with isIncluded := false, isOmitted := false }
 
--- What a command can change about a variable which is already declared.
+/-- A potential kind of change a command can make to an extant variable. -/
 inductive VarChange where
-  -- The kind of its binder, by e.g. `variable {x}`.
-  | binder
-  -- That it is included, by `include x`, or omitted, by `omit x`. No command makes it neither
-  -- again.
-  | included | omitted
+  /-- An update to the given binder plicity. -/
+  | binderUpdate (bi : BinderInfo)
+  /-- An inclusion of the variable via `include`. -/
+  | include
+  /-- An omission of the variable via `omit` -/
+  | omit
 deriving BEq, Inhabited, Repr

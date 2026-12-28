@@ -24,8 +24,7 @@ import ImportGraphTest.NormImports
 import ImportGraphTest.NoLakeAxioms
 import ImportGraphTest.Shake.Algebra
 import ImportGraphTest.Shake.Workspace
-import ImportGraphTest.Splice.Scope.In
-import ImportGraphTest.Splice.Scope.Reify
+import ImportGraphTest.Splice.Scope
 import ImportGraphTest.Splice.Scope.RunInScope
 import ImportGraphTest.TableMessage
 import ImportGraphTest.ToTarget
