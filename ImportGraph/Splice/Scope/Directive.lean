@@ -25,30 +25,29 @@ open ImportGraph ImportGraph.Splice
 
 namespace Scope
 
-/-- A component of a command plus how it changed a scope stack, and any (non-error) messages it logged. Note that this should only be constructed for commands which do not fail. -/
+/-- A constructed component of a command plus how it changed a scope stack, and any (non-error) messages it logged. Note that this should only be constructed for commands which do not fail. -/
 structure Directive where
   /-- A component of a command. E.g., instead of `open A B C`, this might just contain `A` for
   `open`.-/
   component : CommandComponent
-  /-- The observed change to the scope stack. -/
+  /-- The observed changes to the scope stack due to (only) this command. -/
   effect : Array StackChange
   /-- Messages logged. Note that this does not include error messages, since then the `Directive` would not have been constructed. -/
   messages : Array Message := #[]
 
--- What the directive did beyond what was wanted, given how the scope we reached in the end differs
--- from the one targeted.
-def Directive.extra (dir : Directive) (divergences : Array Divergence) : List ScopeChange :=
-  divergences.toList.filterMap fun
+/-- The extra `ScopeChange`s in `divergences` that came from the directive `dir`.  -/
+def Directive.extra (dir : Directive) (divergences : Array Divergence) : Array ScopeChange :=
+  divergences.filterMap fun
     | .extra change => if dir.effect.contains (.modify change) then some change else none
     | _ => none
 
--- Why a command does not make the change it is for.
+/-- Why we might fail to produce a directive. -/
 inductive Directives.Failure.Reason where
-  -- No command does this.
-  | cannotBeWritten
-  -- `command` logs an error.
-  | rejected (command : Command) (messages : Array Message)
-  -- `command` does something else (too).
+  /-- This cannot be written in source code. -/
+  | noSurfaceSyntax
+  /-- `command` logs an error. -/
+  | hasError (command : Command) (messages : Array Message)
+  /--`command` does something else (too). -/
   | otherEffect (command : Command) (effect : Array ScopeChange)
 
 /-- A change we cannot produce from the current state (given our repertoire of standard surface
@@ -113,10 +112,10 @@ private def tryChange (dirs : Directives) (reached target : ScopeCapsule) (mayOp
     (change : ScopeChange) : CommandElabM Directives := do
   let start ← get
   let some component := change.toComponent? start.env reached target mayOpenMore
-    | return dirs.fail (.modify change) .cannotBeWritten
-  let some command := component.toCommand? | return dirs.fail (.modify change) .cannotBeWritten
+    | return dirs.fail (.modify change) .noSurfaceSyntax
+  let some command := component.toCommand? | return dirs.fail (.modify change) .noSurfaceSyntax
   let (isKept, messages) ← elabObservingMessages command
-  unless isKept do return dirs.fail (.modify change) (.rejected command messages)
+  unless isKept do return dirs.fail (.modify change) (.hasError command messages)
   let after ← getScopeCapsule
   let effect := reached.changesTo after
   let changes := reached.changesTo target
@@ -150,9 +149,9 @@ private def Directives.enter (dirs : Directives) (header : ScopeHeader) :
     CommandElabM Directives := do
   let outer ← getScopeCapsule
   let component := CommandComponent.enter header
-  let some command := component.toCommand? | return dirs.fail (.enter header) .cannotBeWritten
+  let some command := component.toCommand? | return dirs.fail (.enter header) .noSurfaceSyntax
   let (isKept, messages) ← elabObservingMessages command
-  unless isKept do return dirs.fail (.enter header) (.rejected command messages)
+  unless isKept do return dirs.fail (.enter header) (.hasError command messages)
   let changes := outer.changesTo (← getScopeCapsule)
   return dirs.push { component, messages, effect := #[.enter header] ++ changes.map .modify }
 
