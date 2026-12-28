@@ -20,7 +20,7 @@ Each element says how a scope was entered (its header), and what the scope is, i
 element makes sense without the others, and nothing says that a scope extends the one before it:
 
 What it takes to get from one scope to the next is worked out only where commands are written for it
-(see `StackCapsule.toSteps`), and what no command can do is reported there.
+(see `StackCapsule.toDirectives`), and what no command can do is reported there.
 
 A stack capsule need not start at the root scope: it is a segment of the scope stack, entered from
 some other scope.

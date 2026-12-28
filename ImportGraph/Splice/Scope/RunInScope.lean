@@ -6,7 +6,7 @@ Authors: Thomas R. Murrills
 module
 
 public import ImportGraph.Splice.Scope.Branch
-public import ImportGraph.Splice.Scope.Step
+public import ImportGraph.Splice.Scope.Directive
 
 import ImportGraph.Lean.Message
 import ImportGraph.Splice.Scope.Capsule.Command
@@ -24,8 +24,9 @@ stages (see `ImportGraph.Splice.Scope.Divergence` for what can go wrong in each)
 * `ScopeCapsule.branchInto`: from the ancestor and the target to the scopes to be entered, as a
   `StackCapsule`. This is pure.
 * `StackCapsule.toEnds`: from a `StackCapsule` to the `end`s for it. This is pure too.
-* `StackCapsule.toSteps`: from a `StackCapsule` to `Steps`, and to Lean's state after them.
-* `Steps.coalesce`: from `Steps` to the commands to be written.
+* `StackCapsule.toDirectives`: from a `StackCapsule` to `Directives`, and to Lean's state after
+  them.
+* `Directives.coalesce`: from `Directives` to the commands to be written.
 
 This assumes that the command does not modify the scopes itself. If it does, we may not get back,
 and only an `end` which fails is reported (see `FailedEnd`).
@@ -61,12 +62,12 @@ structure ScopeSwitch where
   ends : Array Command
   -- The `end` commands which would be needed as well, but fail.
   failedEnds : Array FailedEnd
-  /-- The steps to the targeted scope (or our best approximation of it). -/
-  steps : Steps
+  /-- The directives to the targeted scope (or our best approximation of it). -/
+  directives : Directives
 
 /-- The array of commands necessary to effect the switch. -/
 def ScopeSwitch.commands (switch : ScopeSwitch) : Array Command :=
-  switch.ends ++ switch.steps.commands
+  switch.ends ++ switch.directives.commands
 
 /--
 The result of figuring out how to move to an ambient targeted scope, run some computation in it
@@ -115,7 +116,7 @@ def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
   -- Construct the `end`s for the rolled back stack capsule and execute them
   let (endsBefore, failedEndsBefore) ← elabEnds rolledBack
   -- Convert `branch` into a command sequence and execute them
-  let (stepsBefore, _) ← branch.toSteps (mayOpenMore := tolerance.addedOpens)
+  let (dirsBefore, _) ← branch.toDirectives (mayOpenMore := tolerance.addedOpens)
   -- Collect any divergences, whatever they are due to
   let divergences := (← getScopeCapsule).divergencesFrom target
   -- Run our command.
@@ -123,11 +124,11 @@ def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
   -- Construct the `end`s for the `branch` stack capsule and execute them
   let (endsAfter, failedEndsAfter) ← elabEnds branch
   -- Convert the `rolledBack` stack capsule into commands and execute them
-  let (stepsAfter, restored) ← rolledBack.toSteps
+  let (dirsAfter, restored) ← rolledBack.toDirectives
   return {
     result, divergences
-    entering := { ends := endsBefore, failedEnds := failedEndsBefore, steps := stepsBefore }
-    restoring := { ends := endsAfter, failedEnds := failedEndsAfter, steps := stepsAfter }
+    entering := { ends := endsBefore, failedEnds := failedEndsBefore, directives := dirsBefore }
+    restoring := { ends := endsAfter, failedEnds := failedEndsAfter, directives := dirsAfter }
     restoredDivergences := restored.divergencesFrom rolledBack }
 
 end ImportGraph.Splice.Scope

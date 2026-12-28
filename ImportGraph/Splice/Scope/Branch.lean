@@ -11,7 +11,7 @@ public import ImportGraph.Splice.Scope.Divergence
 # From an ancestor to the scope targeted
 
 Everything here is pure: it only says where to go (`StackCapsule`), and what will not be as wanted
-there (`Divergence`). How to get there is worked out in Lean, by `StackCapsule.toSteps`.
+there (`Divergence`). How to get there is worked out in Lean, by `StackCapsule.toDirectives`.
 -/
 
 public section

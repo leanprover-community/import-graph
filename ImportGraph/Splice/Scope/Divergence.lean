@@ -20,8 +20,8 @@ A `Divergence` is a way in which one scope differs from another, targeted one. T
 comparison, which does not say how it came about. For what can go wrong on the way there, see:
 
 * `SpecificationError`: the scope specification does not make sense, whatever scope we are in.
-* `Step.effect`: a command can do more than it is for.
-* `Steps.Failure`: a command does not do what it is for, or there is none.
+* `Directive.effect`: a command can do more than it is for.
+* `Directives.Failure`: a command does not do what it is for, or there is none.
 * `FailedEnd`: a scope cannot be ended.
 
 All of these stay data until they are reported: see `ImportGraph.Splice.Scope.Messages`. Whenever

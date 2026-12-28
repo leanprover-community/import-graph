@@ -133,7 +133,7 @@ def changesTo (reached target : ScopeCapsule) : Array ScopeChange := Id.run do
 end ScopeCapsule
 
 -- Whether `later` might be possible only thanks to `earlier`. (For now, we do not ask whether
--- `earlier` might be in the way of `later`; see `Steps.approach`.)
+-- `earlier` might be in the way of `later`; see `Directives.approach`.)
 def StackChange.mayInfluence (earlier later : StackChange) : Bool :=
   match earlier, later with
   -- Entering a namespace creates it.
