@@ -7,6 +7,7 @@ import ImportGraphTest.Html
 import ImportGraphTest.ImportDiff.Test
 import ImportGraphTest.Imports
 import ImportGraphTest.ImportPretty
+import ImportGraphTest.Lean.Message
 import ImportGraphTest.MinImports.Basic
 import ImportGraphTest.MinImports.Indirect.Attr
 import ImportGraphTest.MinImports.Indirect.Defs
@@ -23,10 +24,13 @@ import ImportGraphTest.NormImports
 import ImportGraphTest.NoLakeAxioms
 import ImportGraphTest.Shake.Algebra
 import ImportGraphTest.Shake.Workspace
+import ImportGraphTest.Splice.Scope
+import ImportGraphTest.Splice.Scope.RunInScope
 import ImportGraphTest.TableMessage
 import ImportGraphTest.ToTarget
 import ImportGraphTest.Unused
 import ImportGraphTest.Used
+import ImportGraphTest.Util.ShowScopes
 import ImportGraphTest.Widget.GoToModule.Msg
 import ImportGraphTest.Widget.Collapsible
 import ImportGraphTest.Widget.Copy

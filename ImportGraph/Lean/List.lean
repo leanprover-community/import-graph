@@ -14,3 +14,8 @@ public def List.prependWithoutDuplicating {α} [BEq α] (as bs : List α) : List
   | a :: as =>
     let new := List.prependWithoutDuplicating as bs
     if new.contains a then new else a :: new
+
+/-- The intersection of two lists as sets, preserving the order of the first one. Does not
+deduplicate. -/
+public abbrev List.inter {α} [BEq α] (l₁ l₂ : List α) : List α :=
+  l₁.filter l₂.contains

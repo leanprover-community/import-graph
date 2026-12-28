@@ -1,0 +1,80 @@
+/-
+Copyright (c) 2026 Thomas R. Murrills. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Authors: Thomas R. Murrills
+-/
+module
+
+public import ImportGraph.Splice.Scope.Capsule.Basic
+
+import ImportGraph.Splice.Scope.Capsule.Syntax
+
+/-!
+# Validating scope capsules
+-/
+
+public section
+
+open Lean
+
+namespace ImportGraph.Splice
+
+/--
+An error in interpreting a `scopeStx` specification (relative to the current environment for
+namespace and declaration existence, but not relative to the current scope).
+-/
+inductive SpecificationError where
+  | universeDeclaredTwice (name : Name)
+  | openUnknownNamespace (decl : OpenDecl) (ns : Name)
+  | openUnknownConstant (decl : OpenDecl) (declName : Name)
+  | activateUnknownNamespace (ns : Name)
+  | unknownOption (name : Name)
+
+/-- This recreates the messages Lean produces for these errors. We don't rely on them being exactly
+the same anywhere; we just may as well report in a manner the user is probably familiar with. -/
+def SpecificationError.toMessageData : SpecificationError → MessageData
+  | .universeDeclaredTwice name => m!"a universe level named `{name}` has already been declared"
+  | .openUnknownNamespace _ ns | .activateUnknownNamespace ns => m!"Unknown namespace `{ns}`"
+  | .openUnknownConstant _ declName => m!"Unknown constant `{declName}`"
+  | .unknownOption name => m!"Unknown option `{name}`"
+
+/-- Validates a `ScopeCapsule`, returning a valid scope capsule and any errors produced. -/
+def ScopeCapsule.validate (env : Environment) (knownOptions : OptionDecls) (scope : ScopeCapsule) :
+    ScopeCapsule × Array SpecificationError := Id.run do
+  -- Entering a namespace should create it for later `open`s even if it doesn't exist yet
+  let isKnown (ns : Name) := env.isNamespace ns || ns.isPrefixOf scope.currNamespace
+  let mut errors := #[]
+  let mut levelNames := []
+  for u in scope.levelNames.reverse do
+    if levelNames.contains u then
+      errors := errors.push (.universeDeclaredTwice u)
+    else levelNames := u :: levelNames
+  let mut openDecls := []
+  for d in scope.openDecls.reverse do
+    match d with
+    | .simple ns hidden =>
+      unless isKnown ns do
+        errors := errors.push (.openUnknownNamespace d ns)
+        continue
+      -- There is no need to hide what does not exist.
+      let (hidden, unknown) := hidden.partition fun n => env.contains (ns ++ n)
+      for n in unknown do
+        errors := errors.push (.openUnknownConstant d (ns ++ n))
+      openDecls := .simple ns hidden :: openDecls
+    | .explicit _ declName =>
+      if env.contains declName then openDecls := d :: openDecls
+      else
+        let ns := declName.getPrefix
+        errors := errors.push <| if ns.isAnonymous || isKnown ns then
+          .openUnknownConstant d declName else .openUnknownNamespace d ns
+  for ns in scope.extraActiveScopes do
+    unless isKnown ns do
+      errors := errors.push (.activateUnknownNamespace ns)
+  let activeScopes := scope.activeScopes.filter isKnown
+  let mut userOpts := {}
+  for (k, v) in scope.userOpts do
+    if knownOptions.contains k then userOpts := userOpts.insert k v
+    else errors := errors.push (.unknownOption k)
+  return ({ scope with levelNames, openDecls, activeScopes, userOpts }, errors)
+
+end ImportGraph.Splice
