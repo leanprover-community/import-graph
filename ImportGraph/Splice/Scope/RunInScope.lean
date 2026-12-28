@@ -95,7 +95,7 @@ private def elabEnds (stack : StackCapsule) :
   let mut failed := #[]
   for command in ← stack.toEnds do
     -- `end` only logs errors.
-    let (isKept, _) ← elabObservingMessages command
+    let (isKept, _) ← elabWithNewMessagesAndResetThreshold command
     if isKept then ends := ends.push command
     else failed := failed.push { command, innermost? := captureScopeHeader? (← getScopes) }
   return (ends, failed)

@@ -25,8 +25,8 @@ open ImportGraph.Splice
 /-- Adds to `scope` in an attempt to contain target, and reports how the result diverges from it. -/
 def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Divergence := Id.run do
   -- Variables are declared after those of `scope`.
-  let { inScope, skipped, new, .. } := alignVars scope.vars target.vars
-  let vars := inScope.map fun
+  let alignment := alignVars scope.vars target.vars
+  let vars := alignment.iterSourceVars.map fun
     | (v, none) => v
     | (v, some w) => { w with
       isIncluded := w.isIncluded || (v.isIncluded && !w.isOmitted)
@@ -41,7 +41,7 @@ def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Diverg
       (target.openDecls.removeAll scope.openDecls).reverse.eraseDups.reverse
         ++ scope.openDecls
     activeScopes := scope.activeScopes ∪ target.activeScopes
-    vars := vars ++ skipped ++ new }
+    vars := vars.append alignment.iterMissedTargets |>.toArray }
   return (extended, extended.divergenceFrom target)
 
 -- Whether `scope` can be extended to `target` with only such divergences as `tolerance` allows, or

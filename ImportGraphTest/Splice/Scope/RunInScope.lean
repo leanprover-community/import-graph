@@ -970,3 +970,86 @@ information: The entered scope has the following unintended parts:
 -/
 #guard_msgs in
 #test_scope namespaceFirst @[expose] public section universe w namespace B in #check 1
+
+/-! ## What the names of variables refer to -/
+
+variable (a : Nat) (a : Int) (b : Nat) (a : Bool)
+
+-- What shadows a variable in the target counts even if it could not be declared.
+/--
+info: 1 : Nat
+---
+info: entering: [section]
+restoring: [end]
+restored: true
+messages:
+error: Unknown identifier `Does.Not.Exist`
+information: The entered scope has the following unintended parts:
+  universe v
+  variable (y : Nat)
+  variable (y : Bool)
+  variable (a : Int)
+  variable (a : Bool)
+-/
+#guard_msgs in
+#test_scope variable (a : Nat) (a : Does.Not.Exist) (b : Nat) in #check 1
+
+-- Only the last `a` targeted should be what `a` refers to, in whatever order they are.
+/--
+info: 1 : Nat
+---
+info: entering: []
+restoring: []
+restored: true
+messages:
+warning: [DRAFT] The variables are
+  variable (y : Nat)
+  variable (y : Bool)
+  variable (a : Nat)
+  variable (a : Int)
+  variable (b : Nat)
+  variable (a : Bool)
+instead of
+  variable (a : Int)
+  variable (a : Nat)
+warning: [DRAFT] The name of
+  variable (a : Nat)
+refers to another variable instead, declared later:
+  variable (a : Bool)
+information: The entered scope has the following unintended parts:
+  universe v
+  variable (y : Nat)
+  variable (y : Bool)
+  variable (b : Nat)
+  variable (a : Bool)
+-/
+#guard_msgs in
+#test_scope variable (a : Int) (a : Nat) in #check 1
+
+-- If what `a` refers to is targeted too, then they are just not in order.
+/--
+info: 1 : Nat
+---
+info: entering: []
+restoring: []
+restored: true
+messages:
+warning: [DRAFT] The variables are
+  variable (y : Nat)
+  variable (y : Bool)
+  variable (a : Nat)
+  variable (a : Int)
+  variable (b : Nat)
+  variable (a : Bool)
+instead of
+  variable (a : Bool)
+  variable (a : Nat)
+information: The entered scope has the following unintended parts:
+  universe v
+  variable (y : Nat)
+  variable (y : Bool)
+  variable (a : Int)
+  variable (b : Nat)
+-/
+#guard_msgs in
+#test_scope variable (a : Bool) (a : Nat) in #check 1

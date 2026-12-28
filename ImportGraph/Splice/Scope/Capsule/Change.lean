@@ -6,6 +6,7 @@ Authors: Thomas R. Murrills
 module
 
 public import ImportGraph.Splice.Scope.Capsule.Stack
+public import Std.Data.Iterators
 
 /-!
 # Changes to scopes
@@ -27,34 +28,76 @@ open ImportGraph.Splice
 namespace ScopeCapsule
 
 /-- How the variables in one scope capsule correspond to another. Two variables can correspond only
-if they are update-equivalent (see `Var.updateEq`), and each to at most one. -/
-structure VarAlignment where
-  /-- The variables in the source scope capsule associated to their corresponding `Var` in the target scope capsule, if any. -/
-  alignedTo : Array (Var × Option Var) := #[]
-  -- Whether those in scope which are targeted are in the order targeted.
-  isOrdered := true
-  -- Variables targeted which are not in scope, but should come before one which is.
-  skipped : Array Var := #[]
-  -- Variables targeted which are not in scope, and come after all of those which are.
-  new : Array Var := #[]
+if they are update-equivalent (see `Var.updateEq`), and the mapping must be injective (but may be
+partial). -/
+structure VarAlignment (source target : Array Var) where
+  /-- For each variable of `source`, the index of its corresponding variable in `target`, if any. -/
+  targetIdxs : Vector (Option (Fin target.size)) source.size
+  /-- For each variable of `target`, the index of its corresponding variable in `source`, if any.
+  This is the inverse of `targetIdxs`. -/
+  sourceIdxs : Vector (Option (Fin source.size)) target.size
 
-def alignVars (reached target : Array Var) : VarAlignment := Id.run do
-  let mut alignment : VarAlignment := {}
-  let mut remaining := target
-  for v in reached do
-    if let some i := remaining.findIdx? (·.updateEq v) then
-      alignment := { alignment with
-        inScope := alignment.inScope.push (v, remaining[i]!)
-        skipped := alignment.skipped ++ remaining.take i }
-      remaining := remaining.drop (i + 1)
-    -- One which was skipped may be in scope after all, but later.
-    else if let some i := alignment.skipped.findIdx? (·.updateEq v) then
-      alignment := { alignment with
-        inScope := alignment.inScope.push (v, alignment.skipped[i]!)
-        isOrdered := false
-        skipped := alignment.skipped.eraseIdx! i }
-    else alignment := { alignment with inScope := alignment.inScope.push (v, none) }
-  return { alignment with new := remaining }
+namespace VarAlignment
+
+variable {source target : Array Var}
+
+/-- Iterates over the variables of `source`, each with its corresponding variable in `target`, if
+any. -/
+@[inline, expose] def iterSourceVars (alignment : VarAlignment source target) :=
+  source.iter.zip alignment.targetIdxs.iter |>.map fun (v, j?) => (v, j?.map (target[·]))
+
+/-- Iterates over the variables of `target`, each with its corresponding variable in `source`, if
+any. -/
+@[inline, expose] def iterTargetVars (alignment : VarAlignment source target) :=
+  target.iter.zip alignment.sourceIdxs.iter |>.map fun (w, i?) => (w, i?.map (source[·]))
+
+/-- Iterates over the aligned variables, ignoring variables with no corresponding variable. -/
+@[inline, expose] def iterAligned (alignment : VarAlignment source target) :=
+  source.iter.zip alignment.targetIdxs.iter |>.filterMap fun (v, j?) => j?.map (v, target[·])
+
+/-- Iterates over the variables of `target` which do **not** correspond to any in `source`. -/
+@[inline, expose] def iterMissedTargets (alignment : VarAlignment source target) :=
+  alignment.iterTargetVars.filterMap fun (w, v?) => if v?.isNone then some w else none
+
+@[inline, expose] def iterUnassignedSources (alignment : VarAlignment source target) :=
+  alignment.iterSourceVars.filterMap fun (w, v?) => if v?.isNone then some w else none
+
+/-- Whether the variables which correspond to one another are in the same order in `source` as in
+`target`. -/
+def isOrdered (alignment : VarAlignment source target) : Bool := Id.run do
+  -- The lower bound of the next index.
+  let mut next : Nat := 0
+  for j? in alignment.targetIdxs do
+    let some j := j? | continue
+    unless next ≤ j do
+      return false
+    -- Note that we demand a strict monotonic increase.
+    next := j.val + 1
+  return true
+
+end VarAlignment
+
+/-- Aligns each variable of `source` in turn with the first one in `target` which it can correspond
+to, preferring those which come after all that are already aligned, so as to keep to the order of
+`target` where possible. -/
+def alignVars (source target : Array Var) : VarAlignment source target := Id.run do
+  let mut targetIdxs := Vector.replicate source.size none
+  let mut sourceIdxs := Vector.replicate target.size none
+  -- The index after all of those already aligned.
+  let mut next : Nat := 0
+  for h : i in 0...source.size do
+    let mut found? : Option (Fin target.size) := none
+    for h : j in 0...target.size do
+      unless sourceIdxs[j].isNone && target[j].updateEq source[i] do continue
+      if next ≤ j then
+        found? := some ⟨j, by get_elem_tactic⟩
+        break
+      found? := found? <|> some ⟨j, by get_elem_tactic⟩
+    if let some j := found? then
+      targetIdxs := targetIdxs.set i (some j)
+      sourceIdxs := sourceIdxs.set j (some ⟨i, by get_elem_tactic⟩)
+      next := max next (j + 1)
+  return { targetIdxs, sourceIdxs }
 
 end ScopeCapsule
 
@@ -94,12 +137,15 @@ private def Var.changesTo (v w : Var) : Array ScopeChange :=
 -- otherwise all are declared first, so that they can be included together.
 private def varChanges (reached target : Array Var) : Array ScopeChange := Id.run do
   let alignment := alignVars reached target
-  let (binders, statuses) := alignment.inScope.flatMap (fun
-    | (v, some w) => v.changesTo w
-    | (_, none) => #[]) |>.partition (· matches .changeVariable _ (.binderUpdate _))
-  let mut changes := binders
-  let mut later := statuses
-  for v in alignment.skipped ++ alignment.new do
+  let mut changes := #[]
+  let mut later := #[]
+  for (v, w?) in alignment.iterSourceVars do
+    let some w := w? | continue
+    let (binders, statuses) :=
+      v.changesTo w |>.partition (· matches .changeVariable _ (.binderUpdate _))
+    changes := changes ++ binders
+    later := later ++ statuses
+  for v in alignment.iterMissedTargets do
     let (shadowed, rest) := later.partition fun
       | .changeVariable w _ => w.hasSameId v
       | _ => false

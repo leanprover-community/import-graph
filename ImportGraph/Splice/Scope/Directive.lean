@@ -102,7 +102,7 @@ private def tryChange (dirs : Directives) (reached target : ScopeCapsule) (mayOp
   let some component := change.toComponent? start.env reached target mayOpenMore
     | return dirs.fail (.modify change) .noSurfaceSyntax
   let some command := component.toCommand? | return dirs.fail (.modify change) .noSurfaceSyntax
-  let (isKept, messages) ← elabObservingMessages command
+  let (isKept, messages) ← elabWithNewMessagesAndResetThreshold command
   unless isKept do return dirs.fail (.modify change) (.hasError command messages)
   let after ← getScopeCapsule
   let effect := (reached.changesTo after).map StackChange.modify
@@ -132,7 +132,7 @@ private def Directives.enter (dirs : Directives) (header : ScopeHeader) :
   let outer ← getScopeCapsule
   let component := CommandComponent.enter header
   let some command := component.toCommand? | return dirs.fail (.enter header) .noSurfaceSyntax
-  let (isKept, messages) ← elabObservingMessages command
+  let (isKept, messages) ← elabWithNewMessagesAndResetThreshold command
   unless isKept do return dirs.fail (.enter header) (.hasError command messages)
   let changes := outer.changesTo (← getScopeCapsule)
   return dirs.push { component, messages, effect := #[.enter header] ++ changes.map .modify }

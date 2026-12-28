@@ -12,11 +12,11 @@ public meta import Lean.Elab.Command
 
 open Lean Elab Command
 
--- Elaborates the command with `elabObservingMessages`, then logs whether it was kept and the
--- messages it produced (which are not otherwise logged).
+-- Elaborates the command with `elabWithNewMessagesAndResetThreshold`, then logs whether it was kept
+-- and the messages it produced (which are not otherwise logged).
 elab "#observe " strict:("strictly ")? cmd:command : command => do
   let resetThreshold := if strict.isSome then .warning else .error
-  let (kept, msgs) ← ImportGraph.elabObservingMessages cmd resetThreshold
+  let (kept, msgs) ← ImportGraph.elabWithNewMessagesAndResetThreshold cmd resetThreshold
   logInfo m!"kept: {kept}\nmessages: {msgs.toList.map fun msg => m!"{msg.severity}: {msg.data}"}"
 
 /--

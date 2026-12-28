@@ -111,7 +111,7 @@ def withNewMessagesAndResetThreshold (x : CommandElabM Unit)
 
 /-- Elaborates `cmd` with `withNewMessagesAndResetThreshold`. (Note that `elabCommand` logs errors
 rather than throwing them.) -/
-@[inline] def elabWithNewMessagesAndResetThreshold? (cmd : Syntax)
+@[inline] def elabWithNewMessagesAndResetThreshold (cmd : Syntax)
     (resetThreshold : MessageSeverity := .error) : CommandElabM (Bool × Array Message) :=
   withNewMessagesAndResetThreshold (elabCommand cmd) resetThreshold
 

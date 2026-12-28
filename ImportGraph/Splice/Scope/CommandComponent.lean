@@ -106,7 +106,7 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
     `(command| open $ns:ident renaming $[$originals → $ids],*)
   | .setOption name value => `(command| set_option $(mkIdent name) $(value.toAntiquotable))
   | .variable _ => return (← ScopeCapsule.Var.toVariableSyntax? vars).map (⟨·⟩)
-  | .changeBinderPlicity _ => return (← ScopeCapsule.Var.toBinderChangeSyntax? vars).map (⟨·⟩)
+  | .changeBinderPlicity _ => return (← ScopeCapsule.Var.toBinderUpdateSyntax? vars).map (⟨·⟩)
   | .include _ => return (← ScopeCapsule.Var.toRawIncludeSyntax? vars).map (⟨·⟩)
   | .omit _ => return (← ScopeCapsule.Var.toRawOmitSyntax? vars).map (⟨·⟩)
 

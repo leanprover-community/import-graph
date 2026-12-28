@@ -151,14 +151,18 @@ def ScopeCapsule.isReadyFor (scope : ScopeCapsule) : ScopeChange → Bool
 -- The variables whose names, as `target` uses them, refer to variables which are not targeted
 -- instead, each with the latter.
 private def ScopeCapsule.shadowedVars (reached target : Array Var) : Array (Var × Var) := Id.run do
-  let { inScope, new, .. } := alignVars reached target
+  let alignment := alignVars reached target
   let mut shadowed := #[]
-  for h : i in 0...inScope.size do
-    let (_, some v) := inScope[i] | continue
-    let later := inScope.extract (i + 1)
+  for j? in alignment.targetIdxs do
+    let some j := j? | continue
+    let v := target[j]
     -- If `target` shadows it too, then its name should not refer to it.
-    if later.any (·.2.any (·.hasSameId v)) || new.any (·.hasSameId v) then continue
-    if let some (other, _) := later.findRev? (·.1.hasSameId v) then
+    if target.any (start := j + 1) (·.hasSameId v) then continue
+    -- Its name refers to the last variable which has it.
+    let last? := alignment.iterSourceVars.fold (init := none) fun last? found =>
+      if found.1.hasSameId v then some found else last?
+    -- If that is another variable which is targeted, then they are just not in order.
+    if let some (other, none) := last? then
       shadowed := shadowed.push (v, other)
   return shadowed
 
