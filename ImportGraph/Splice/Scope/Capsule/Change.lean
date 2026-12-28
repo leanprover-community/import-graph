@@ -10,13 +10,10 @@ public import ImportGraph.Splice.Scope.Capsule.Stack
 /-!
 # Changes to scopes
 
-A `ScopeChange` is one thing which a command can do to the scope it is in. `ScopeCapsule.changesTo`
-lists the changes from one scope to another. It is used in two ways:
+A `ScopeChange` is an atomic change to a scope. `ScopeCapsule.changesTo`
+lists all the atomic changes needed to move from one scope to another.
 
-* from the scope reached so far to the one targeted, it is what is left to do;
-* from the scope before a command to the one after it, it is what the command did.
-
-A `StackChange` also covers entering a scope.
+A `StackChange` covers the same for entering a scope (but not leaving).
 -/
 
 public section
@@ -29,11 +26,11 @@ open ImportGraph.Splice
 
 namespace ScopeCapsule
 
--- How the variables in scope correspond to those targeted. Two variables can correspond only if
--- they are alike (see `Var.updateEq`), and each to at most one.
+/-- How the variables in one scope capsule correspond to another. Two variables can correspond only
+if they are update-equivalent (see `Var.updateEq`), and each to at most one. -/
 structure VarAlignment where
-  -- The variables in scope, each with the one targeted, if any.
-  inScope : Array (Var × Option Var) := #[]
+  /-- The variables in the source scope capsule associated to their corresponding `Var` in the target scope capsule, if any. -/
+  alignedTo : Array (Var × Option Var) := #[]
   -- Whether those in scope which are targeted are in the order targeted.
   isOrdered := true
   -- Variables targeted which are not in scope, but should come before one which is.
