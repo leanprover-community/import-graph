@@ -11,7 +11,6 @@ public import ImportGraph.Splice.Scope.Capsule.Syntax
 public import ImportGraph.Splice.Scope.Capsule.Validate
 
 import ImportGraph.Splice.Scope.Capsule.Parser
-import ImportGraph.Tools.MinImports
 
 /-! # Scope capsules and the command state -/
 
