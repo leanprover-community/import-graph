@@ -54,8 +54,11 @@ ignoring the binder they came from (which may contain other variables) and inclu
 
 /-- Whether two variables are intrinsically equal and have the same scope behavior re: `include`/
 `omit`. See `Var.intrinsicEq` for more details. -/
+def Var.strictEq (v₁ v₂ : Var) : Bool :=
+  v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
+
 instance : BEq ScopeCapsule.Var where
-  beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
+  beq v₁ v₂ := v₁.strictEq v₂
 
 /-- The variable's binder identifier, if it has one. (`none` if it is a hole.) -/
 def Var.ident? (v : Var) : Option Ident := do
@@ -90,7 +93,7 @@ inductive VarChange where
   | omit
 deriving BEq, Inhabited, Repr
 
-/-- The variable after `change`. -/
+/-- Applies `change` to the variable. -/
 def Var.update (v : Var) (change : VarChange) : Var :=
   match change with
   | .binderUpdate bi => { v with binderInfo := bi }

@@ -44,14 +44,16 @@ structure ScopeCapsule extends SectionModifiers where
   vars : Array ScopeCapsule.Var := #[]
   -- TODO: we may need a separate include/omit store, or another flag in `Var`, to account for
   -- newly-included vars.
+deriving Inhabited
 
--- Two capsules are equal if they record the same scope. Universes and variables count in order, as
--- Lean uses it for universe parameters and arguments.
+/-- Whether two capsules record the same scope, intrinsically. -/
+def ScopeCapsule.beq (s t : ScopeCapsule) : Bool :=
+  s.toSectionModifiers == t.toSectionModifiers && s.levelNames == t.levelNames
+    && s.currNamespace == t.currNamespace && s.openDecls == t.openDecls
+    && Std.TreeSet.beq s.activeScopes t.activeScopes && s.userOpts == t.userOpts
+    && s.vars == t.vars
+
 instance : BEq ScopeCapsule where
-  beq s t :=
-    s.toSectionModifiers == t.toSectionModifiers && s.levelNames == t.levelNames
-      && s.currNamespace == t.currNamespace && s.openDecls == t.openDecls
-      && Std.TreeSet.beq s.activeScopes t.activeScopes && s.userOpts == t.userOpts
-      && s.vars == t.vars
+  beq s t := s.beq t
 
 end ImportGraph.Splice
