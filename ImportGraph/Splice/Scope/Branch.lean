@@ -22,9 +22,8 @@ namespace ImportGraph.Splice
 
 open ImportGraph.Splice
 
-/-- Adds to `scope` in an attempt to contain target, and reports any divergences. -/
-def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array Divergence :=
-  Id.run do
+/-- Adds to `scope` in an attempt to contain target, and reports how the result diverges from it. -/
+def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Divergence := Id.run do
   -- Variables are declared after those of `scope`.
   let { inScope, skipped, new, .. } := alignVars scope.vars target.vars
   let vars := inScope.map fun
@@ -43,15 +42,13 @@ def ScopeCapsule.extendTo (scope target : ScopeCapsule) : ScopeCapsule × Array 
         ++ scope.openDecls
     activeScopes := scope.activeScopes ∪ target.activeScopes
     vars := vars ++ skipped ++ new }
-  return (extended, extended.divergencesFrom target)
+  return (extended, extended.divergenceFrom target)
 
 -- Whether `scope` can be extended to `target` with only such divergences as `tolerance` allows, or
 -- as remain even if every scope up to `root` is ended, as there is no use in ending any for those.
 def ScopeCapsule.isAncestorOf (scope target root : ScopeCapsule) (tolerance : Tolerance) : Bool :=
   scope.currNamespace.isPrefixOf target.currNamespace &&
-    let rootDivergences := (root.extendTo target).2
-    (scope.extendTo target).2.all fun d => tolerance.allows d || rootDivergences.any (·.covers d)
-
+    tolerance.allows ((scope.extendTo target).2 \ (root.extendTo target).2)
 
 -- The scopes to enter from `ancestor` to get to `target`, extended as by `ScopeCapsule.extendTo`.
 def ScopeCapsule.branchInto (ancestor target : ScopeCapsule) (modifiersFirst := true) :

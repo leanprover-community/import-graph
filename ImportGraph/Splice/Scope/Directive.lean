@@ -35,20 +35,16 @@ structure Directive where
   /-- Messages logged. Note that this does not include error messages, since then the `Directive` would not have been constructed. -/
   messages : Array Message := #[]
 
-/-- The extra `ScopeChange`s in `divergences` that came from the directive `dir`.  -/
-def Directive.extra (dir : Directive) (divergences : Array Divergence) : Array ScopeChange :=
-  divergences.filterMap fun
-    | .extra change => if dir.effect.contains (.modify change) then some change else none
-    | _ => none
-
 /-- Why we might fail to produce a directive. -/
 inductive Directives.Failure.Reason where
   /-- This cannot be written in source code. -/
   | noSurfaceSyntax
   /-- `command` logs an error. -/
   | hasError (command : Command) (messages : Array Message)
-  /--`command` does something else (too). -/
-  | otherEffect (command : Command) (effect : Array ScopeChange)
+  /-- `command` gets us no closer to the scope targeted. What it does instead, if anything, is
+  `effect`. (If it does get us closer, it does not matter here what else it does: that shows in
+  `Divergence.added`.) -/
+  | noProgress (command : Command) (effect : Array StackChange)
 
 /-- A change we cannot produce from the current state (given our repertoire of standard surface
 commands). -/
@@ -85,16 +81,8 @@ def fail (dirs : Directives) (change : StackChange) (reason : Failure.Reason) : 
 def failure? (dirs : Directives) (change : StackChange) : Option Failure :=
   dirs.failures.find? (·.change == change)
 
--- The failure which left us with this divergence, if one did.
-def failureFor? (dirs : Directives) : Divergence → Option Failure
-  | .missing change => dirs.failure? (.modify change)
-  | _ => none
-
--- Whether these directives say why there is this divergence: something is missing since we failed
--- to get it, or extra since one of the directives did it.
-def explains (dirs : Directives) (divergence : Divergence) : Bool :=
-  (dirs.failureFor? divergence).isSome ||
-    dirs.revDirectives.any fun dir => !(dir.extra #[divergence]).isEmpty
+/-- All that these directives did. -/
+def effects (dirs : Directives) : Array StackChange := dirs.toList.toArray.flatMap (·.effect)
 
 private def isWorthTrying (dirs : Directives) (change : ScopeChange) : Bool :=
   (dirs.failure? (.modify change)).isNone
@@ -117,17 +105,11 @@ private def tryChange (dirs : Directives) (reached target : ScopeCapsule) (mayOp
   let (isKept, messages) ← elabObservingMessages command
   unless isKept do return dirs.fail (.modify change) (.hasError command messages)
   let after ← getScopeCapsule
-  let effect := reached.changesTo after
-  let changes := reached.changesTo target
-  -- It must get us closer, and not do anything else, but for opening more, which is intended (see
-  -- `ScopeChange.toComponent?`).
-  let isIntended : ScopeChange → Bool
-    | .open _ | .activate _ => true
-    | c => changes.contains c
-  unless (after.changesTo target).size < changes.size && effect.all isIntended do
+  let effect := (reached.changesTo after).map StackChange.modify
+  unless (after.changesTo target).size < (reached.changesTo target).size do
     set start
-    return dirs.fail (.modify change) (.otherEffect command effect)
-  return dirs.push { component, effect := effect.map .modify, messages }
+    return dirs.fail (.modify change) (.noProgress command effect)
+  return dirs.push { component, effect, messages }
 
 -- Makes the changes from the current scope to `target`, as far as possible. This terminates, since
 -- each time, either there is less left to do, or one thing less is worth trying.
@@ -161,7 +143,7 @@ open Scope in
 -- Enters the scopes of `stack` from the current scope, leaving Lean's state there. Returns the
 -- directives this took, and `stack` as it turned out: with the scope we reached for each of its
 -- elements (even if it could not be entered). If `mayOpenMore`, more namespaces may be opened,
--- where that reads better (see `Tolerance.addedOpens`).
+-- where that reads better (see `Tolerance.added`).
 def StackCapsule.toDirectives (stack : StackCapsule) (mayOpenMore := false) :
     CommandElabM (Directives × StackCapsule) := do
   let mut dirs := Directives.empty
@@ -170,15 +152,5 @@ def StackCapsule.toDirectives (stack : StackCapsule) (mayOpenMore := false) :
     dirs ← (← dirs.enter header).approach scope mayOpenMore
     reached := reached.push { header, scope := ← getScopeCapsule }
   return (dirs, { elements := reached.toList })
-
-/-! ## Messages -/
-
--- What `command` does beyond what it is for.
-def alsoToMessageData (command : Command) (extra : List ScopeChange) : MessageData :=
-  let opened := extra.filterMap fun | .open d => some d | _ => none
-  let activated := extra.filterMap fun | .activate ns => some ns | _ => none
-  if opened.length == extra.length then m!"`{command}` also opens: {opened}"
-  else if activated.length == extra.length then m!"`{command}` also activates: {activated}"
-  else m!"`{command}` also does{indentD (m!"\n".joinSep (extra.map toMessageData))}"
 
 end ImportGraph.Splice

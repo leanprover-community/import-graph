@@ -81,12 +81,12 @@ structure InScopeResult (α : Type) where
   result : Except Exception α
   /-- How to enter the targeted scope. -/
   entering : ScopeSwitch
-  -- How the scope we entered differs from the targeted one.
-  divergences : Array Divergence
+  /-- How the scope we entered differs from the targeted one. -/
+  divergence : Divergence
   /-- How to restore the original scope stack. -/
   restoring : ScopeSwitch
-  -- How each of the scopes we restored differs from what it was.
-  restoredDivergences : Array (StackCapsule.Element × Array Divergence)
+  /-- How each of the scopes we restored differs from what it was. -/
+  restoredDivergences : Array (StackCapsule.Element × Divergence)
 
 -- Ends the scopes of `stack`. Returns the commands which did so, and those which failed.
 private def elabEnds (stack : StackCapsule) :
@@ -116,9 +116,9 @@ def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
   -- Construct the `end`s for the rolled back stack capsule and execute them
   let (endsBefore, failedEndsBefore) ← elabEnds rolledBack
   -- Convert `branch` into a command sequence and execute them
-  let (dirsBefore, _) ← branch.toDirectives (mayOpenMore := tolerance.addedOpens)
-  -- Collect any divergences, whatever they are due to
-  let divergences := (← getScopeCapsule).divergencesFrom target
+  let (dirsBefore, _) ← branch.toDirectives (mayOpenMore := tolerance.added.opens)
+  -- See how the scope we reached differs from the targeted one, whatever this is due to
+  let divergence := (← getScopeCapsule).divergenceFrom target dirsBefore.effects
   -- Run our command.
   let result ← try Except.ok <$> x catch e => pure (.error e)
   -- Construct the `end`s for the `branch` stack capsule and execute them
@@ -126,9 +126,9 @@ def runInScope {α} (target : ScopeCapsule) (x : CommandElabM α)
   -- Convert the `rolledBack` stack capsule into commands and execute them
   let (dirsAfter, restored) ← rolledBack.toDirectives
   return {
-    result, divergences
+    result, divergence
     entering := { ends := endsBefore, failedEnds := failedEndsBefore, directives := dirsBefore }
     restoring := { ends := endsAfter, failedEnds := failedEndsAfter, directives := dirsAfter }
-    restoredDivergences := restored.divergencesFrom rolledBack }
+    restoredDivergences := restored.divergencesFrom rolledBack dirsAfter.effects }
 
 end ImportGraph.Splice.Scope

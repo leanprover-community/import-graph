@@ -26,7 +26,7 @@ elab "#test_scope "
   let name? := name?.map (·.raw[0].getAtomVal)
   let tolerance : Tolerance := match name? with
     | some "exact" => .exact
-    | some "noVariables" => { Tolerance.default with extraVariables := false }
+    | some "noVariables" => { Tolerance.default with inherited.variables := false }
     | some "universeOrder" => { Tolerance.default with universeOrder := false }
     | _ => .default
   let result ← runInScope target (elabCommand cmd) tolerance
@@ -761,6 +761,38 @@ Note: [DRAFT] This is from restoring `namespace WithName`
 #guard_msgs in
 #test_scope namespace Other in #check 1
 end WithName
+
+-- A command which does more than it is for is kept, and what else it did is reported. One which does
+-- not get us closer is not kept.
+section
+open Lean Elab Command in
+local elab_rules : command
+  | `(universe $u:ident) => match u.getId with
+    | `more => modifyScope fun scope => { scope with
+        levelNames := `more :: scope.levelNames, opts := scope.opts.set `pp.proofs true }
+    | `nothing => pure ()
+    | `another => modifyScope fun scope => { scope with levelNames := `other :: scope.levelNames }
+    | _ => throwUnsupportedSyntax
+/--
+info: 1 : Nat
+---
+info: entering: [section, universe more]
+restoring: [end]
+restored: true
+messages:
+warning: `universe more` also does
+  set_option pp.proofs true
+error: [DRAFT] Could not get
+  universe nothing
+as `universe nothing` does nothing
+error: [DRAFT] Could not get
+  universe another
+as `universe another` does
+  universe other
+-/
+#guard_msgs in
+#test_scope universe more nothing another in #check 1
+end
 
 -- Messages are placed on what they concern.
 /--
