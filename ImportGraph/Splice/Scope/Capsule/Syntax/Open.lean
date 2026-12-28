@@ -85,7 +85,7 @@ def Lean.OpenDecl.ofScopeCmdSyntax? : TSyntax ``reifiedOpenScopedStx → Option 
     openScopedDecls.map (·.getId.eraseMacroScopes)
   | _ => none
 
--- Inverse lookup for `ofScopeCmdSyntax?`, for recovering refs.
+/-- Inverse lookup for `ofScopeCmdSyntax?`, for recovering refs. -/
 def Lean.OpenDecl.findScopeSyntax? (scope : Name) : TSyntax ``reifiedOpenScopedStx → Option Ident
   | `(reifiedOpenScopedStx| open scoped $[@$openScopedDecls:ident]*) =>
     openScopedDecls.find? (·.getId.eraseMacroScopes == scope)
