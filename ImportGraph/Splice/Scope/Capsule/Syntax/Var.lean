@@ -63,7 +63,7 @@ Note that this does not ensure that shadowing is avoided. -/
     pushBinderIdent? binder id
   | _ => none
 
-/-- Whether `v.srcDecl` introduces only `v`, and is still correct for it. (E.g., the binder info may
+/-- Whether `v.srcDecl` is correct as surface syntax for `v`. (E.g., the binder info may
 have been updated since.) -/
 def isSrcDecl (v : Var) : Bool :=
   v.numVars = 1 && (ofBracketedBinder v.srcDecl).any (·.intrinsicEq v)
@@ -114,7 +114,8 @@ def toBinders (vars : Array Var) [Monad m] [MonadQuotation m]
   return varDecls
 
 /-- Reifies the binders of `vars` into `variable ...` syntax if there are any, else returns `none`.
-Removes any trailing whitespace from variables. -/
+Removes any trailing whitespace from variables. Note that this may also be used for binder plicity
+update commands like `variable {x}` by stripping the type and annotation. -/
 def toVariableSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.variable)) := do
   if vars.isEmpty then
@@ -123,19 +124,20 @@ def toVariableSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
   let binders := binders.map (·.unsetTrailing)
   `(Parser.Command.variable| variable $binders*)
 
--- A `variable` command which changes the binders of variables in scope to those of `vars`, as
--- `variable {x y}` does. None if there are no `vars`, or one has no name.
-def toBinderChangeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
+/-- A `variable` binder plicity update command, e.g. `variable {x y}`. None if there are no `vars`,
+or any of them do not have binder identifiers. -/
+def toBinderUpdateSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.variable)) := do
-  let some untyped := vars.mapM fun v => do
-      let (_, id) ← v.id?
-      let v := { v with type? := none, annotation? := none }
-      -- `[inst]` is written like an instance of the type `inst`.
-      return if v.binderInfo.isInstImplicit then { v with id? := none, type? := some ⟨id⟩ } else v
-    | return none
+  let untyped? := vars.mapM fun v => do
+    let id ← v.ident?
+    let v := { v with type? := none, annotation? := none }
+    -- Note: `(i : Inhabited Nat)` may be updated with `variable [i]`, as though `i` is the type.
+    return if v.binderInfo.isInstImplicit then { v with id? := none, type? := some ⟨id⟩ } else v
+  let some untyped := untyped? | return none
   toVariableSyntax? untyped
 
--- The indices of the variables for which `p` holds, as syntax.
+/-- The indices of the variables for which `p` holds, as syntax. This is used to produce the
+`include i j k` reified syntax. -/
 private def indicesWhere {m} [Monad m] [MonadQuotation m] (vars : Array Var) (p : Var → Bool) :
     m (Array NumLit) := do
   let mut idxs := #[]
