@@ -41,6 +41,11 @@ namespace VarAlignment
 
 variable {source target : Array Var}
 
+/-- The same correspondence, from `target` to `source`. -/
+def symm (alignment : VarAlignment source target) : VarAlignment target source where
+  targetIdxs := alignment.sourceIdxs
+  sourceIdxs := alignment.targetIdxs
+
 /-- Iterates over the variables of `source`, each with its corresponding variable in `target`, if
 any. -/
 @[inline, expose] def iterSourceVars (alignment : VarAlignment source target) :=
@@ -152,8 +157,11 @@ def VarAlignment.toScopeChanges {source target : Array Var}
 -- The changes from `source` to `target` which commands can make in a scope, in the order in which
 -- to make them: a variable can depend on all the rest, and Lean elaborates variables again at each
 -- later command. What only `source` has is ignored, as no command removes it, and so are the
--- namespace and section modifiers, which only entering a scope changes.
-def changesTo (source target : ScopeCapsule) : Array ScopeChange := Id.run do
+-- namespace and section modifiers, which only entering a scope changes. `alignment` says which
+-- variables correspond.
+def changesTo (source target : ScopeCapsule)
+    (alignment : VarAlignment source.vars target.vars := alignVars source.vars target.vars) :
+    Array ScopeChange := Id.run do
   let mut changes := #[]
   -- The oldest first, for these and the open declarations.
   for u in target.levelNames.reverse do
@@ -168,7 +176,7 @@ def changesTo (source target : ScopeCapsule) : Array ScopeChange := Id.run do
       changes := changes.push (.activate n)
   for (k, v) in target.userOpts do
     unless source.userOpts.find? k == some v do changes := changes.push (.setOption k v)
-  return changes ++ (alignVars source.vars target.vars).toScopeChanges
+  return changes ++ alignment.toScopeChanges
 
 end ScopeCapsule
 

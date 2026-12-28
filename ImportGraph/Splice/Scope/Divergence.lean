@@ -45,7 +45,8 @@ inductive Mismatch where
   /-- These universes are in another order. (The newest is first, as in
   `ScopeCapsule.levelNames`.) -/
   | universeOrder (reached target : List Name)
-  /-- The variables are in another order. -/
+  /-- These variables, which both scopes have, are in another order. Both arrays have the same
+  variables, as they are in the scope we reached. -/
   | variableOrder (reached target : Array ScopeCapsule.Var)
   /-- The name of `var` refers to `other`, which is not targeted, but was declared later. -/
   | variableShadowed (var other : ScopeCapsule.Var)
@@ -150,8 +151,8 @@ def ScopeCapsule.isReadyFor (scope : ScopeCapsule) : ScopeChange → Bool
 
 -- The variables whose names, as `target` uses them, refer to variables which are not targeted
 -- instead, each with the latter.
-private def ScopeCapsule.shadowedVars (reached target : Array Var) : Array (Var × Var) := Id.run do
-  let alignment := alignVars reached target
+private def ScopeCapsule.VarAlignment.shadowedVars {reached target : Array Var}
+    (alignment : VarAlignment reached target) : Array (Var × Var) := Id.run do
   let mut shadowed := #[]
   for j? in alignment.targetIdxs do
     let some j := j? | continue
@@ -172,9 +173,11 @@ def ScopeCapsule.divergenceFrom (reached target : ScopeCapsule)
     (effects : Array StackChange := #[]) : Divergence := Id.run do
   let modifiers (s : SectionModifiers) : Array StackChange :=
     if s.isModified then #[.enter (.section none s)] else #[]
+  let alignment := alignVars reached.vars target.vars
   -- If a variable is not declared, that says enough.
-  let missing := (reached.changesTo target).filter reached.isReadyFor |>.map StackChange.modify
-  let extra := (target.changesTo reached).filter fun
+  let missing := (reached.changesTo target alignment).filter reached.isReadyFor
+    |>.map StackChange.modify
+  let extra := (target.changesTo reached alignment.symm).filter fun
     -- The other binder, or value, is missing.
     | .changeVariable _ (.binderUpdate _) => false
     | .setOption k _ => (target.userOpts.find? k).isNone
@@ -189,9 +192,10 @@ def ScopeCapsule.divergenceFrom (reached target : ScopeCapsule)
   let both := reached.levelNames.inter target.levelNames
   let both' := target.levelNames.inter reached.levelNames
   unless both == both' do mismatches := mismatches.push (.universeOrder both both')
-  unless (alignVars reached.vars target.vars).isOrdered do
-    mismatches := mismatches.push (.variableOrder reached.vars target.vars)
-  for (v, other) in shadowedVars reached.vars target.vars do
+  unless alignment.isOrdered do
+    mismatches := mismatches.push <| .variableOrder
+      (alignment.iterAligned.map (·.1)).toArray (alignment.symm.iterAligned.map (·.2)).toArray
+  for (v, other) in alignment.shadowedVars do
     mismatches := mismatches.push (.variableShadowed v other)
   return {
     missing := modifiers (target.toSectionModifiers \ reached.toSectionModifiers) ++ missing
@@ -267,7 +271,7 @@ def Mismatch.toMessageData : Mismatch → MessageData
   | .variableOrder reached target =>
     let vars (vs : Array ScopeCapsule.Var) :=
       indentD (m!"\n".joinSep (vs.toList.map (·.toMessageData)))
-    m!"[DRAFT] The variables are{vars reached}\ninstead of{vars target}"
+    m!"[DRAFT] The variables are in the order{vars reached}\ninstead of{vars target}"
   | .variableShadowed v other =>
     m!"[DRAFT] The name of{indentD v.toMessageData}\nrefers to another variable instead, declared \
       later:{indentD other.toMessageData}"

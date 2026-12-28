@@ -853,7 +853,7 @@ info: entering: [section, variable (x : Nat) (h : x = 0), include h]
 restoring: [end]
 restored: true
 messages:
-warning: [DRAFT] The variables are
+warning: [DRAFT] The variables are in the order
   variable (x : Nat)
   variable (h : x = 0)
 instead of
@@ -907,7 +907,7 @@ restoring: [end]
 restored: true
 messages:
 information: [DRAFT] The universes are in the order `v u`, not `u v`. This matters only where they are given explicitly.
-warning: [DRAFT] The variables are
+warning: [DRAFT] The variables are in the order
   variable (y : Nat)
   variable (x : Nat)
 instead of
@@ -1002,13 +1002,9 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-warning: [DRAFT] The variables are
-  variable (y : Nat)
-  variable (y : Bool)
+warning: [DRAFT] The variables are in the order
   variable (a : Nat)
   variable (a : Int)
-  variable (b : Nat)
-  variable (a : Bool)
 instead of
   variable (a : Int)
   variable (a : Nat)
@@ -1034,12 +1030,8 @@ info: entering: []
 restoring: []
 restored: true
 messages:
-warning: [DRAFT] The variables are
-  variable (y : Nat)
-  variable (y : Bool)
+warning: [DRAFT] The variables are in the order
   variable (a : Nat)
-  variable (a : Int)
-  variable (b : Nat)
   variable (a : Bool)
 instead of
   variable (a : Bool)
