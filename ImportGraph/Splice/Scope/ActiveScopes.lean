@@ -38,8 +38,8 @@ def Lean.Environment.activeScopes (env : Environment) : NameSet :=
 @[inline] def getActiveScopes {m} [Monad m] [MonadEnv m] : m NameSet :=
   return (← getEnv).activeScopes
 
--- The active scopes of each scope in the scope stack, innermost first (as in `getScopes`), as
--- determined by a reference extension. See `Lean.Environment.activeScopes`.
+/-- The active scopes of each scope in the scope stack, innermost first (as in `getScopes`), as
+determined by a reference extension. See `Lean.Environment.activeScopes`. -/
 def Lean.Environment.activeScopesStack (env : Environment) : List NameSet :=
   (referenceScopedExt.getState (asyncMode := .local) env |>.stateStack).map (·.activeScopes)
 
