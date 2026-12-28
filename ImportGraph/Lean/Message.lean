@@ -13,32 +13,46 @@ public section
 
 namespace ImportGraph
 
+open ImportGraph
+
 open Lean Elab Command
 
--- Ordered by constructor: `information < warning < error`.
-deriving instance Ord for MessageSeverity
+/-- `information < warning < error`. -/
+def Lean.MessageSeverity.cmp (s₁ s₂ : MessageSeverity) : Ordering :=
+  match s₁, s₂ with
+  | .information, .information
+  | .error, .error
+  | .warning, .warning => .eq
+  | .information, _ => .lt
+  | .warning, .information => .gt
+  | .warning, .error => .lt
+  | .error, _ => .gt
 
--- What `withNewMessages` keeps of `x`'s messages and info.
+-- `information < warning < error`
+instance : Ord MessageSeverity := ⟨(·.cmp ·)⟩
+
+/-- What `withNewMessages` should leave in the command state. -/
 inductive NewMessages.Keep where
   | messagesAndInfo
-  -- Keeps `x`'s info trees and snapshot tasks, but removes the messages from both the log and the
-  -- tasks, so that they are reported only through the result.
+  /-- Keeps `x`'s info trees and snapshot tasks, but removes the messages from both the log and the
+  tasks, so that they are reported only through the result. -/
   | info
-  -- Restores the messages, snapshot tasks and info to the starting state.
+  /-- Restores the messages, snapshot tasks and info to the starting state. -/
   | nothing
 
--- Removes the messages from every snapshot in the tree, keeping everything else.
-partial def Lean.Language.SnapshotTree.withoutDiagnostics :
-    Language.SnapshotTree → Language.SnapshotTree
+/-- Removes the messages from every snapshot in the tree. -/
+partial def Lean.Language.SnapshotTree.withoutDiagnostics
+    : Language.SnapshotTree → Language.SnapshotTree
   | ⟨element, children⟩ =>
     ⟨{ element with diagnostics := .empty },
       children.map (·.map (sync := true) Lean.Language.SnapshotTree.withoutDiagnostics)⟩
 
 /-- Runs `x` and also returns the messages it logged, including those reported asynchronously
-through snapshot tasks (waiting for those tasks to finish).
+through snapshot tasks (blocking on those tasks to finish).
 
-`keep` determines what is kept of `x`'s messages and info (see `NewMessages.Keep`). Other effects of
-`x` on the command state (such as contributions to the environment) are always kept. -/
+`keep` determines what to leave in the resulting `CommandElabM` state (see `NewMessages.Keep`).
+Effects of `x` on the command state not addressed by `keep` (such as contributions to the
+environment) are always kept. -/
 def withNewMessages (x : CommandElabM α) (keep : NewMessages.Keep := .messagesAndInfo) :
     CommandElabM (α × MessageLog) := do
   let savedInfoState ← getInfoState
@@ -67,11 +81,17 @@ def withNewMessages (x : CommandElabM α) (keep : NewMessages.Keep := .messagesA
         snapshotTasks := savedTasks
         infoState := savedInfoState }
 
--- Runs `x`, returning its messages (including those reported asynchronously) instead of logging
--- them, and keeping its info. If any message has severity at least `resetThreshold`, instead
--- resets the state to how it was before `x` and returns `none` in place of `x`'s value. Exceptions
--- thrown by `x` propagate. (Note that `elabCommand` logs errors rather than throwing them.)
-def observingMessages? (x : CommandElabM α) (resetThreshold : MessageSeverity := .error) :
+/-- Runs `x`, returning its messages (including blocking on those reported asynchronously) instead
+of logging them, and keeping its info.
+
+If any message has severity at *least* `resetThreshold`, instead resets the state to how it was
+before `x` and returns `none` in place of `x`'s value. Exceptions thrown by `x` propagate. (Note
+that e.g. `elabCommand` logs errors rather than throwing them.)
+
+To avoid resetting at all, simply use `withNewMessages (keep := .info) x`.
+-/
+def withNewMessagesAndResetThreshold? (x : CommandElabM α)
+    (resetThreshold : MessageSeverity := .error) :
     CommandElabM (Option α × Array Message) := do
   let s ← get
   let (a, msgs) ← withNewMessages (keep := .info) x
@@ -81,24 +101,19 @@ def observingMessages? (x : CommandElabM α) (resetThreshold : MessageSeverity :
     return (none, msgs)
   return (some a, msgs)
 
--- `observingMessages?` for `x : CommandElabM Unit`, returning whether `x`'s effects were kept.
-def observingMessages (x : CommandElabM Unit) (resetThreshold : MessageSeverity := .error) :
-    CommandElabM (Bool × Array Message) := do
-  let (kept?, msgs) ← observingMessages? x resetThreshold
+/-- `withNewMessagesAndResetThreshold?` for `x : CommandElabM Unit`, returning `true` if `x`'s
+effects were kept. -/
+def withNewMessagesAndResetThreshold (x : CommandElabM Unit)
+    (resetThreshold : MessageSeverity := .error)
+    : CommandElabM (Bool × Array Message) := do
+  let (kept?, msgs) ← withNewMessagesAndResetThreshold? x resetThreshold
   return (kept?.isSome, msgs)
 
--- Elaborates `cmd` with `observingMessages`. (`elabCommand` logs errors rather than throwing them.)
-def elabObservingMessages (cmd : Syntax) (resetThreshold : MessageSeverity := .error) :
-    CommandElabM (Bool × Array Message) :=
-  observingMessages (elabCommand cmd) resetThreshold
-
--- `elabObservingMessages` on an optional command, returning it if it was kept.
-def elabObservingMessages? {k} (cmd? : Option (TSyntax k))
-    (resetThreshold : MessageSeverity := .error) :
-    CommandElabM (Option (TSyntax k) × Array Message) := do
-  let some cmd := cmd? | return (none, #[])
-  let (kept, msgs) ← elabObservingMessages cmd resetThreshold
-  return (if kept then cmd? else none, msgs)
+/-- Elaborates `cmd` with `withNewMessagesAndResetThreshold`. (Note that `elabCommand` logs errors
+rather than throwing them.) -/
+@[inline] def elabWithNewMessagesAndResetThreshold? (cmd : Syntax)
+    (resetThreshold : MessageSeverity := .error) : CommandElabM (Bool × Array Message) :=
+  withNewMessagesAndResetThreshold (elabCommand cmd) resetThreshold
 
 /-- Adds `note` to the end of `msg` (see `MessageData.note`). -/
 def Lean.Message.note (msg : Message) (note : MessageData) : Message :=
