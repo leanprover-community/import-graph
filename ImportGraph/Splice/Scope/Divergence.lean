@@ -145,7 +145,7 @@ def Tolerance.allows (t : Tolerance) (divergence : Divergence) : Bool :=
 
 -- Whether what `change` changes is there: a variable must be declared before it can be changed.
 def ScopeCapsule.isReadyFor (scope : ScopeCapsule) : ScopeChange → Bool
-  | .changeVariable v _ => scope.vars.any (·.isLike v)
+  | .changeVariable v _ => scope.vars.any (·.updateEq v)
   | _ => true
 
 -- The variables whose names, as `target` uses them, refer to variables which are not targeted
@@ -157,8 +157,8 @@ private def ScopeCapsule.shadowedVars (reached target : Array Var) : Array (Var 
     let (_, some v) := inScope[i] | continue
     let later := inScope.extract (i + 1)
     -- If `target` shadows it too, then its name should not refer to it.
-    if later.any (·.2.any (·.hasSameName v)) || new.any (·.hasSameName v) then continue
-    if let some (other, _) := later.findRev? (·.1.hasSameName v) then
+    if later.any (·.2.any (·.hasSameId v)) || new.any (·.hasSameId v) then continue
+    if let some (other, _) := later.findRev? (·.1.hasSameId v) then
       shadowed := shadowed.push (v, other)
   return shadowed
 
@@ -172,7 +172,7 @@ def ScopeCapsule.divergenceFrom (reached target : ScopeCapsule)
   let missing := (reached.changesTo target).filter reached.isReadyFor |>.map StackChange.modify
   let extra := (target.changesTo reached).filter fun
     -- The other binder, or value, is missing.
-    | .changeVariable _ .binder => false
+    | .changeVariable _ (.binderUpdate _) => false
     | .setOption k _ => (target.userOpts.find? k).isNone
     -- This is due to the namespace, and so if it is not wanted, `namespaceDiffers` says so.
     | .activate ns => !ns.isPrefixOf reached.currNamespace
@@ -218,9 +218,10 @@ instance : ToMessageData ScopeChange where
     | .open d => m!"open {d}"
     | .activate ns => m!"open scoped {ns}"
     | .setOption k v => m!"set_option {k} {v}"
-    | .declareVariable v | .changeVariable v .binder => v.toMessageData
-    | .changeVariable v .included => m!"include {v.ref}"
-    | .changeVariable v .omitted => m!"omit {v.ref}"
+    | .declareVariable v => v.toMessageData
+    | .changeVariable v update@(.binderUpdate _) => (v.update update).toMessageData
+    | .changeVariable v .include => m!"include {v.narrowRef}"
+    | .changeVariable v .omit => m!"omit {v.narrowRef}"
 
 def SectionModifiers.toMessageData (s : SectionModifiers) : MessageData :=
   match Unhygienic.run s.toSyntax? with
@@ -248,8 +249,8 @@ def StackCapsule.Element.toMessageData (element : StackCapsule.Element) : Messag
 /-- Says that `change` is missing. -/
 def StackChange.missingToMessageData (change : StackChange) : MessageData :=
   match change with
-  | .modify (.changeVariable v .binder) =>
-    m!"[DRAFT] The variable `{v.ref}` is not as in{indentD v.toMessageData}"
+  | .modify (.changeVariable v (.binderUpdate _)) =>
+    m!"[DRAFT] The variable `{v.narrowRef}` is not as in{indentD m!"{change}"}"
   | .modify _ => m!"[DRAFT] The scope does not have{indentD m!"{change}"}"
   | .enter _ => m!"[DRAFT] The scope is not in a `{change}`"
 

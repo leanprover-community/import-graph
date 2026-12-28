@@ -63,12 +63,17 @@ Note that this does not ensure that shadowing is avoided. -/
     pushBinderIdent? binder id
   | _ => none
 
+/-- Whether `v.srcDecl` introduces only `v`, and is still correct for it. (E.g., the binder info may
+have been updated since.) -/
+def isSrcDecl (v : Var) : Bool :=
+  v.numVars = 1 && (ofBracketedBinder v.srcDecl).any (·.intrinsicEq v)
+
 /-- Puts the variable in a single binder. (Note that the `v.srcDecl` may contain multiple
-variables, so this is nontrivial. Uses the `srcDecl` if in fact it only introduces one variable.)
+variables, so this is nontrivial. Uses the `srcDecl` if possible; see `Var.isSrcDecl`.)
 Returns `none` if the syntax is malformed. -/
 def toBinder? [Monad m] [MonadQuotation m] (v : Var)
     : m (Option (TSyntax ``Parser.Term.bracketedBinder)) := do
-  if v.numVars = 1 then return v.srcDecl else
+  if v.isSrcDecl then return v.srcDecl else
   match v.binderInfo with
   | .default =>
     let some (_, id) := v.id? | return none
@@ -124,8 +129,7 @@ def toBinderChangeSyntax? {m} [Monad m] [MonadQuotation m] (vars : Array Var) :
     m (Option (TSyntax ``Parser.Command.variable)) := do
   let some untyped := vars.mapM fun v => do
       let (_, id) ← v.id?
-      -- `v.srcDecl` has the type, so it must not be used (as it is if `numVars` is `1`).
-      let v := { v with type? := none, annotation? := none, numVars := 0 }
+      let v := { v with type? := none, annotation? := none }
       -- `[inst]` is written like an instance of the type `inst`.
       return if v.binderInfo.isInstImplicit then { v with id? := none, type? := some ⟨id⟩ } else v
     | return none

@@ -73,8 +73,8 @@ private def CommandComponent.renderJoined? (components : List CommandComponent) 
   let some first := components.head? | return none
   let vars := components.toArray.filterMap fun
     | .variable v | .changeBinderPlicity v => some v
-    | .include v => some { v with isIncluded := true, isOmitted := false }
-    | .omit v => some { v with isIncluded := false, isOmitted := true }
+    | .include v => some (v.update .include)
+    | .omit v => some (v.update .omit)
     | _ => none
   let opened := components.toArray.filterMap fun
     | .open ns | .openScoped ns => some ns
@@ -150,8 +150,8 @@ def ScopeChange.toComponent? (env : Environment) (reached target : ScopeCapsule)
       target.activeScopes.contains n || reached.activeScopes.contains n
   | .setOption k v => return .setOption k (← v.toOptionValueSyntax?)
   | .declareVariable v => return .variable v
-  | .changeVariable v .binder => return .changeBinderPlicity v
-  | .changeVariable v .included => return .include v
-  | .changeVariable v .omitted => return .omit v
+  | .changeVariable v update@(.binderUpdate _) => return .changeBinderPlicity (v.update update)
+  | .changeVariable v .include => return .include v
+  | .changeVariable v .omit => return .omit v
 
 end ImportGraph.Splice

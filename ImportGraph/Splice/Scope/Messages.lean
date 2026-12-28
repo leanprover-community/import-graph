@@ -78,7 +78,7 @@ private def locationsIn : TSyntax ``scopeStx → Locations
     option? name := do Lean.Options.findKeySyntax? name (← setOptions?)
     -- A variable in scope may come from elsewhere, so we look for the one specified.
     variable? v := do
-      (← ScopeCapsule.Var.ofSyntax? (← variables?)).find? (·.isLike v) |>.map (·.ref) }
+      (← ScopeCapsule.Var.ofSyntax? (← variables?)).find? (·.updateEq v) |>.map (·.narrowRef) }
   | _ => {}
 
 namespace Locations

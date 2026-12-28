@@ -30,7 +30,7 @@ open ImportGraph.Splice
 namespace ScopeCapsule
 
 -- How the variables in scope correspond to those targeted. Two variables can correspond only if
--- they are alike (see `Var.isLike`), and each to at most one.
+-- they are alike (see `Var.updateEq`), and each to at most one.
 structure VarAlignment where
   -- The variables in scope, each with the one targeted, if any.
   inScope : Array (Var × Option Var) := #[]
@@ -45,13 +45,13 @@ def alignVars (reached target : Array Var) : VarAlignment := Id.run do
   let mut alignment : VarAlignment := {}
   let mut remaining := target
   for v in reached do
-    if let some i := remaining.findIdx? (·.isLike v) then
+    if let some i := remaining.findIdx? (·.updateEq v) then
       alignment := { alignment with
         inScope := alignment.inScope.push (v, remaining[i]!)
         skipped := alignment.skipped ++ remaining.take i }
       remaining := remaining.drop (i + 1)
     -- One which was skipped may be in scope after all, but later.
-    else if let some i := alignment.skipped.findIdx? (·.isLike v) then
+    else if let some i := alignment.skipped.findIdx? (·.updateEq v) then
       alignment := { alignment with
         inScope := alignment.inScope.push (v, alignment.skipped[i]!)
         isOrdered := false
@@ -71,8 +71,7 @@ inductive ScopeChange where
   | setOption (name : Name) (value : DataValue)
   -- `var` is neither included nor omitted, which takes another change.
   | declareVariable (var : ScopeCapsule.Var)
-  -- `var` is the variable as it is to be for `.binder`, and as it is for the others. It does not
-  -- say whether it is included or omitted.
+  -- `var` is the variable before the change, but does not say whether it is included or omitted.
   | changeVariable (var : ScopeCapsule.Var) (change : ScopeCapsule.VarChange)
 deriving BEq, Inhabited
 
@@ -87,9 +86,11 @@ namespace ScopeCapsule
 
 -- The changes from `v` to `w`, which is like it.
 private def Var.changesTo (v w : Var) : Array ScopeChange :=
-  (if v.binderInfo == w.binderInfo then #[] else #[.changeVariable w.withoutStatus .binder])
-    ++ (if w.isIncluded && !v.isIncluded then #[.changeVariable v.withoutStatus .included] else #[])
-    ++ (if w.isOmitted && !v.isOmitted then #[.changeVariable v.withoutStatus .omitted] else #[])
+  let changes : Array VarChange :=
+    (if v.binderInfo == w.binderInfo then #[] else #[.binderUpdate w.binderInfo])
+      ++ (if w.isIncluded && !v.isIncluded then #[.include] else #[])
+      ++ (if w.isOmitted && !v.isOmitted then #[.omit] else #[])
+  changes.map (.changeVariable v.withoutIncludeOmit)
 
 -- The changes to variables from `reached` to `target`, in an order in which commands can make them.
 -- Commands refer to variables by name. So a variable is changed before it is shadowed, but
@@ -98,15 +99,15 @@ private def varChanges (reached target : Array Var) : Array ScopeChange := Id.ru
   let alignment := alignVars reached target
   let (binders, statuses) := alignment.inScope.flatMap (fun
     | (v, some w) => v.changesTo w
-    | (_, none) => #[]) |>.partition (· matches .changeVariable _ .binder)
+    | (_, none) => #[]) |>.partition (· matches .changeVariable _ (.binderUpdate _))
   let mut changes := binders
   let mut later := statuses
   for v in alignment.skipped ++ alignment.new do
     let (shadowed, rest) := later.partition fun
-      | .changeVariable w _ => w.hasSameName v
+      | .changeVariable w _ => w.hasSameId v
       | _ => false
-    changes := changes ++ shadowed |>.push (.declareVariable v.withoutStatus)
-    later := rest ++ v.withoutStatus.changesTo v
+    changes := changes ++ shadowed |>.push (.declareVariable v.withoutIncludeOmit)
+    later := rest ++ v.withoutIncludeOmit.changesTo v
   return changes ++ later
 
 -- The changes from `reached` to `target` which commands can make in a scope, in the order in which
@@ -141,8 +142,8 @@ def StackChange.mayInfluence (earlier later : StackChange) : Bool :=
   | .enter (.namespace _), .modify (.activate _) => true
   -- The type of a variable can depend on the names and notation available, on options such as
   -- `autoImplicit`, on universes, and on other variables, but not on which are included.
-  | .modify (.changeVariable _ .included), .modify (.declareVariable _)
-  | .modify (.changeVariable _ .omitted), .modify (.declareVariable _) => false
+  | .modify (.changeVariable _ .include), .modify (.declareVariable _)
+  | .modify (.changeVariable _ .omit), .modify (.declareVariable _) => false
   | _, .modify (.declareVariable _) => true
   | .modify (.declareVariable _), .modify (.changeVariable ..) => true
   | _, _ => false

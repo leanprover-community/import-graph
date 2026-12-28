@@ -57,7 +57,7 @@ ignoring the binder they came from (which may contain other variables) and inclu
 instance : BEq ScopeCapsule.Var where
   beq v₁ v₂ := v₁.intrinsicEq v₂ && v₁.isIncluded == v₂.isIncluded && v₁.isOmitted == v₂.isOmitted
 
-/-- The variable's binder identifier, if it has one. (It may be a hole.) -/
+/-- The variable's binder identifier, if it has one. (`none` if it is a hole.) -/
 def Var.ident? (v : Var) : Option Ident := do
   let `($id:ident) := (← v.id?).2 | none
   return id
@@ -89,3 +89,10 @@ inductive VarChange where
   /-- An omission of the variable via `omit` -/
   | omit
 deriving BEq, Inhabited, Repr
+
+/-- The variable after `change`. -/
+def Var.update (v : Var) (change : VarChange) : Var :=
+  match change with
+  | .binderUpdate bi => { v with binderInfo := bi }
+  | .include => { v with isIncluded := true, isOmitted := false }
+  | .omit => { v with isIncluded := false, isOmitted := true }
