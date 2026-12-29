@@ -33,3 +33,13 @@ def compareOutputs (expected : String) (actual : String) : IO Bool := do
     IO.println "Test failed: The graph command output does not match the expected.dot file."
     IO.println s!"Expected:\n{expectedOutput}"
     IO.println s!"Actual:\n{actualOutput}"
+
+-- `dot` rejects the unknown format, and `lake exe graph` should report that as a failure.
+/-- info: true -/
+#guard_msgs in
+#eval show IO Unit from do
+  let out ← IO.Process.output {
+    cmd := "lake"
+    args := #["exe", "graph", "--to", "ImportGraphTest.ToTarget", "ImportGraphTest/produced.notaformat"]
+  }
+  IO.println (out.exitCode != 0)
