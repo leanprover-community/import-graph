@@ -167,7 +167,7 @@ def importGraphCLI (args : Cli.Parsed) : IO UInt32 := do
           |>.replace "<title>import graph</title>" s!"<title>import graph for {toFormatted}</title>"
         IO.FS.writeFile fp html
      | some ext => try
-        _ ← IO.Process.output { cmd := "dot", args := #["-T" ++ ext, "-o", o] } outFiles["dot"]!
+        _ ← IO.Process.run { cmd := "dot", args := #["-T" ++ ext, "-o", o] } outFiles["dot"]!
       catch ex =>
         IO.eprintln s!"Error occurred while writing out {fp}."
         IO.eprintln s!"Make sure you have `graphviz` installed and the file is writable."
