@@ -56,12 +56,12 @@ by all its upstream nodes. This results in a list of all unfiltered nodes
 in the `graph` that either had an edge to `node`
 or had an indirect edge to `node` going through filtered nodes.
 
-Will panic if the `node` is not in the `graph`.
+Nodes absent from `graph` are treated as having no outgoing edges.
 -/
 private partial def transitiveFilteredUpstream (node : Name) (graph : NameMap (Array Name))
     (filter : Name → Bool) (replacement : Option Name := none):
     List Name :=
-  (graph.get! node).toList.flatMap fun source =>
+  ((graph.find? node).getD #[]).toList.flatMap fun source =>
     ( if filter source then
         -- Add the transitive edges going through the filtered node `source`.
         -- If there is a replacement node, add an additional edge `repl → node`.
@@ -72,7 +72,7 @@ private partial def transitiveFilteredUpstream (node : Name) (graph : NameMap (A
       else [source]).eraseDups
 
 /--
-Filters the `graph` removing all nodes where `filter n` returns false. Additionally,
+Filters the `graph` removing all nodes where `filter n` returns true. Additionally,
 replace edges from removed nodes by all the transitive edges.
 
 This means there is a path between two nodes in the filtered graph iff there exists
